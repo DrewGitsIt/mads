@@ -72,6 +72,7 @@ func TestClassify(t *testing.T) {
 		{"POST", "/sessions/ses_1/input", "POST /sessions/{id}/input", Control},
 		{"POST", "/sessions", "POST /sessions", Control},
 		{"GET", "/sessions/defaults", "GET /sessions/defaults", Control},
+		{"GET", "/fs/dirs?prefix=~/re", "GET /fs/dirs", Control},
 		{"POST", "/sessions/ses_1/trust", "POST /sessions/{id}/trust", Control},
 		{"POST", "/sessions/ses_1/land", "POST /sessions/{id}/land", Control},
 		{"DELETE", "/sessions/ses_1", "DELETE /sessions/{id}", Control},

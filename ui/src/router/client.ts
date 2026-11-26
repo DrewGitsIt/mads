@@ -73,6 +73,7 @@ import type {
   SessionAuth,
   SessionReport,
   SessionDefaults,
+  DirCompletion,
   SendResult,
   SessionTrust,
   SetSessionModelResponse,
@@ -420,6 +421,12 @@ export interface RouterClient {
   // --- Session defaults (Launchpad preview) ---
   /** provider: a staged provider, so trust and model resolve for it rather than for Config's. */
   getSessionDefaults(workspace?: string, dir?: string, provider?: string): Promise<SessionDefaults>;
+  /**
+   * GET /fs/dirs — folder completions for a typed prefix ("/abs/pa", "~/re",
+   * or a bare name looked up beside recent and workspace folders), best
+   * first. Over the mesh, the host's home folder only.
+   */
+  completeDirs(prefix: string, opts?: RequestOptions): Promise<DirCompletion[]>;
 
   // --- Agents (Library) ---
   listAgents(): Promise<Agent[]>;
@@ -1530,6 +1537,16 @@ export class FetchRouterClient implements RouterClient {
   // --- Session defaults (Launchpad preview) ---
   async getSessionDefaults(workspace?: string, dir?: string, provider?: string): Promise<SessionDefaults> {
     return routerGet(this.baseUrl, "/sessions/defaults", { workspace, dir, provider });
+  }
+
+  async completeDirs(prefix: string, opts: RequestOptions = {}): Promise<DirCompletion[]> {
+    const res = await routerGet<{ completions: DirCompletion[] | null }>(
+      this.baseUrl,
+      "/fs/dirs",
+      { prefix },
+      opts.signal,
+    );
+    return res.completions ?? [];
   }
 
   // --- Agents (Library) ---

@@ -221,6 +221,13 @@ export interface SessionDefaults {
 // mirrors pkg/contracts/sessiondefaults.go DirStatus.
 export type DirStatus = "git" | "plain" | "missing";
 
+// mirrors services/router/internal/dircomplete Completion (GET /fs/dirs).
+/** A folder completion for what's typed in the folder pill: its name and the absolute path accepting it fills in. */
+export interface DirCompletion {
+  name: string;
+  path: string;
+}
+
 // mirrors pkg/contracts/registry.go Quadrant/Quadrants — a closed 4-value
 // enum (W6.8, MADS-UX §3.5's quadrant tooltip).
 export type Quadrant =

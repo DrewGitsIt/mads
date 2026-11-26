@@ -32,6 +32,7 @@ export const ROUTER_API_PREFIXES = [
   "devices",
   "events",
   "fast-model",
+  "fs",
   "health",
   "imports",
   "jobs",

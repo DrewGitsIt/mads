@@ -155,10 +155,13 @@ var Routes = map[string]Class{
 	"POST /sessions/{id}/transport": Control,
 
 	// Starting a session on this host (D6); its trust is subject to C3.
-	"POST /sessions":                                          Control,
-	"GET /sessions/defaults":                                  Control,
-	"POST /sessions/validate":                                 Control,
-	"GET /preflight":                                          Control,
+	"POST /sessions":          Control,
+	"GET /sessions/defaults":  Control,
+	"POST /sessions/validate": Control,
+	// The folder pill's completions: reading the host's folder names, as
+	// /mesh/fs/list (control there too), held to its home by the Router.
+	"GET /fs/dirs":   Control,
+	"GET /preflight": Control,
 	"POST /attachment-drafts/{id}/attachments":                Control,
 	"GET /attachment-drafts/{id}/attachments/{aid}":           Control,
 	"GET /attachment-drafts/{id}/attachments/{aid}/thumbnail": Control,

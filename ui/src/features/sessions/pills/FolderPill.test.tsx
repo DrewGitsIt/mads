@@ -46,6 +46,27 @@ describe("FolderPill", () => {
     expect(onPickDir).toHaveBeenCalledWith("~/scratch/thing");
   });
 
+  it("completes a bare folder name to its absolute path from the host's router", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const body = url.includes("/fs/dirs")
+        ? { completions: [{ name: "mads", path: "/home/me/repo/mads" }] }
+        : [];
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onPickDir = vi.fn();
+    render(<FolderPill onPickDir={onPickDir} onPickWorkspace={vi.fn()} />);
+    fireEvent.click(screen.getByText("Choose folder"));
+    const input = screen.getByLabelText("Folder path") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "mad" } });
+    await waitFor(() => expect(screen.getByTestId("path-ghost").textContent).toBe("s"));
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/fs/dirs?prefix=mad"), expect.anything());
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input.value).toBe("/home/me/repo/mads/");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onPickDir).toHaveBeenCalledWith("/home/me/repo/mads");
+  });
+
   it("starts in a folder chosen in the native dialog", async () => {
     stubWorkspaces([]);
     window.mads = { dialog: { pickDirectory: vi.fn().mockResolvedValue("/srv/app") } };
