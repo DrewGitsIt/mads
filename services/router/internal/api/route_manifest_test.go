@@ -63,6 +63,7 @@ var routeManifest = []struct {
 	{"GET", "/sessions", "GET /sessions"},
 	{"POST", "/sessions", "POST /sessions"},
 	{"POST", "/sessions/validate", "POST /sessions/validate"},
+	{"GET", "/fs/dirs", "GET /fs/dirs"},
 	{"GET", "/config", "GET /config"},
 	{"PUT", "/config", "PUT /config"},
 	{"GET", "/fast-model/status", "GET /fast-model/status"},

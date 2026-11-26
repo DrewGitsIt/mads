@@ -23,6 +23,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/vault"
 	"github.com/drewkidwell/mads/providers/provider"
 	"github.com/drewkidwell/mads/services/router/internal/attachments"
+	"github.com/drewkidwell/mads/services/router/internal/dircomplete"
 	"github.com/drewkidwell/mads/services/router/internal/gitstate"
 	"github.com/drewkidwell/mads/services/router/internal/job"
 	"github.com/drewkidwell/mads/services/router/internal/modelcatalog"
@@ -70,6 +71,9 @@ type server struct {
 	// (frontdoor.go); nil disables /auth/* and scoped-token revocation.
 	tokens *localauth.Store
 	scoped *localauth.Registry
+	// dirs answers GET /fs/dirs (fsdirs.go); it remembers which folders
+	// timed out.
+	dirs *dircomplete.Completer
 }
 
 // Options bundles server's dependencies so New takes a single argument —
@@ -86,15 +90,15 @@ type server struct {
 // prior behavior of having no "/" route at all. Registry may be nil
 // (registry endpoints return a clear error).
 type Options struct {
-	Data          *dataclient.Client
-	Sup           *supervisor.Supervisor
-	Jobs          *job.Runner
-	Providers     *provider.Registry
-	Creds         *credstore.Store
-	Preflight     preflight.Checker
+	Data      *dataclient.Client
+	Sup       *supervisor.Supervisor
+	Jobs      *job.Runner
+	Providers *provider.Registry
+	Creds     *credstore.Store
+	Preflight preflight.Checker
 	// Installed reports whether a provider's binary is on this machine
 	// (preflight.ProviderInstalled); nil reports every provider installed.
-	Installed func(provider string) (bool, string)
+	Installed     func(provider string) (bool, string)
 	VaultRefs     *vault.RefStore
 	VaultSources  []vault.Source
 	StaticHandler http.Handler
@@ -150,6 +154,10 @@ type Options struct {
 	// Devices serves /devices/... (mesh.Manager.Devices); nil answers 503.
 	Devices http.Handler
 
+	// Dirs answers GET /fs/dirs, the folder pill's completions. Nil: one
+	// over this host's home folder and platform rules.
+	Dirs *dircomplete.Completer
+
 	// OriginAllowed says which browser pages CORS lets call the Router —
 	// the same list localguard enforces in front of it (main.go). Nil
 	// grants none.
@@ -178,7 +186,10 @@ func NewMux(opts Options) *http.ServeMux {
 	if opts.StaticHandler == nil {
 		opts.StaticHandler = http.NotFoundHandler()
 	}
-	s := &server{data: opts.Data, sup: opts.Sup, jobs: opts.Jobs, providers: opts.Providers, creds: opts.Creds, preflight: opts.Preflight, installed: opts.Installed, vaultRefs: opts.VaultRefs, vaultSources: opts.VaultSources, version: opts.Version, registry: opts.Registry, runsDir: opts.RunsDir, attachments: opts.Attachments, fastModelFlagBaseURL: opts.FastModelFlagBaseURL, models: opts.Models, routerURL: opts.RouterURL, root: opts.Root, uiDist: opts.UIDist, startedAt: opts.StartedAt, repoState: opts.RepoState, gitState: opts.GitState, home: opts.Home, tokens: opts.Tokens, scoped: opts.Scoped}
+	s := &server{data: opts.Data, sup: opts.Sup, jobs: opts.Jobs, providers: opts.Providers, creds: opts.Creds, preflight: opts.Preflight, installed: opts.Installed, vaultRefs: opts.VaultRefs, vaultSources: opts.VaultSources, version: opts.Version, registry: opts.Registry, runsDir: opts.RunsDir, attachments: opts.Attachments, fastModelFlagBaseURL: opts.FastModelFlagBaseURL, models: opts.Models, routerURL: opts.RouterURL, root: opts.Root, uiDist: opts.UIDist, startedAt: opts.StartedAt, repoState: opts.RepoState, gitState: opts.GitState, home: opts.Home, tokens: opts.Tokens, scoped: opts.Scoped, dirs: opts.Dirs}
+	if s.dirs == nil {
+		s.dirs = &dircomplete.Completer{}
+	}
 	if s.gitState == nil {
 		s.gitState = gitstate.New(gitstate.Options{Emit: s.emitGitState})
 	}
@@ -196,6 +207,7 @@ func NewMux(opts Options) *http.ServeMux {
 	mux.HandleFunc("POST /sessions", s.handleCreateSession)
 	mux.HandleFunc("GET /sessions/defaults", s.handleSessionDefaults)
 	mux.HandleFunc("POST /sessions/validate", s.handleValidateSession)
+	mux.HandleFunc("GET /fs/dirs", s.handleFSDirs)
 	mux.HandleFunc("POST /sessions/{id}/terminate", s.handleTerminateSession)
 	mux.HandleFunc("POST /sessions/{id}/resume", s.handleResumeSession)
 	mux.HandleFunc("POST /sessions/{id}/bounce", s.handleBounceSession)

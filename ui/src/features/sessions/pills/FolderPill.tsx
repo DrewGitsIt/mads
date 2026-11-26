@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { Caret } from "../../../components/Caret/Caret";
 import { Popover } from "../../../components/Popover/Popover";
 import { PathField } from "../../../components/PathField/PathField";
@@ -137,8 +137,16 @@ export function FolderPill({
       .catch(() => setWorkspaces([]));
   }, [client]);
 
+  // Completions come from the device the session would start on, so a
+  // bare name resolves beside that device's recent and workspace folders.
+  const complete = useCallback(
+    (prefix: string, signal: AbortSignal) => client.completeDirs(prefix, { signal }),
+    [client],
+  );
+
   function pick(path: string) {
-    const trimmed = path.trim();
+    // An accepted completion ends in "/" to keep drilling; the folder is the same without it.
+    const trimmed = path.trim().replace(/(.)\/+$/, "$1");
     if (!trimmed) return;
     onPickDir(trimmed);
     setDraft("");
@@ -218,6 +226,7 @@ export function FolderPill({
           onChange={setDraft}
           onPick={pick}
           noNativePicker={remote}
+          complete={complete}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();

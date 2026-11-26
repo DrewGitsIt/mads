@@ -78,6 +78,7 @@ import type {
   Session,
   SessionAuth,
   SessionDefaults,
+  DirCompletion,
   SessionReport,
   SessionTrust,
   SetSessionModelResponse,
@@ -2256,6 +2257,10 @@ export class FakeRouterClient implements RouterClient {
   // --- Session defaults (Launchpad preview) ---
   async getSessionDefaults(): Promise<SessionDefaults> {
     return this.sessionDefaults;
+  }
+
+  async completeDirs(): Promise<DirCompletion[]> {
+    return [];
   }
 
   async createWorkspace(): Promise<Workspace> {
