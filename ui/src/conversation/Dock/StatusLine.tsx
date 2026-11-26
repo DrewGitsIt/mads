@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useProviderInfos } from "../../router/useProviderInfos";
+import { useHiddenModels } from "../../router/useHiddenModels";
 import { useProviderModels } from "../../router/useProviderModels";
 import { hotkeyLabel } from "../../platform/hotkeys";
 import { personaLabel } from "./dockLabels";
@@ -34,6 +35,14 @@ export function StatusLine({
   const [openSeg, setOpenSeg] = useState<OpenSegment | null>(null);
   const modelsByProvider = useProviderModels();
   const providerInfos = useProviderInfos();
+  const hidden = useHiddenModels(openSeg === "model");
+  // Settings' hidden models leave the switcher too, except the one the
+  // session is running. A hidden provider doesn't apply: the session can't
+  // leave its own.
+  const hiddenHere = hidden.hidden_models?.[session.provider ?? ""] ?? [];
+  const models = (modelsByProvider[session.provider ?? ""] ?? []).filter(
+    (m) => m.id === session.model || !hiddenHere.includes(m.id),
+  );
   const close = () => setOpenSeg(null);
   const terminal = mode === "terminal";
 
@@ -59,7 +68,7 @@ export function StatusLine({
         <ModelSegment
           provider={session.provider}
           model={session.model}
-          models={modelsByProvider[session.provider ?? ""] ?? []}
+          models={models}
           open={openSeg === "model"}
           onOpen={() => setOpenSeg("model")}
           onClose={close}

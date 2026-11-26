@@ -85,6 +85,35 @@ describe("SessionDock", () => {
       expect(screen.queryByRole("listbox", { name: "Model" })).toBeNull();
     });
 
+    // Settings › Providers' hidden models leave the switcher too — never the
+    // one the session is running.
+    it("leaves out models hidden in Settings, but keeps the session's own", async () => {
+      const session = fixtureSessions["session-active"];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation((input: URL) => {
+          const url = input.toString();
+          const json = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+          if (url.endsWith("/providers")) return json([{ name: session.provider, matrix: {} }]);
+          if (url.endsWith("/config")) {
+            return json({ hidden_models: { [session.provider ?? ""]: ["claude-opus-5", session.model] } });
+          }
+          return json({
+            models: [
+              { id: "claude-sonnet-5", name: "Claude Sonnet 5", default: true },
+              { id: "claude-opus-5", name: "Claude Opus 5" },
+              { id: "claude-haiku-5", name: "Claude Haiku 5" },
+            ],
+          });
+        }),
+      );
+      renderDock();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Claude Sonnet 5" }));
+      await waitFor(() => expect(screen.queryByRole("option", { name: "Claude Opus 5" })).toBeNull());
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Claude Sonnet 5", "Claude Haiku 5"]);
+    });
+
     it("doesn't call onChangeModel when the current model is picked again", async () => {
       stubProviderModels([{ id: "claude-sonnet-5", name: "Claude Sonnet 5" }]);
       const onChangeModel = vi.fn();

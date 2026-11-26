@@ -1,12 +1,13 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { requestOpenSettings } from "../../../appNavigation";
 import { Caret } from "../../../components/Caret/Caret";
 import { Popover } from "../../../components/Popover/Popover";
-import { useHostClient, useIsRemoteHost } from "../../../router/hostScope";
+import { useIsRemoteHost } from "../../../router/hostScope";
+import { useHiddenModels } from "../../../router/useHiddenModels";
 import { useProviderCatalogs } from "../../../router/useProviderModels";
 import { modelDisplayName } from "../../../router/modelDisplay";
 import { providerLabel } from "../../settings/providerBehaviors";
-import type { Config, Model, ModelCatalog, ResolvedSessionField } from "../../../router/types";
+import type { Model, ModelCatalog, ResolvedSessionField } from "../../../router/types";
 import { LockedPill, type PillLock } from "./LockedPill";
 import { PillMenu, type PillMenuGroup, type PillMenuItem } from "./PillMenu";
 import pillStyles from "./pills.module.css";
@@ -38,35 +39,6 @@ export interface ModelPillProps {
   modified?: boolean;
 }
 
-/**
- * What Settings' Providers card hides on this device. Starting on another
- * device hides nothing: its config isn't reachable over the mesh (and a
- * remote start never asks for it), and guessing would hide the wrong things.
- */
-function useHidden(open: boolean): Pick<Config, "hidden_providers" | "hidden_models"> {
-  const client = useHostClient();
-  const remote = useIsRemoteHost();
-  const [hidden, setHidden] = useState<Pick<Config, "hidden_providers" | "hidden_models">>({});
-  useEffect(() => {
-    if (remote) {
-      setHidden({});
-      return;
-    }
-    let cancelled = false;
-    // On mount, and again on every open: Settings may have changed it since.
-    client
-      .getConfig()
-      .then((cfg) => {
-        if (!cancelled) setHidden({ hidden_providers: cfg.hidden_providers, hidden_models: cfg.hidden_models });
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [client, open, remote]);
-  return hidden;
-}
-
 export function ModelPill({
   provider,
   model,
@@ -78,7 +50,7 @@ export function ModelPill({
 }: ModelPillProps) {
   const [open, setOpen] = useState(false);
   const catalogs = useProviderCatalogs();
-  const hidden = useHidden(open);
+  const hidden = useHiddenModels(open);
   const remote = useIsRemoteHost();
 
   const models = catalogs[provider ?? ""]?.models ?? [];
