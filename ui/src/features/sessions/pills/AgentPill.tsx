@@ -4,6 +4,7 @@ import { Popover } from "../../../components/Popover/Popover";
 import { useHostClient } from "../../../router/hostScope";
 import type { Agent, ResolvedSessionField } from "../../../router/types";
 import { LockedPill, type PillLock } from "./LockedPill";
+import { PillMenu } from "./PillMenu";
 import pillStyles from "./pills.module.css";
 
 export interface AgentPillProps {
@@ -70,39 +71,32 @@ export function AgentPill({ value, resolved, onChange, onAuto, locked, modified 
         </button>
       }
     >
-      <div className={pillStyles.menu}>
-        <button
-          type="button"
-          className={[pillStyles.option, value === "auto" ? pillStyles.optionSelected : ""]
-            .filter(Boolean)
-            .join(" ")}
-          onClick={() => {
+      <PillMenu
+        placeholder="Search personas"
+        empty={<div className={pillStyles.groupLabel}>No personas yet</div>}
+        items={agents.map((agent) => ({
+          key: agent.id,
+          label: agent.name,
+          description: agent.description,
+          title: agent.description,
+          selected: isSelected(agent),
+          onPick: () => {
+            onChange(agent);
+            setOpen(false);
+          },
+        }))}
+        // Last whatever the search: it's the way out of choosing.
+        pinned={{
+          key: "auto",
+          label: "Auto",
+          description: "Picked from your goal when the session starts",
+          selected: value === "auto",
+          onPick: () => {
             onAuto();
             setOpen(false);
-          }}
-        >
-          Auto
-        </button>
-        {agents.length === 0 && <div className={pillStyles.groupLabel}>No personas yet</div>}
-        {agents.map((agent) => (
-          <button
-            key={agent.id}
-            type="button"
-            className={[
-              pillStyles.option,
-              isSelected(agent) ? pillStyles.optionSelected : "",
-            ]
-              .filter(Boolean)
-              .join(" ")}
-            onClick={() => {
-              onChange(agent);
-              setOpen(false);
-            }}
-          >
-            {agent.name}
-          </button>
-        ))}
-      </div>
+          },
+        }}
+      />
     </Popover>
   );
 }

@@ -16,6 +16,7 @@ import {
 import { optionsWith } from "../settingHelpers";
 import { SettingRow, SettingTag } from "../SettingRow";
 import { SettingsCard } from "../SettingsCard";
+import { ProvidersCard } from "./ProvidersCard";
 import { InlineLink, StatusLine, type StatusTone } from "../StatusLine";
 import { useCredentials } from "../state/useCredentials";
 import { useFastModelStatus } from "../state/useFastModelStatus";
@@ -146,6 +147,8 @@ export function ModelsSection({ config }: ModelsSectionProps) {
           </div>
         </SettingRow>
       </SettingsCard>
+
+      <ProvidersCard draft={draft} setDraft={setDraft} />
 
       <h3 className={styles.groupTitle}>Fast Model</h3>
       <SettingsCard>

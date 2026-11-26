@@ -90,11 +90,15 @@ func (s *server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 // matrix table (MADS-UX §11): the provider's declared support per behavior,
 // plus its declared enforcement level per portable permission intent
 // (Intents is nil for a provider that doesn't implement IntentEnforcer —
-// it has taken no stance on any intent).
+// it has taken no stance on any intent). Installed says whether its binary
+// is on this machine (Options.Installed); the model picker leaves out one
+// that isn't, and Settings says why with NotInstalledDetail.
 type providerInfo struct {
-	Name    string                `json:"name"`
-	Matrix  provider.Matrix       `json:"matrix"`
-	Intents provider.IntentMatrix `json:"intents,omitempty"`
+	Name               string                `json:"name"`
+	Matrix             provider.Matrix       `json:"matrix"`
+	Intents            provider.IntentMatrix `json:"intents,omitempty"`
+	Installed          bool                  `json:"installed"`
+	NotInstalledDetail string                `json:"not_installed_detail,omitempty"`
 }
 
 func (s *server) handleListProviders(w http.ResponseWriter, r *http.Request) {
@@ -105,7 +109,10 @@ func (s *server) handleListProviders(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue
 		}
-		info := providerInfo{Name: name, Matrix: p.Matrix()}
+		info := providerInfo{Name: name, Matrix: p.Matrix(), Installed: true}
+		if s.installed != nil {
+			info.Installed, info.NotInstalledDetail = s.installed(name)
+		}
 		if enforcer, ok := p.(provider.IntentEnforcer); ok {
 			info.Intents = enforcer.IntentMatrix()
 		}

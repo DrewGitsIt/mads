@@ -134,6 +134,47 @@ func TestListProviders(t *testing.T) {
 	}
 }
 
+// Installed comes from Options.Installed, per provider, with the reason a
+// provider isn't; with no Installed every provider reads installed.
+func TestListProvidersInstalled(t *testing.T) {
+	base := datatest.Start(t)
+	data := dataclient.New(base, "router")
+	sup := supervisor.New(data, []string{testChildBin}, []string{testChildBin}, nil)
+	t.Cleanup(func() { sup.Shutdown(context.Background()) })
+	type info struct {
+		Name               string `json:"name"`
+		Installed          bool   `json:"installed"`
+		NotInstalledDetail string `json:"not_installed_detail"`
+	}
+	list := func(installed func(string) (bool, string)) info {
+		opts := testOptions(t, data, sup)
+		opts.Installed = installed
+		srv := httptest.NewServer(api.New(opts))
+		t.Cleanup(srv.Close)
+		resp, err := http.Get(srv.URL + "/providers")
+		if err != nil {
+			t.Fatal(err)
+		}
+		infos := decodeJSON[[]info](t, resp)
+		if len(infos) != 1 {
+			t.Fatalf("GET /providers = %+v, want one entry", infos)
+		}
+		return infos[0]
+	}
+
+	if got := list(nil); !got.Installed || got.NotInstalledDetail != "" {
+		t.Errorf("no Installed: %+v, want installed with no detail", got)
+	}
+	var asked string
+	got := list(func(name string) (bool, string) {
+		asked = name
+		return false, "fake not found on PATH"
+	})
+	if asked != "fake" || got.Installed || got.NotInstalledDetail != "fake not found on PATH" {
+		t.Errorf("asked %q, got %+v; want fake asked and reported not installed with its detail", asked, got)
+	}
+}
+
 // intentEnforcer wraps fake.Fake to implement provider.IntentEnforcer, so
 // TestListProvidersIntentMatrix can assert the router surfaces a declared
 // enforcement matrix without needing a real provider adapter.

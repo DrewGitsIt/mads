@@ -80,6 +80,8 @@ describe("useProviderModels", () => {
       state: "unavailable",
       detail: "claude not installed",
       fetchedAt: undefined,
+      installed: true,
+      notInstalledDetail: undefined,
     });
   });
 
@@ -117,6 +119,33 @@ describe("useProviderModels", () => {
 
     await waitFor(() => expect(result.current["good"]).toBeDefined());
     expect(result.current["good"].models).toHaveLength(1);
-    expect(result.current["bad"]).toEqual({ models: [], state: "unavailable" });
+    expect(result.current["bad"]).toEqual({ models: [], state: "unavailable", installed: true, notInstalledDetail: undefined });
+  });
+
+  // GET /providers' installed rides along on each catalog; an older Router
+  // that doesn't send it reads installed.
+  it("carries each provider's installed flag and reason", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: URL) => {
+        const url = input.toString();
+        if (url.endsWith("/providers")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify([
+                { name: "kiro-cli", matrix: {}, installed: false, not_installed_detail: "kiro-cli not found" },
+                { name: "old", matrix: {} },
+              ]),
+              { status: 200 },
+            ),
+          );
+        }
+        return Promise.resolve(new Response(JSON.stringify({ models: [] }), { status: 200 }));
+      }),
+    );
+    const { result } = renderHook(() => useProviderCatalogs());
+    await waitFor(() => expect(result.current["old"]).toBeDefined());
+    expect(result.current["kiro-cli"]).toMatchObject({ installed: false, notInstalledDetail: "kiro-cli not found" });
+    expect(result.current["old"].installed).toBe(true);
   });
 });

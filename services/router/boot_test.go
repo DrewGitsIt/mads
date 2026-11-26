@@ -196,7 +196,8 @@ func bootCleanEnv(home string) []string {
 		}
 		env = append(env, e)
 	}
-	return append(env, "HOME="+home, "MADS_HOME="+home)
+	// The boot journeys start fake sessions (envTestProviders).
+	return append(env, "HOME="+home, "MADS_HOME="+home, envTestProviders+"=1")
 }
 
 func bootWaitHealth(t *testing.T, base string) {

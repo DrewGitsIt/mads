@@ -39,6 +39,7 @@ type server struct {
 	providers            *provider.Registry
 	creds                *credstore.Store
 	preflight            preflight.Checker
+	installed            func(provider string) (bool, string)
 	vaultRefs            *vault.RefStore
 	vaultSources         []vault.Source
 	registry             *registryclient.Client
@@ -91,6 +92,9 @@ type Options struct {
 	Providers     *provider.Registry
 	Creds         *credstore.Store
 	Preflight     preflight.Checker
+	// Installed reports whether a provider's binary is on this machine
+	// (preflight.ProviderInstalled); nil reports every provider installed.
+	Installed func(provider string) (bool, string)
 	VaultRefs     *vault.RefStore
 	VaultSources  []vault.Source
 	StaticHandler http.Handler
@@ -174,7 +178,7 @@ func NewMux(opts Options) *http.ServeMux {
 	if opts.StaticHandler == nil {
 		opts.StaticHandler = http.NotFoundHandler()
 	}
-	s := &server{data: opts.Data, sup: opts.Sup, jobs: opts.Jobs, providers: opts.Providers, creds: opts.Creds, preflight: opts.Preflight, vaultRefs: opts.VaultRefs, vaultSources: opts.VaultSources, version: opts.Version, registry: opts.Registry, runsDir: opts.RunsDir, attachments: opts.Attachments, fastModelFlagBaseURL: opts.FastModelFlagBaseURL, models: opts.Models, routerURL: opts.RouterURL, root: opts.Root, uiDist: opts.UIDist, startedAt: opts.StartedAt, repoState: opts.RepoState, gitState: opts.GitState, home: opts.Home, tokens: opts.Tokens, scoped: opts.Scoped}
+	s := &server{data: opts.Data, sup: opts.Sup, jobs: opts.Jobs, providers: opts.Providers, creds: opts.Creds, preflight: opts.Preflight, installed: opts.Installed, vaultRefs: opts.VaultRefs, vaultSources: opts.VaultSources, version: opts.Version, registry: opts.Registry, runsDir: opts.RunsDir, attachments: opts.Attachments, fastModelFlagBaseURL: opts.FastModelFlagBaseURL, models: opts.Models, routerURL: opts.RouterURL, root: opts.Root, uiDist: opts.UIDist, startedAt: opts.StartedAt, repoState: opts.RepoState, gitState: opts.GitState, home: opts.Home, tokens: opts.Tokens, scoped: opts.Scoped}
 	if s.gitState == nil {
 		s.gitState = gitstate.New(gitstate.Options{Emit: s.emitGitState})
 	}

@@ -119,6 +119,8 @@ export const FIELD_SECTION: Partial<Record<keyof Config, SectionId>> = {
   auto_commit_messages: "sessions",
 
   default_provider: "models",
+  hidden_providers: "models",
+  hidden_models: "models",
   fast_model_mode: "models",
   fast_model: "models",
   fast_model_base_url: "models",
@@ -166,6 +168,8 @@ export const FIELD_LABELS: Partial<Record<keyof Config, string>> = {
   auto_commit_messages: "Write commit messages for me",
 
   default_provider: "Default provider",
+  hidden_providers: "Hidden providers",
+  hidden_models: "Hidden models",
   fast_model_mode: "Fast Model runs on",
   fast_model: "Fast Model model",
   fast_model_base_url: "Fast Model endpoint",

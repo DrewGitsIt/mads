@@ -138,11 +138,18 @@ func fastModelDynamicConfig(cfg contracts.Config, flagBaseURL, flagAPIKeyEnv, fl
 	}
 }
 
+// envTestProviders, set to "1", registers the test-only providers (fake):
+// the e2e, smoke and perf harnesses set it. Without it fake is in neither
+// the model picker nor Settings — it's a scripted stand-in, not a harness
+// anyone would start a session in.
+const envTestProviders = "MADS_TEST_PROVIDERS"
+
 // buildProviderRegistry registers every provider the Router serves (API
-// listing + model-discovery spawns, inherit-mode env). Last
-// hand-registration site of its kind: W7.9's providers/load collapses
-// these blocks into descriptor loading — new providers go there, not here.
-func buildProviderRegistry(madsHome string) (*provider.Registry, error) {
+// listing + model-discovery spawns, inherit-mode env), and with
+// testProviders the fake one too. Last hand-registration site of its kind:
+// W7.9's providers/load collapses these blocks into descriptor loading —
+// new providers go there, not here.
+func buildProviderRegistry(madsHome string, testProviders bool) (*provider.Registry, error) {
 	providers := provider.NewRegistry()
 	if err := providers.Register(claudecode.New(claudecode.Config{})); err != nil {
 		return nil, fmt.Errorf("register claudecode provider: %w", err)
@@ -158,6 +165,9 @@ func buildProviderRegistry(madsHome string) (*provider.Registry, error) {
 	}
 	if err := providers.Register(codexcli.New(codexcli.Config{})); err != nil {
 		return nil, fmt.Errorf("register codex provider: %w", err)
+	}
+	if !testProviders {
+		return providers, nil
 	}
 	// WithTranscriptDir points this Router-local fake instance at the same
 	// $MADS_HOME/fake-transcripts a `mads run` child (cmd/mads/run.go) with
@@ -203,6 +213,7 @@ func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runne
 		Providers:            providers,
 		Creds:                creds,
 		Preflight:            pf,
+		Installed:            preflight.ProviderInstalled,
 		VaultRefs:            vaultRefs,
 		VaultSources:         vaultSources,
 		StaticHandler:        staticHandler,
@@ -379,7 +390,7 @@ func main() {
 		log.Printf("router: this device is %s", deviceID.Fingerprint().Short())
 	}
 
-	providers, err := buildProviderRegistry(*madsHome)
+	providers, err := buildProviderRegistry(*madsHome, os.Getenv(envTestProviders) == "1")
 	if err != nil {
 		log.Fatalf("router: %v", err)
 	}

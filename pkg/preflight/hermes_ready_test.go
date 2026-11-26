@@ -91,3 +91,24 @@ func TestRunVersionTimeoutKillsTheGroup(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// ProviderInstalled: a binary found is installed, one not found isn't (with
+// the reason), and a provider with no known binary (fake) always is — all
+// without running anything.
+func TestProviderInstalled(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("MADS_AGENT_BIN_DIR", bin)
+	t.Setenv("HOME", t.TempDir())
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if ok, detail := ProviderInstalled("claude-code"); !ok || detail != "" {
+		t.Errorf("claude-code = %v %q, want installed", ok, detail)
+	}
+	if ok, detail := ProviderInstalled("goose"); ok || !strings.Contains(detail, "goose not found") {
+		t.Errorf("goose = %v %q, want not installed, naming the binary", ok, detail)
+	}
+	if ok, _ := ProviderInstalled("fake"); !ok {
+		t.Error("fake reads not installed; a provider with no binary always is")
+	}
+}

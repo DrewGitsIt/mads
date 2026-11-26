@@ -155,6 +155,9 @@ describe("SettingsSurface", () => {
     // tests and links), and fields with no input on this page.
     const ID_ALIASES: Partial<Record<keyof Config, string[]>> = {
       hide_delegates_in_session_list: ["expose-delegates"],
+      // The Providers card's switches and chips, one per provider and model.
+      hidden_providers: ["providers-card"],
+      hidden_models: ["providers-card"],
       allow_sleep_during_pipelines: ["prevent-sleep"],
       env_passthrough: ["env-passthrough-input"],
       feature_flags: ["feature-flag-multi_repo", "feature-flag-linked_sessions", "feature-flag-remote_registry"],

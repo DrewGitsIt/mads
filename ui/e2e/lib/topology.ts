@@ -27,6 +27,9 @@ export function cleanEnv(home: string): NodeJS.ProcessEnv {
   }
   env.HOME = home;
   env.MADS_HOME = home;
+  // Every journey runs on the fake provider, which the Router only
+  // registers in test mode (services/router/main.go envTestProviders).
+  env.MADS_TEST_PROVIDERS = "1";
   return env;
 }
 

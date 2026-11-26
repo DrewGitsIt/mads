@@ -2082,6 +2082,12 @@ export interface Config {
   // /export downloads without asking. Absent or "" asks on first use.
   export_format?: ExportFormat;
 
+  // hidden_providers/hidden_models mirror pkg/contracts/config.go: what the
+  // Launchpad's model picker leaves out (Settings' Providers card).
+  // hidden_models is keyed by provider name. Absent hides nothing.
+  hidden_providers?: string[];
+  hidden_models?: Record<string, string[]>;
+
   default_workspace?: string;
   default_provider?: string;
   default_trust: SessionTrust;
@@ -2186,6 +2192,10 @@ export interface ProviderInfo {
   matrix: Record<ProviderBehavior, ProviderSupport>;
   /** Absent when the provider doesn't implement IntentEnforcer — no stance taken on any intent. */
   intents?: IntentMatrix;
+  /** Whether its binary is on this machine (preflight.ProviderInstalled); absent from an older Router reads installed. */
+  installed?: boolean;
+  /** Why not, when installed is false, e.g. "kiro-cli not found on PATH or in known install locations". */
+  not_installed_detail?: string;
 }
 
 // mirrors services/router/internal/api/reads.go behaviorInfo

@@ -92,3 +92,29 @@ describe("AgentPill", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("AgentPill search", () => {
+  it("shows each persona's description, searches it, and keeps Auto last", async () => {
+    const agents = [
+      makeAgent({ id: "a1", name: "code-reviewer", description: "Pipeline stage: review" }),
+      ...["planner", "tester", "writer", "researcher", "librarian"].map((name, i) =>
+        makeAgent({ id: `a${i + 2}`, name, description: `Does ${name} things` }),
+      ),
+    ];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(agents), { status: 200 })));
+    const onChange = vi.fn();
+    render(<AgentPill onChange={onChange} onAuto={vi.fn()} />);
+    fireEvent.click(screen.getByText("Select persona"));
+
+    await waitFor(() => expect(screen.getByText("Pipeline stage: review")).toBeTruthy());
+    const rows = () => screen.getAllByRole("button").slice(1).map((b) => b.querySelector("span")?.textContent);
+    expect(rows().at(-1)).toBe("Auto");
+
+    const search = screen.getByRole("searchbox", { name: "Search personas" });
+    fireEvent.change(search, { target: { value: "review" } });
+    expect(rows()).toEqual(["code-reviewer", "Auto"]);
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ id: "a1" }));
+    vi.unstubAllGlobals();
+  });
+});

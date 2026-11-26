@@ -32,15 +32,22 @@ describe("ModelPill empty states", () => {
     vi.unstubAllGlobals();
   });
 
-  it("explains an unavailable catalog with the harness's own reason", async () => {
+  // The harness's own error is Settings' to show in full; the menu says
+  // what's wrong in a word and links there.
+  it("says an unavailable catalog can't list models and links to Settings", async () => {
     stubCatalog({ models: [], state: "unavailable", detail: "claude model discovery: not logged in" });
+    const opened = vi.fn();
+    window.addEventListener("mads:open-settings", opened);
 
     render(<ModelPill onChange={vi.fn()} />);
     fireEvent.click(screen.getByText("Select model"));
 
-    await waitFor(() =>
-      expect(screen.getByText("claude model discovery: not logged in")).toBeTruthy(),
-    );
+    await waitFor(() => expect(screen.getByText(/can't list models/)).toBeTruthy());
+    expect(screen.queryByText(/not logged in/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Settings ›" }));
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(window.location.hash).toBe("#models");
+    window.removeEventListener("mads:open-settings", opened);
   });
 
   it("says it is still discovering rather than showing an empty menu", async () => {
@@ -59,14 +66,5 @@ describe("ModelPill empty states", () => {
     fireEvent.click(screen.getByText("Select model"));
 
     await waitFor(() => expect(screen.getByText("no models")).toBeTruthy());
-  });
-
-  it("falls back to a generic reason when unavailable carries no detail", async () => {
-    stubCatalog({ models: [], state: "unavailable" });
-
-    render(<ModelPill onChange={vi.fn()} />);
-    fireEvent.click(screen.getByText("Select model"));
-
-    await waitFor(() => expect(screen.getByText("model discovery unavailable")).toBeTruthy());
   });
 });

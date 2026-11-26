@@ -119,11 +119,26 @@ func TestGuardRefusesForgedRequests(t *testing.T) {
 	}
 }
 
+// Without test mode (MADS_TEST_PROVIDERS) the scripted fake provider is not
+// registered: it would otherwise show in the model picker and Settings.
+func TestBuildProviderRegistryLeavesOutFakeOutsideTestMode(t *testing.T) {
+	reg, err := buildProviderRegistry(t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Get("fake"); err == nil {
+		t.Error("fake is registered outside test mode")
+	}
+	if _, err := reg.Get("claude-code"); err != nil {
+		t.Errorf("claude-code: %v", err)
+	}
+}
+
 // TestBuildProviderRegistryIncludesGoose pins the registration set main()
 // boots with: goose and hermes alongside the pre-existing three, proving the
 // extraction out of main() was lossless.
 func TestBuildProviderRegistryIncludesGoose(t *testing.T) {
-	reg, err := buildProviderRegistry(t.TempDir())
+	reg, err := buildProviderRegistry(t.TempDir(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +157,7 @@ func TestBuildProviderRegistryIncludesGoose(t *testing.T) {
 // row with its behavior matrix straight from the registry — the goose
 // registration needed no handler changes (reads.go iterates the registry).
 func TestProvidersEndpointListsGoose(t *testing.T) {
-	providers, err := buildProviderRegistry(t.TempDir())
+	providers, err := buildProviderRegistry(t.TempDir(), true)
 	if err != nil {
 		t.Fatal(err)
 	}

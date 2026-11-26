@@ -283,6 +283,17 @@ type Config struct {
 	// without asking. Empty (every config predating it) asks on first use.
 	ExportFormat ExportFormat `json:"export_format,omitempty"`
 
+	// HiddenProviders and HiddenModels are Settings › Agents & models'
+	// Providers card: what the Launchpad's model picker leaves out. Stored
+	// as what's hidden, not what's shown, so a provider installed or a
+	// model pulled later appears with no extra step. HiddenModels is keyed
+	// by provider name, since model ids are only unique within one. A
+	// hidden provider or model that is a default still starts sessions;
+	// the picker keeps showing whichever one a session would start with.
+	// Per device, like the rest of Config: what's installed is.
+	HiddenProviders []string            `json:"hidden_providers,omitempty"`
+	HiddenModels    map[string][]string `json:"hidden_models,omitempty"`
+
 	// Session defaults (§3.7 General panel).
 	DefaultWorkspace string       `json:"default_workspace,omitempty"`
 	DefaultProvider  string       `json:"default_provider,omitempty"`

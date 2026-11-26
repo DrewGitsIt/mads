@@ -127,3 +127,27 @@ func checkProviderBinary(ctx context.Context, name string, spec providerBinary) 
 	}
 	return Check{Name: checkName, Healthy: true, Detail: name + " v" + version, Version: version}
 }
+
+// ProviderInstalled reports whether provider name's binary is on this
+// machine and usable — the model picker's "installed" (GET /providers),
+// which leaves a provider that isn't out of the picker. It is the first
+// half of checkProviderBinary: a lookup and, for hermes, the Ready check,
+// both file stats, never an exec, so it is cheap enough for every listing.
+// A provider this package knows no binary for (fake) is always installed.
+// detail says why not, as preflight's Check.Detail would.
+func ProviderInstalled(name string) (installed bool, detail string) {
+	spec, known := knownProviderBinaries[name]
+	if !known {
+		return true, ""
+	}
+	path, err := binlocate.Find(spec.Bin)
+	if err != nil {
+		return false, spec.Bin + " not found on PATH or in known install locations"
+	}
+	if spec.Ready != nil {
+		if err := spec.Ready(path); err != nil {
+			return false, "found at " + path + " but not usable here: " + err.Error()
+		}
+	}
+	return true, ""
+}

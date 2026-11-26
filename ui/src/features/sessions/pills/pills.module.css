@@ -301,3 +301,99 @@
   color: var(--text3);
   font: 400 var(--fs-chip) var(--sans);
 }
+
+/* PillMenu: the Persona and Model menus' search field and list. The list
+   scrolls under a field that stays put. */
+.searchMenu {
+  width: 280px;
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg1);
+  color: var(--text3);
+}
+
+.search:focus-within {
+  border-color: var(--accent);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text);
+  font: 400 var(--fs-sm) var(--sans);
+}
+
+.search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.searchHint {
+  font: 500 var(--fs-chip) var(--mono);
+}
+
+.searchList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.searchMatch {
+  background: transparent;
+  color: inherit;
+  font-weight: 700;
+}
+
+/* The row Enter would pick while searching. */
+.optionActive {
+  background: var(--bg3);
+}
+
+/* A persona's description: one line, the whole text in the row's title. */
+.optionDescriptionLine {
+  display: block;
+  overflow: hidden;
+  font-size: var(--fs-chip);
+  color: var(--text3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The model menu's way to Settings, and what it isn't showing. */
+.menuFooter {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: var(--space-1);
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  border-top: 1px solid var(--line-soft);
+  color: var(--text3);
+  font: 400 var(--fs-chip) var(--sans);
+}
+
+.settingsLink {
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--accent);
+  font: inherit;
+  font-style: normal;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settingsLink:hover {
+  text-decoration: underline;
+}

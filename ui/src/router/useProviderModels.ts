@@ -25,7 +25,17 @@ import type { Model, ModelCatalog } from "./types";
 // deliberately not a poll loop.
 const RETRY_MS = 2_000;
 
-type Catalogs = Record<string, ModelCatalog>;
+/**
+ * One provider's catalog plus whether its binary is on the host
+ * (GET /providers' installed — absent from an older Router reads
+ * installed). The Launchpad's model picker leaves out one that isn't.
+ */
+export interface ProviderCatalog extends ModelCatalog {
+  installed: boolean;
+  notInstalledDetail?: string;
+}
+
+type Catalogs = Record<string, ProviderCatalog>;
 
 // Per host ("" for this device): a remote session's models are its host's
 // (docs/MESH-MODE-DESIGN.md D3b).
@@ -37,15 +47,16 @@ export function resetProviderModelCache(): void {
 }
 
 async function fetchCatalogs(client: RouterClient): Promise<Catalogs> {
-  const providers = await client.listProviderNames();
+  const providers = await client.listProviders();
   const entries = await Promise.all(
-    providers.map(async (name) => {
+    providers.map(async ({ name, installed = true, not_installed_detail }) => {
+      const status = { installed, notInstalledDetail: not_installed_detail };
       try {
-        return [name, await client.listModelCatalog(name)] as const;
+        return [name, { ...(await client.listModelCatalog(name)), ...status }] as const;
       } catch {
         // One provider's failure must not blank the whole picker — the
         // others are still selectable.
-        return [name, { models: [], state: "unavailable" as const }] as const;
+        return [name, { models: [], state: "unavailable" as const, ...status }] as const;
       }
     }),
   );

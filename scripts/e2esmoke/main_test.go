@@ -214,7 +214,9 @@ func cleanEnv(home string) []string {
 		env = append(env, e)
 	}
 	return append(env, "HOME="+home, "MADS_HOME="+home,
-		binlocate.EnvAgentBinDir+"="+filepath.Join(home, "agent-bin-standins"))
+		binlocate.EnvAgentBinDir+"="+filepath.Join(home, "agent-bin-standins"),
+		// The smoke drives fake sessions, which the router only registers in test mode.
+		"MADS_TEST_PROVIDERS=1")
 }
 
 func waitHealth(t *testing.T, base string) {
