@@ -230,7 +230,8 @@ pattern lookup.
   **Peer lanes** (mesh mode, `internal/mesh/lanes.go`): `&peers=<name>:<seq>,...` (each
   name URL-escaped, at most 16) with `&peer_types=<types>` (required with `peers`, the
   `types` rules, applied to every lane) adds each named peer's log to the same response,
-  followed from its `seq` over that peer's pinned connection. Without `peers` the request
+  followed from its `seq` over that peer's pinned connection, and filtered by
+  `peer_types` here as well as there. Without `peers` the request
   isn't touched: the stream and its bytes are exactly as above. With it the local frames
   are unchanged, and each lane adds frames with no `id:` line (the connection's id is the
   local log's; a lane's cursor is the client's, per lane):
@@ -238,8 +239,9 @@ pattern lookup.
   `event: peer-lane.status` / `data: {"peer":"<name>","state":"live|reconnecting|unavailable|refused","code":"..."}`.
   The hyphen keeps both names out of the event-type namespace (`domain.name` in
   `[a-z0-9_]`). A lane that drops is retried on its own from the last seq it forwarded
-  (jittered backoff to 30 s, `reconnecting` then `live`); a peer answering 404/405 or 403
-  `not_exposed`, or not registered here (`peer_not_found`, also when it's removed
+  (jittered backoff to 30 s, `reconnecting` then `live`); a peer answering 404/405, 403
+  `not_exposed`, 400/422 or a redirect, one whose key isn't pinned or doesn't match
+  (`peer_unpaired`, `peer_pin_mismatch`), or not registered here (`peer_not_found`, also when it's removed
   mid-stream), is `unavailable`, and any other 403 `refused`: that lane stops and is
   never retried by the Router (the host audits refusals). Nothing a lane does closes,
   delays or errors the local stream, whose end ends the response. Bad `peers` or

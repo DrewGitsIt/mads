@@ -287,29 +287,87 @@ describe("peer lanes", () => {
     expect(getPeerLaneForTests("alexs-mac")?.state).toBe("paused");
   });
 
-  it("a lane the Router stopped widens back in once its recheck answers", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
+  it("a peer whose head answers but whose stream the Router stops never flaps the connection", async () => {
+    // One version behind: GET /events/head answers, but its /events
+    // rejects a rail type, so the Router stops the lane every time.
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.useFakeTimers();
-    let head: number | Response = 2;
-    stubHeads({ "/events/head": 1, "/peers/thinkpad/events/head": async () => (typeof head === "number" ? json(200, { seq: head }) : head.clone()) });
+    const seen = stubHeads({ "/events/head": 1, "/peers/thinkpad/events/head": 2 });
     sub({ types: ["session.created"] }, () => {});
-    const got: number[] = [];
     const reseeds = vi.fn();
-    sub({ peer: "thinkpad", types: ["session.agent_state"], onReseed: reseeds }, (e) => got.push(e.seq));
+    sub({ peer: "thinkpad", types: ["session.agent_state"], onReseed: reseeds }, () => {});
     await vi.advanceTimersByTimeAsync(0);
+    const heads = () => seen.filter((p) => p === "/peers/thinkpad/events/head").length;
     const s = latest();
     expect(lanesOf(s)).toBe("thinkpad:2");
-    statusFrame(s, "thinkpad", "unavailable", "not_found");
+    const opened = local().length;
+    statusFrame(s, "thinkpad", "unavailable", "validation_failed");
+    expect(getPeerLaneForTests("thinkpad")?.state).toBe("unavailable");
+    expect(getIncompatiblePeers().has("thinkpad")).toBe(true);
     // Stopped server-side: anything else claiming that lane is ignored.
     laneFrame(s, "thinkpad", envelope(3, "session.agent_state", "ses_r"));
-    expect(got).toEqual([]);
-    head = 20;
-    await vi.advanceTimersByTimeAsync(31_000);
-    expect(getPeerLaneForTests("thinkpad")).toEqual({ state: "live", cursor: 20 });
-    expect(reseeds).toHaveBeenCalledTimes(1);
+
+    // Ten old recheck periods, and a wake: no head read, no reconnect.
+    for (let i = 0; i < 9; i++) await vi.advanceTimersByTimeAsync(30_000);
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(heads()).toBe(1);
+    expect(local()).toHaveLength(opened);
+
+    // The stop backoff's first recheck (5 min): the head answers, one widen.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(heads()).toBe(2);
+    expect(local()).toHaveLength(opened + 1);
+    expect(lanesOf(latest())).toBe("thinkpad:2");
+    // The head answering clears nothing: the mark holds until the lane works.
+    expect(getIncompatiblePeers().has("thinkpad")).toBe(true);
+    statusFrame(latest(), "thinkpad", "unavailable", "validation_failed");
+    // The next is twice as far out: nothing in the next 9 minutes.
+    await vi.advanceTimersByTimeAsync(9 * 60_000);
+    expect(heads()).toBe(2);
+    expect(local()).toHaveLength(opened + 1);
+    expect(errors).toHaveBeenCalledTimes(1);
+    expect(getIncompatiblePeers().has("thinkpad")).toBe(true);
+
+    // The peer changing (a peer.* event) tries it now; once the lane has
+    // stayed live a while, it's working again and the mark clears.
+    resumePeerBuses("thinkpad");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(heads()).toBe(3);
+    expect(lanesOf(latest())).toBe("thinkpad:2");
+    expect(reseeds).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
     expect(getIncompatiblePeers().has("thinkpad")).toBe(false);
-    expect(s.closed).toBe(true);
-    expect(lanesOf(latest())).toBe("thinkpad:20");
+  });
+
+  it("a head and a Router that disagree about the peer back off, not loop at the floor", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(1);
+    stubHeads({ "/events/head": 1, "/peers/thinkpad/events/head": 2 });
+    sub({ types: ["session.created"] }, () => {});
+    sub({ peer: "thinkpad", types: ["session.agent_state"] }, () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    const start = local().length;
+    let answered = latest();
+    for (let i = 0; i < 60; i++) {
+      // Every connection that carries the lane: the Router has no such peer.
+      if (latest() !== answered || i === 0) {
+        answered = latest();
+        if (lanesOf(answered)) statusFrame(answered, "thinkpad", "unavailable", "peer_not_found");
+      }
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    // 1 + 2 + 4 + 8 + 16 + 30 s: at most six in a minute, not one a second.
+    expect(local().length - start).toBeLessThanOrEqual(6);
+  });
+
+  it("with only lanes subscribed, the local types match nothing rather than everything", async () => {
+    stubHeads({ "/events/head": 1, "/peers/thinkpad/events/head": 2 });
+    sub({ peer: "thinkpad", types: ["session.agent_state"] }, () => {});
+    await flush();
+    const url = new URL(latest().url);
+    expect(url.searchParams.get("types")).toBe("none.none");
+    expect(url.searchParams.get("peers")).toBe("thinkpad:2");
   });
 
   it("lane traffic never moves BusHealth", async () => {

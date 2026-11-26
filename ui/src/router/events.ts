@@ -78,6 +78,22 @@ const REFUSED_OPEN_LOG_AFTER = 3;
 const LANE_WIDEN_WAIT_MS = 250;
 // The Router's cap on one connection's lanes (services/router lanes.go).
 const MAX_LANES = 16;
+// A lane the Router stopped (its head answers, its stream doesn't: a peer
+// one version behind rejecting a subscribed type) is rechecked this long
+// after the stop, doubling with each stop to the max; a head read alone
+// proves nothing about the stream, so only this, or a peer change
+// (resumePeerBuses), tries it again.
+const LANE_STOP_RECHECK_MS = PAUSED_RECHECK_MS;
+const LANE_STOP_RECHECK_MAX_MS = 60 * 60_000;
+// How long a lane must stay live (or deliver) before it counts as working
+// again: only then are its stop count and head-retry backoff forgotten and
+// its peer's "needs update" mark cleared.
+const LANE_SETTLE_MS = 2 * 60_000;
+// The local types when only lanes ride the connection: an empty types=
+// would mean every local event. Well-formed and never registered (the
+// Data Service accepts it and it matches nothing; pinned by
+// services/data's TestGetEventsNoneNoneMatchesNothing).
+const NO_LOCAL_TYPES = "none.none";
 // The lane frames (services/router lanes.go): hyphenated, so no event
 // type can ever be named like one.
 const LANE_EVENT_FRAME = "peer-lane.event";
@@ -575,7 +591,7 @@ class Bus {
 
   private buildUrl(types: string[], since: number, lanes: Lane[] = [], peerTypes: string[] = []): string {
     const url = this.url(this.eventsPath);
-    url.searchParams.set("types", types.join(","));
+    url.searchParams.set("types", lanes.length > 0 && types.length === 0 ? NO_LOCAL_TYPES : types.join(","));
     url.searchParams.set("since", String(since));
     if (this.sessionId) url.searchParams.set("session_id", this.sessionId);
     if (lanes.length > 0) {
@@ -618,6 +634,7 @@ class Bus {
     if (!lane || !this.connectedLanes.has(peer)) return;
     if (env.seq <= (lane.cursor ?? 0)) return;
     lane.cursor = env.seq;
+    lane.settle(); // delivering: the stream works
     for (const sub of lane.subs) {
       if (!sub.types.includes(env.type)) continue;
       sub.onEvent(env);
@@ -991,7 +1008,7 @@ class Bus {
       this.resume();
       return;
     }
-    if (this.isLocal) this.resumeLanes();
+    if (this.isLocal) this.resumeLanes(undefined, true);
     if (this.incompatible || this.subscriptions.size === 0 || this.source || this.headPending) return;
     this.reconnectAttempt = 0;
     this.openConnection();
@@ -1038,9 +1055,13 @@ class Bus {
     this.laneWidenTimer = undefined;
   }
 
-  /** A degraded lane (or only `peer`'s) tries its head now. */
-  resumeLanes(peer?: string): void {
-    for (const lane of this.lanes.values()) if (peer === undefined || lane.peer === peer) lane.resume();
+  /** A degraded lane (or only `peer`'s) tries its head now; see Lane.resume. */
+  resumeLanes(peer?: string, wake = false): void {
+    for (const lane of this.lanes.values()) if (peer === undefined || lane.peer === peer) lane.resume(wake);
+  }
+
+  laneHoldsMark(peer: string): boolean {
+    return this.lanes.get(peer)?.holdsMark ?? false;
   }
 
   /**
@@ -1121,7 +1142,18 @@ class Lane {
   state: "pending" | "live" | "unavailable" | "paused" = "pending";
   headPending = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  // The head-retry backoff's step. Not reset by a head answering: only by
+  // the lane settling (LANE_SETTLE_MS), so a head and a Router that
+  // disagree about the peer can't loop at the backoff's floor.
   private attempt = 0;
+  // The Router stopped this lane's stream (peer-lane.status), and how many
+  // times since it last settled: while set, a head that answers re-admits
+  // it only at the stop backoff, never by itself.
+  private stopCode: string | undefined;
+  private stops = 0;
+  private settleTimer: ReturnType<typeof setTimeout> | undefined;
+  // Logged once per outage, until the lane settles.
+  private logged = false;
   // Bumped by teardown, so a head read that lands after it is ignored.
   private gen = 0;
   // Set by a degraded state: the next head that answers starts over.
@@ -1206,7 +1238,6 @@ class Lane {
   }
 
   private admit(head: number): void {
-    this.attempt = 0;
     if (this.reseedOnHead) {
       // What was read while degraded wasn't ordered against this log.
       this.cursor = head;
@@ -1220,8 +1251,36 @@ class Lane {
     this.reseedOnHead = false;
     this.state = "live";
     this.markReady();
-    peerHeadAnswered(this.peer);
+    // After a stop by the Router, the head answering says nothing about
+    // the stream: the peer stays marked until the lane settles.
+    if (this.stopCode === undefined) peerHeadAnswered(this.peer);
+    this.armSettle();
     if (this.subs.size > 0) this.bus.laneWanted();
+  }
+
+  private armSettle(): void {
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+    this.settleTimer = setTimeout(() => {
+      this.settleTimer = undefined;
+      if (this.state === "live") this.settle();
+    }, LANE_SETTLE_MS);
+  }
+
+  /** Live for a while, or delivered: working again. */
+  settle(): void {
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+    this.settleTimer = undefined;
+    const held = this.stopCode !== undefined;
+    this.attempt = 0;
+    this.stops = 0;
+    this.stopCode = undefined;
+    this.logged = false;
+    if (held) peerHeadAnswered(this.peer);
+  }
+
+  /** Whether this lane keeps its peer's mark set (a stop not yet settled). */
+  get holdsMark(): boolean {
+    return this.stopCode !== undefined && this.state !== "paused";
   }
 
   // A head read that may answer next time: the peer's own backoff.
@@ -1236,7 +1295,10 @@ class Lane {
   }
 
   private degrade(state: "unavailable" | "paused", detail: string): void {
-    const already = this.state === state;
+    const already = this.logged;
+    this.logged = true;
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+    this.settleTimer = undefined;
     this.state = state;
     this.reseedOnHead = true;
     this.markReady();
@@ -1252,13 +1314,16 @@ class Lane {
   private scheduleRecheck(): void {
     this.clearTimer();
     if (this.subs.size === 0) return;
-    this.timer = setTimeout(
-      () => {
-        this.timer = undefined;
-        if (this.subs.size > 0) this.check();
-      },
-      this.state === "paused" ? PAUSED_RECHECK_MS : PEER_BACKOFF_MAX_MS,
-    );
+    const delay =
+      this.stopCode !== undefined
+        ? Math.min(LANE_STOP_RECHECK_MAX_MS, LANE_STOP_RECHECK_MS * 2 ** Math.max(0, this.stops - 1))
+        : this.state === "paused"
+          ? PAUSED_RECHECK_MS
+          : PEER_BACKOFF_MAX_MS;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      if (this.subs.size > 0) this.check();
+    }, delay);
   }
 
   /** The Router's peer-lane.status for this lane on the open connection. */
@@ -1266,21 +1331,32 @@ class Lane {
     if (this.state !== "live") return;
     if (state === "unavailable" && code === "peer_not_found") {
       // Not the peer's answer: this Router doesn't have it (yet). Its head
-      // is retried, and the lane resumes from its cursor when it answers.
+      // is retried on the backoff admit() doesn't reset, and the lane
+      // resumes from its cursor when it answers.
+      if (this.settleTimer) clearTimeout(this.settleTimer);
+      this.settleTimer = undefined;
       this.state = "pending";
       this.retry();
-    } else if (state === "unavailable") {
-      this.degrade("unavailable", `the Router stopped following it (${code ?? "unavailable"})`);
-    } else if (state === "refused") {
-      this.degrade("paused", `the Router was refused (${code ?? "refused"})`);
+    } else if (state === "unavailable" || state === "refused") {
+      this.stops++;
+      this.stopCode = code ?? state;
+      this.degrade(
+        state === "unavailable" ? "unavailable" : "paused",
+        `the Router stopped following it (${this.stopCode})`,
+      );
     }
     // "live" and "reconnecting": the Router's own retry, nothing to do.
   }
 
-  /** Try a degraded lane's head now (resumePeerBuses, a wake). */
-  resume(): void {
+  /**
+   * Try a degraded lane's head now: resumePeerBuses (something about the
+   * peer changed), or a wake. A wake never retries a lane the Router
+   * stopped: only the peer changing, or the stop backoff, does.
+   */
+  resume(wake = false): void {
     if (this.state !== "paused" && this.state !== "unavailable" && !(this.state === "pending" && this.timer)) return;
     if (this.subs.size === 0 || this.headPending) return;
+    if (wake && this.stopCode !== undefined) return;
     this.attempt = 0;
     this.check();
   }
@@ -1290,7 +1366,7 @@ class Lane {
    * starts over (now, or as if new when idle, like Bus.peerAnswered).
    */
   peerAnswered(): void {
-    if (this.state !== "unavailable" || this.headPending) return;
+    if (this.state !== "unavailable" || this.headPending || this.stopCode !== undefined) return;
     if (this.subs.size > 0) {
       this.resume();
       return;
@@ -1306,9 +1382,10 @@ class Lane {
 
   teardown(): void {
     this.clearTimer();
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+    this.settleTimer = undefined;
     this.gen++;
     this.headPending = false;
-    this.attempt = 0;
   }
 }
 
@@ -1319,7 +1396,9 @@ class Lane {
  */
 function peerHeadAnswered(peer: string, except?: Bus): void {
   for (const bus of buses.values()) if (bus !== except) bus.peerAnswered(peer);
-  clearPeerIncompatible(peer);
+  // Not while its lane's stream was stopped by the Router and hasn't
+  // settled since: a head answering doesn't make that peer followable.
+  if (!buses.get(LOCAL)?.laneHoldsMark(peer)) clearPeerIncompatible(peer);
 }
 
 // --- The buses ----------------------------------------------------------------

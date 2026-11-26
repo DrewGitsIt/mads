@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/drewkidwell/mads/pkg/contracts"
+	"github.com/drewkidwell/mads/pkg/devicekey"
+	"github.com/drewkidwell/mads/pkg/meshnet"
 )
 
 // --- Peer lanes on GET /events ----------------------------------------------
@@ -198,6 +200,13 @@ func (m *Manager) serveLanes(w http.ResponseWriter, r *http.Request, next http.H
 
 	ctx, cancel := context.WithCancel(r.Context())
 	var wg sync.WaitGroup
+	// The local stream ended (or the client went, or the local chain
+	// panicked: http.ErrAbortHandler): so does every lane, before the
+	// handler returns and the response with it.
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
 	out := &laneStream{ResponseWriter: w}
 	// Lanes start once the local stream has answered 200: an error there
 	// (the Data Service down) is the response, as without lanes.
@@ -213,10 +222,6 @@ func (m *Manager) serveLanes(w http.ResponseWriter, r *http.Request, next http.H
 		}
 	}
 	next.ServeHTTP(out, local)
-	// The local stream ended (or the client went): so does every lane,
-	// before the handler returns and the response with it.
-	cancel()
-	wg.Wait()
 }
 
 // laneStream is the response both the local stream and the lanes write.
@@ -349,12 +354,15 @@ func (m *Manager) runLane(ctx context.Context, out *laneStream, spec laneSpec, t
 		return out.status(spec.peer, state, code) == nil
 	}
 	for ctx.Err() == nil {
+		// Taken before the lookup: a Reload landing between the two is
+		// still seen by the attempt.
+		reload := m.reloads()
 		p, ok := m.peer(spec.peer)
 		if !ok {
 			_ = say(laneUnavailable, "peer_not_found")
 			return
 		}
-		res := m.followLane(ctx, out, p, spec.peer, types, &since, say)
+		res := m.followLane(ctx, out, p, reload, spec.peer, types, &since, say)
 		if res.gone || ctx.Err() != nil {
 			return
 		}
@@ -387,7 +395,7 @@ func (m *Manager) runLane(ctx context.Context, out *laneStream, spec laneSpec, t
 
 // followLane is one attempt: open p's stream from *since and forward its
 // frames until it ends.
-func (m *Manager) followLane(ctx context.Context, out *laneStream, p contracts.Peer, name, types string, since *int64, say func(state, code string) bool) laneOutcome {
+func (m *Manager) followLane(ctx context.Context, out *laneStream, p contracts.Peer, reload <-chan struct{}, name, types string, since *int64, say func(state, code string) bool) laneOutcome {
 	// A peer removed from this list (or moved, or re-pinned) is no longer
 	// one to follow: its stream ends at the next Reload, and runLane finds
 	// it gone, or follows it where it is now.
@@ -407,7 +415,9 @@ func (m *Manager) followLane(ctx context.Context, out *laneStream, p contracts.P
 			select {
 			case <-ctx.Done():
 				return
-			case <-m.reloads():
+			case <-reload:
+				// The next signal first, then the check, for the same reason.
+				reload = m.reloads()
 				if now, ok := m.peer(p.ID); !ok || now.MeshURL != p.MeshURL || now.Fingerprint != p.Fingerprint {
 					cancel()
 					return
@@ -420,8 +430,7 @@ func (m *Manager) followLane(ctx context.Context, out *laneStream, p contracts.P
 		if ctx.Err() != nil {
 			return ended()
 		}
-		state, _ := dialFailure(p, err)
-		return laneOutcome{code: "peer_" + string(state)}
+		return laneDialFailure(p, err)
 	}
 	q := url.Values{"types": {types}, "since": {strconv.FormatInt(*since, 10)}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+c.host+"/events?"+q.Encode(), nil)
@@ -436,8 +445,7 @@ func (m *Manager) followLane(ctx context.Context, out *laneStream, p contracts.P
 		if ctx.Err() != nil {
 			return ended()
 		}
-		state, _ := dialFailure(p, err)
-		return laneOutcome{code: "peer_" + string(state)}
+		return laneDialFailure(p, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_ = sanitizePeerResponse(p.Name)(resp)
@@ -447,6 +455,7 @@ func (m *Manager) followLane(ctx context.Context, out *laneStream, p contracts.P
 	if !say(laneLive, "") {
 		return laneOutcome{gone: true}
 	}
+	patterns := strings.Split(types, ",")
 	started := time.Now()
 	delivered := false
 	sc := bufio.NewScanner(resp.Body)
@@ -458,23 +467,29 @@ func (m *Manager) followLane(ctx context.Context, out *laneStream, p contracts.P
 		switch {
 		case len(line) == 0:
 			if data != nil {
+				var head struct {
+					Seq  int64               `json:"seq"`
+					Type contracts.EventType `json:"type"`
+				}
+				parsed := json.Unmarshal(data, &head) == nil
 				seq := id
 				if seq < 0 {
-					var head struct {
-						Seq int64 `json:"seq"`
-					}
-					_ = json.Unmarshal(data, &head)
 					seq = head.Seq
 				}
 				// Never forward what this lane already did (a peer that
-				// resumes inclusively), nor what the client can't parse.
-				if seq > *since && json.Valid(data) {
+				// resumes inclusively), nor what the client can't parse,
+				// nor a type outside peer_types: a peer that ignores its
+				// types filter can't push its whole log down the window's
+				// one connection. Skipped ones still move the cursor.
+				if seq > *since && parsed && matchesAny(head.Type, patterns) {
 					frame, _ := json.Marshal(laneEvent{Peer: name, Envelope: data})
 					if out.frame(laneEventFrame, frame) != nil {
 						return laneOutcome{gone: true}
 					}
-					*since = seq
 					delivered = true
+				}
+				if seq > *since && parsed {
+					*since = seq
 				}
 			}
 			id, data = -1, nil
@@ -495,6 +510,45 @@ func (m *Manager) followLane(ctx context.Context, out *laneStream, p contracts.P
 		return laneOutcome{stop: true, state: laneUnavailable, code: "frame_too_large"}
 	}
 	return laneOutcome{code: "stream_ended", healthy: delivered || time.Since(started) >= laneHealthyAfter}
+}
+
+func matchesAny(t contracts.EventType, patterns []string) bool {
+	for _, p := range patterns {
+		if t.MatchesFilter(p) {
+			return true
+		}
+	}
+	return false
+}
+
+// laneDialFailure is a lane's attempt that couldn't reach p. A peer whose
+// key isn't pinned, or that answers with another key, won't get better by
+// asking every 30 s: that lane stops, saying why. Anything else (offline,
+// no shared network) is retried.
+func laneDialFailure(p contracts.Peer, err error) laneOutcome {
+	var pin *devicekey.PinError
+	var race *meshnet.RaceError
+	switch {
+	case errors.Is(err, errUnpaired):
+		return laneOutcome{stop: true, state: laneUnavailable, code: "peer_" + string(contracts.PeerUnpaired)}
+	case errors.As(err, &pin):
+		return laneOutcome{stop: true, state: laneUnavailable, code: "peer_pin_mismatch"}
+	case errors.As(err, &race) && startedCount(race.Attempts) > 0 && allPinned(race.Attempts):
+		return laneOutcome{stop: true, state: laneUnavailable, code: "peer_pin_mismatch"}
+	}
+	state, _ := dialFailure(p, err)
+	return laneOutcome{code: "peer_" + string(state)}
+}
+
+// allPinned: every started attempt met a device with another key.
+func allPinned(as []meshnet.Attempt) bool {
+	for _, a := range as {
+		var pin *devicekey.PinError
+		if a.Started && !errors.As(a.Err, &pin) {
+			return false
+		}
+	}
+	return true
 }
 
 // laneRefusal classifies a peer's non-200 answer to a lane's stream, the

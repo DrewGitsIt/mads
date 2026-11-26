@@ -370,3 +370,25 @@ func TestGetEventsHead(t *testing.T) {
 		t.Fatalf("head = %d, want %d", got, last.Seq)
 	}
 }
+
+// The UI's event bus sends types=none.none when only peer lanes ride its
+// connection (ui/src/router/events.ts NO_LOCAL_TYPES): an empty types
+// would mean every type. It must be accepted and match nothing.
+func TestGetEventsNoneNoneMatchesNothing(t *testing.T) {
+	srv, _ := newTestServer(t)
+	postEvent(t, srv, contracts.Envelope{Type: contracts.TaskCreated, SessionID: "ses_u", Actor: "t", Payload: json.RawMessage(`{}`)})
+	resp, err := srv.Client().Get(srv.URL + "/events?types=none.none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var events []contracts.Envelope
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&events) != nil || len(events) != 0 {
+		t.Fatalf("status %d, events %+v", resp.StatusCode, events)
+	}
+	for _, typ := range contracts.EventTypes {
+		if typ.Domain() == "none" {
+			t.Fatalf("%s is registered: none.none would no longer match nothing", typ)
+		}
+	}
+}

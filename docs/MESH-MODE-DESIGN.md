@@ -38,10 +38,13 @@ connection per peer, and none added.
   collide with one.
 - Per lane, the Router opens the peer's `/events?types=<peer_types>&since=`
   over the same pinned connection `forward` relays through, its answer
-  sanitized the same way, and forwards frames tracking the last seq sent.
+  sanitized the same way, and forwards frames tracking the last seq sent;
+  it applies `peer_types` itself too, so a peer that ignores its filter
+  can't push its whole log down the window's connection.
   A drop retries that lane alone from there (jittered backoff to 30 s);
-  404/405, 403 `not_exposed` or `peer_not_found` (also: the peer removed
-  mid-stream) is `unavailable` and 403 otherwise `refused`, both final for
+  404/405, 403 `not_exposed`, 400/422, a redirect, an unpinned or
+  mismatched key, or `peer_not_found` (also: the peer removed mid-stream)
+  is `unavailable` and 403 otherwise `refused`, both final for
   that request (a refusal is never retried server-side: the host audits
   each). Frames are written whole under one lock; every lane ends with the
   request; the local stream's end ends the response, and nothing a lane
@@ -57,15 +60,23 @@ it). A head that maps to unavailable or refused (the bus's own mapping)
 keeps the peer out of the URL and rechecks by head read alone (30 s, or
 on resume / a peer.* event / a wake / 5 min), so an older or refusing peer
 never makes the connection reconnect. A `peer-lane.status` stop leaves the
-URL at the next natural reconnect. Lane frames never move LOCAL's cursor
-or BusHealth.
+URL at the next natural reconnect; and since its head answering proves
+nothing about its stream (a peer one version behind answers the head but
+rejects a type), such a lane is re-admitted only on a peer change
+(`resumePeerBuses`) or a stop backoff (5 min, doubling to 1 h), with its
+peer kept marked and one log line, until it stays live 2 min or delivers.
+The head-retry backoff is likewise only reset by that settling. With only
+lanes subscribed, the local `types` is `none.none` (well-formed,
+unregistered: matches nothing). Lane frames never move LOCAL's cursor or
+BusHealth.
 
 **Rail**: one lane per device the list shows (All devices or the one in
 scope; visible; connected, or marked by this window as unable to serve its
 log, so its slow recheck keeps going). Its seeds are that device's
 `GET /delegates` and, since a host doesn't expose the window-wide
 `GET /permission-requests` over the mesh, each active remote session's
-`GET /sessions/{id}/permission-requests`, all behind the lane's barrier,
+`GET /sessions/{id}/permission-requests` (two at a time), all behind the
+lane's barrier,
 merged under the stream like the local seeds.
 
 **Still its own connection:** a remote session open in the conversation

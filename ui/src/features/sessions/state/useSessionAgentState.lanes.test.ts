@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useSessionAgentState } from "./useSessionAgentState";
 import { getPeerLaneForTests, resetEventsBusForTests } from "../../../router/events";
 import { refreshPeers, resetMeshForTests, setMeshScope } from "../../../router/mesh";
+import { router } from "../../../router/client";
 import { FakeEventSource } from "../../../router/testFakeEventSource";
 import type { Delegate, PeerStatus, Session } from "../../../router/types";
 
@@ -180,5 +181,34 @@ describe("useSessionAgentState — other devices' sessions", () => {
     rerender();
     await settle();
     expect(FakeEventSource.instances.length).toBe(before);
+  });
+
+  it("reads remote sessions' approvals two at a time, and asks again for one that failed", async () => {
+    const peers = [peerRow("thinkpad")];
+    const s = stub(peers);
+    await showAll();
+    let inFlight = 0;
+    let most = 0;
+    const asked: string[] = [];
+    vi.spyOn(router, "getPermissionRequests").mockImplementation(async (id: string) => {
+      asked.push(id);
+      inFlight++;
+      most = Math.max(most, inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight--;
+      if (id === "ses_3" && asked.filter((a) => a === id).length === 1) throw new Error("502");
+      return [];
+    });
+    const ten = Array.from({ length: 10 }, (_, i) => remoteSession(`ses_${i}`, "thinkpad"));
+    const { rerender } = renderHook(({ list }) => useSessionAgentState(list), { initialProps: { list: ten } });
+    await settle();
+    s.answerHead("thinkpad", 1);
+    await waitFor(() => expect(asked).toHaveLength(10));
+    expect(most).toBe(2);
+    // The next run (the list changed) asks again for the one that failed,
+    // and for the new one; never again for the rest.
+    rerender({ list: [...ten, remoteSession("ses_new", "thinkpad")] });
+    await waitFor(() => expect(asked).toHaveLength(12));
+    expect(asked.slice(10).sort()).toEqual(["ses_3", "ses_new"]);
   });
 });

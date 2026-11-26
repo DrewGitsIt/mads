@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,10 +13,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/drewkidwell/mads/pkg/contracts"
+	"github.com/drewkidwell/mads/pkg/devicekey"
+	"github.com/drewkidwell/mads/pkg/meshnet"
 )
 
 // feed is a scripted event log served as an SSE stream the way the
@@ -82,6 +86,9 @@ func (f *feed) serve(w http.ResponseWriter, r *http.Request) {
 	w.(http.Flusher).Flush()
 	f.mu.Lock()
 	f.open++
+	// The drop this stream answers to: taken once, so a drop is never
+	// missed between two batches.
+	drop := f.drop
 	f.mu.Unlock()
 	defer func() {
 		f.mu.Lock()
@@ -95,7 +102,7 @@ func (f *feed) serve(w http.ResponseWriter, r *http.Request) {
 		if int(since) < len(f.log) {
 			batch = append(batch, f.log[since:]...)
 		}
-		changed, drop := f.changed, f.drop
+		changed := f.changed
 		f.mu.Unlock()
 		for _, e := range batch {
 			data, _ := json.Marshal(e)
@@ -716,4 +723,174 @@ func TestLaneStopsWhenItsPeerIsRemoved(t *testing.T) {
 		s, _ := laneSeqs(t, got)
 		return countLocal(got) == 1 && len(s["alexs-mac"]) == 1
 	})
+}
+
+// A peer whose head answers but whose stream refuses the request (a type
+// its build rejects: 400; 422; a redirect) stops that lane, asked once:
+// the Router never loops on it.
+func TestLaneStreamRejectedIsAskedOnce(t *testing.T) {
+	fastLanes(t)
+	h := newHarness(t)
+	bad, unproc, healthy := newFeed(), newFeed(), newFeed()
+	bad.refuse, bad.refuseCode = http.StatusBadRequest, "validation_failed"
+	unproc.refuse, unproc.refuseCode = http.StatusUnprocessableEntity, "validation_failed"
+	lanePeer(t, h, "thinkpad", bad)
+	lanePeer(t, h, "alexs-mac", unproc)
+	lanePeer(t, h, "healthy", healthy)
+	redirecting := newFakePeer(t, "redirector")
+	h.addPeer(t, redirecting)
+	var redirected atomic.Int32
+	redirecting.mu.Lock()
+	redirecting.answer = func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/events" {
+			redirected.Add(1)
+		}
+		http.Redirect(w, r, "https://192.0.2.10"+r.URL.RequestURI(), http.StatusFound)
+	}
+	redirecting.mu.Unlock()
+	srv := laneServer(t, h, newFeed())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, ch := stream(t, ctx, lanesURL(srv.URL, "thinkpad:0,alexs-mac:0,redirector:0,healthy:0"), nil)
+	frames := collect(t, ch, func(got []sseFrame) bool { _, st := laneSeqs(t, got); return len(st) == 4 })
+	_, st := laneSeqs(t, frames)
+	for peer, want := range map[string]string{
+		"thinkpad":   "[unavailable:validation_failed]",
+		"alexs-mac":  "[unavailable:validation_failed]",
+		"redirector": "[unavailable:peer_redirect]",
+		"healthy":    "[live:]",
+	} {
+		if got := fmt.Sprint(st[peer]); got != want {
+			t.Errorf("%s: %s, want %s", peer, got, want)
+		}
+	}
+	time.Sleep(300 * time.Millisecond) // several backoff periods at fastLanes
+	if n, m := len(bad.opened()), len(unproc.opened()); n != 1 || m != 1 {
+		t.Fatalf("asked %d and %d times", n, m)
+	}
+	if n := redirected.Load(); n != 1 {
+		t.Fatalf("redirector asked %d times", n)
+	}
+}
+
+// A peer that ignores its types filter can't push other types down the
+// lane; what it skipped still moves the lane's cursor.
+func TestLaneAppliesPeerTypesItself(t *testing.T) {
+	fastLanes(t)
+	h := newHarness(t)
+	thinkpad := newFeed() // serves every type, whatever ?types= says
+	thinkpad.append("session.agent_state", 1)
+	thinkpad.append("session.created", 2)
+	thinkpad.append("session.delegate_changed", 1)
+	lanePeer(t, h, "thinkpad", thinkpad)
+	srv := laneServer(t, h, newFeed())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, ch := stream(t, ctx, lanesURL(srv.URL, "thinkpad:0"), nil)
+	frames := collect(t, ch, func(got []sseFrame) bool { s, _ := laneSeqs(t, got); return len(s["thinkpad"]) == 2 })
+	if s, _ := laneSeqs(t, frames); fmt.Sprint(s["thinkpad"]) != "[1 4]" {
+		t.Fatalf("forwarded %v", s)
+	}
+	thinkpad.append("session.created", 1)
+	time.Sleep(200 * time.Millisecond) // seq 5 reaches the lane, and is skipped
+	thinkpad.dropStreams()
+	thinkpad.append("session.agent_state", 1)
+	more := collect(t, ch, func(got []sseFrame) bool { s, _ := laneSeqs(t, got); return len(s["thinkpad"]) == 1 })
+	if s, _ := laneSeqs(t, more); fmt.Sprint(s["thinkpad"]) != "[6]" {
+		t.Fatalf("after the drop %v", s)
+	}
+	if q, _ := url.ParseQuery(thinkpad.opened()[1]); q.Get("since") != "5" {
+		t.Fatalf("resumed from %v", q)
+	}
+}
+
+// A key that isn't pinned, or a device answering with another key, stops
+// the lane: retrying every 30 s can't fix it. Being offline is retried.
+func TestLaneDialFailureStopsOnKeyProblems(t *testing.T) {
+	p := contracts.Peer{Name: "thinkpad"}
+	pin := &devicekey.PinError{}
+	for name, tc := range map[string]struct {
+		err  error
+		stop bool
+		code string
+	}{
+		"unpaired":     {errUnpaired, true, "peer_unpaired"},
+		"pin mismatch": {fmt.Errorf("dial: %w", pin), true, "peer_pin_mismatch"},
+		"raced, all another key": {&meshnet.RaceError{Err: errors.New("no candidate"), Attempts: []meshnet.Attempt{
+			{Started: true, Err: pin}, {Started: false}}}, true, "peer_pin_mismatch"},
+		"raced, one offline": {&meshnet.RaceError{Err: errors.New("no candidate"), Attempts: []meshnet.Attempt{
+			{Started: true, Err: pin}, {Started: true, Err: errors.New("connection refused")}}}, false, ""},
+		"offline": {errors.New("connection refused"), false, ""},
+	} {
+		got := laneDialFailure(p, tc.err)
+		if got.stop != tc.stop || (tc.stop && (got.code != tc.code || got.state != laneUnavailable)) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+// A Reload that lands between an attempt taking its signal and looking up
+// its peer is still seen: the attempt ends, rather than follow a peer
+// that's gone.
+func TestLaneSeesAReloadBeforeItsLookup(t *testing.T) {
+	h := newHarness(t)
+	thinkpad := newFeed()
+	lanePeer(t, h, "thinkpad", thinkpad)
+	// The attempt's signal is taken, then the row changes (here: what this
+	// attempt holds no longer matches it) and Reload lands, all before the
+	// attempt starts watching.
+	reload := h.mgr.reloads()
+	p, ok := h.mgr.peer("thinkpad")
+	if !ok {
+		t.Fatal("no peer")
+	}
+	// Still dialable (the same address and key), so only the reload can
+	// end it; but its row is gone.
+	p.ID = "per_gone"
+	if err := h.mgr.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	out := &laneStream{ResponseWriter: httptest.NewRecorder(), sse: true, wrote: true}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan laneOutcome, 1)
+	go func() {
+		done <- h.mgr.followLane(ctx, out, p, reload, "thinkpad", "session.agent_state", new(int64), func(string, string) bool { return true })
+	}()
+	select {
+	case res := <-done:
+		if !res.moved {
+			t.Fatalf("%+v", res)
+		}
+	case <-ctx.Done():
+		t.Fatal("the attempt never noticed the reload")
+	}
+}
+
+// A panic in the local chain (http.ErrAbortHandler) still waits out every
+// lane before the handler unwinds: none writes to a returned response.
+func TestLanesEndWhenTheLocalChainPanics(t *testing.T) {
+	h := newHarness(t)
+	thinkpad := newFeed()
+	lanePeer(t, h, "thinkpad", thinkpad)
+	started := make(chan struct{})
+	local := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		waitFor(t, "the lane to open", func() bool { return thinkpad.openNow() == 1 })
+		close(started)
+		panic(http.ErrAbortHandler)
+	})
+	req := httptest.NewRequest(http.MethodGet, lanesURL("", "thinkpad:0"), nil)
+	req.Header.Set("Accept", "text/event-stream")
+	func() {
+		defer func() { _ = recover() }()
+		h.mgr.Handler(local).ServeHTTP(httptest.NewRecorder(), req)
+	}()
+	<-started
+	if n := activeLanes.Load(); n != 0 {
+		t.Fatalf("%d lanes still running after the handler unwound", n)
+	}
 }

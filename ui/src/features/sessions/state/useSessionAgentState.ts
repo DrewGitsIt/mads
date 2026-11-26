@@ -28,6 +28,9 @@ import type { AgentState, Delegate, Envelope, Session, SessionPermissionRequest 
  * "Done · your turn" gap on a turn that produced no digest delta (turn_ended
  * is skipped for those; a state transition is not).
  */
+/** How many remote sessions' approvals the rail reads at once (see the hook). */
+const APPROVAL_SEED_CONCURRENCY = 2;
+
 const AGENT_STATE_EVENT_TYPES = [
   "session.agent_state",
   "session.activity_changed",
@@ -652,23 +655,35 @@ export function useSessionAgentState(
   useEffect(() => {
     if (activeRemote === "") return;
     let cancelled = false;
-    // A read this run cancels before it lands is owed to the next run.
+    // A read this run cancels before it lands is owed to the next run, and
+    // so is one that failed.
     const inFlight = new Set<string>();
     const seeded = seededApprovals.current;
-    for (const entry of activeRemote.split("\u0000")) {
-      if (seeded.has(entry)) continue;
+    const todo = activeRemote.split("\u0000").filter((entry) => !seeded.has(entry));
+    for (const entry of todo) {
       seeded.add(entry);
       inFlight.add(entry);
-      const [peer, sessionId] = entry.split("\u0001");
-      peerEventsReady(peer)
-        .then(() => (cancelled ? [] : router.getPermissionRequests(sessionId)))
-        .then((list) => {
+    }
+    // At most APPROVAL_SEED_CONCURRENCY at a time: one read per session,
+    // and a page shares ~6 sockets per origin with everything else.
+    const worker = async () => {
+      for (let entry = todo.shift(); entry !== undefined && !cancelled; entry = todo.shift()) {
+        const [peer, sessionId] = entry.split("\u0001");
+        try {
+          await peerEventsReady(peer);
+          if (cancelled) return;
+          const list = await router.getPermissionRequests(sessionId);
           if (cancelled) return;
           inFlight.delete(entry);
           if (mergeApprovals(folds.current, list.map((r) => ({ ...r, session_id: sessionId })))) publish();
-        })
-        .catch(() => inFlight.delete(entry));
-    }
+        } catch {
+          if (cancelled) return;
+          inFlight.delete(entry);
+          seeded.delete(entry); // the next run asks again
+        }
+      }
+    };
+    for (let i = 0; i < APPROVAL_SEED_CONCURRENCY; i++) void worker();
     return () => {
       cancelled = true;
       for (const entry of inFlight) seeded.delete(entry);
