@@ -11,16 +11,68 @@ with live sessions on it, and wants to chat with them from the MacBook's mads UI
 The work keeps running on pop-os. The longer goal is any-node-sees-all-nodes,
 behind a toggle.
 
-## Follow-ups
+## Peer lanes: the rail's live state for remote sessions (built 2026-11-26)
 
-- **The rail's live state for remote sessions.** `useSessionAgentState`
-  (the rail's working, sleeping and approval state, mounted in
-  `SessionsSurface`) subscribes on this device's bus with no session id,
-  so a remote session's state on the rail never goes live: it shows what
-  this window last read. Its open session's
-  pane is live (its subscriptions are on the host's bus). Fixing it means
-  per-remote-session subscriptions for the rail's visible remote rows, or
-  a peer-wide stream; neither is built.
+The rail's working, approval and delegate state (`useSessionAgentState`)
+used to subscribe on this device's bus only, so a remote session's row on
+the rail showed what the window last read and never grew its delegates.
+Its open conversation pane was already live (that session's own bus,
+`/peers/{peer}/events?session_id=`). Now each device the rail lists rides
+the window's one control-plane connection as a **peer lane**: no
+connection per peer, and none added.
+
+**Wire** (`services/router/internal/mesh/lanes.go`; README `GET /events`):
+
+- `GET /events?types=<local>&since=<local seq>` as before, plus
+  `&peers=<name>:<seq>,...` (names URL-escaped; each seq that peer log's
+  cursor; at most 16) and `&peer_types=<types>` (required with `peers`; the
+  `types` rules; one filter for every lane).
+- **Without `peers` nothing changes**: the Handler never sees the request
+  as a lane stream, so its bytes are the Router's own
+  (`TestLanesNoPeersParamIsUntouched`).
+- Local frames are unchanged. A lane's envelope is
+  `event: peer-lane.event` / `data: {"peer","envelope"}` and its state
+  `event: peer-lane.status` / `data: {"peer","state","code"}` (`live`,
+  `reconnecting`, `unavailable`, `refused`), neither with an `id:` line.
+  The hyphen can't occur in an event type, so neither name can ever
+  collide with one.
+- Per lane, the Router opens the peer's `/events?types=<peer_types>&since=`
+  over the same pinned connection `forward` relays through, its answer
+  sanitized the same way, and forwards frames tracking the last seq sent.
+  A drop retries that lane alone from there (jittered backoff to 30 s);
+  404/405, 403 `not_exposed` or `peer_not_found` (also: the peer removed
+  mid-stream) is `unavailable` and 403 otherwise `refused`, both final for
+  that request (a refusal is never retried server-side: the host audits
+  each). Frames are written whole under one lock; every lane ends with the
+  request; the local stream's end ends the response, and nothing a lane
+  does reaches it. A relayed request's `peers` is dropped: no hop on to a
+  peer's peers.
+
+**Client** (`ui/src/router/events.ts`, THE CONTRACT's "Peer lanes"):
+`subscribeToEvents({ peer, types })` is a lane on LOCAL with its own
+cursor, head read, barrier (`peerEventsReady(peer)`) and state. A peer
+enters the URL only once `GET /peers/{peer}/events/head` answered there;
+then one widen reconnects from every cursor (lanes admitted together share
+it). A head that maps to unavailable or refused (the bus's own mapping)
+keeps the peer out of the URL and rechecks by head read alone (30 s, or
+on resume / a peer.* event / a wake / 5 min), so an older or refusing peer
+never makes the connection reconnect. A `peer-lane.status` stop leaves the
+URL at the next natural reconnect. Lane frames never move LOCAL's cursor
+or BusHealth.
+
+**Rail**: one lane per device the list shows (All devices or the one in
+scope; visible; connected, or marked by this window as unable to serve its
+log, so its slow recheck keeps going). Its seeds are that device's
+`GET /delegates` and, since a host doesn't expose the window-wide
+`GET /permission-requests` over the mesh, each active remote session's
+`GET /sessions/{id}/permission-requests`, all behind the lane's barrier,
+merged under the stream like the local seeds.
+
+**Still its own connection:** a remote session open in the conversation
+pane keeps its per-session peer bus (`/peers/{peer}/events?session_id=`),
+one connection per open remote conversation. Moving it onto a lane (a
+per-lane `session_id`, or the lane's types widened with client-side
+session filtering) is a possible later step.
 
 ## Context
 

@@ -227,6 +227,24 @@ pattern lookup.
   `id:`/`event:`/`data:` framing the Data Service uses, so a reconnecting client's
   `since=<last id>` resumes without gaps whether it's talking to the Data Service directly
   or through Router.
+  **Peer lanes** (mesh mode, `internal/mesh/lanes.go`): `&peers=<name>:<seq>,...` (each
+  name URL-escaped, at most 16) with `&peer_types=<types>` (required with `peers`, the
+  `types` rules, applied to every lane) adds each named peer's log to the same response,
+  followed from its `seq` over that peer's pinned connection. Without `peers` the request
+  isn't touched: the stream and its bytes are exactly as above. With it the local frames
+  are unchanged, and each lane adds frames with no `id:` line (the connection's id is the
+  local log's; a lane's cursor is the client's, per lane):
+  `event: peer-lane.event` / `data: {"peer":"<name>","envelope":{...}}`, and
+  `event: peer-lane.status` / `data: {"peer":"<name>","state":"live|reconnecting|unavailable|refused","code":"..."}`.
+  The hyphen keeps both names out of the event-type namespace (`domain.name` in
+  `[a-z0-9_]`). A lane that drops is retried on its own from the last seq it forwarded
+  (jittered backoff to 30 s, `reconnecting` then `live`); a peer answering 404/405 or 403
+  `not_exposed`, or not registered here (`peer_not_found`, also when it's removed
+  mid-stream), is `unavailable`, and any other 403 `refused`: that lane stops and is
+  never retried by the Router (the host audits refusals). Nothing a lane does closes,
+  delays or errors the local stream, whose end ends the response. Bad `peers` or
+  `peer_types` is 400 `bad_request`; a relayed request's `peers`/`peer_types` are
+  dropped (no fan-out).
 - `GET /events/head` — proxies the Data Service's `GET /events/head`: `{"seq": N}`, the
   log's current max seq. The UI's event bus reads it before its first connect and streams
   with `since=N`, so it never replays history (`ui/src/router/events.ts`).
@@ -493,7 +511,8 @@ isn't one.
 - A request carrying `X-Mads-Mesh-Peer` (relayed by this node's Mesh
   Service, present even if empty) is answered by this node alone: no
   `/peers…` (403 `relayed`), no implicit `/sessions/{id}/…` forwarding, no
-  `scope=all` fan-out (the scope is dropped), no `/links` fan-out. So two
+  `scope=all` fan-out (the scope is dropped), no `/links` fan-out, no peer
+  lanes on `GET /events` (`peers` and `peer_types` are dropped). So two
   nodes that view each other never bounce a request, and a device paired
   here never reaches this node's peers through it. It also marks the
   request's context (`dataclient.WithMeshRelay`), so every Data Service

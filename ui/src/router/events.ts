@@ -4,6 +4,12 @@ import type { Envelope } from "./types";
 
 export interface SubscribeParams {
   sessionId?: string;
+  /**
+   * Mesh mode: every session on this peer — a peer lane on this device's
+   * connection (see "Peer lanes" below), never a bus of its own. Exclusive
+   * with sessionId. Order REST reads after peerEventsReady(peer).
+   */
+  peer?: string;
   types: string[];
   /**
    * Mesh mode: called when this subscription moved to another bus (its
@@ -18,6 +24,8 @@ export interface SubscribeParams {
 
 interface Subscription {
   sessionId?: string;
+  /** A peer lane's subscriber: that peer's sessions, on LOCAL. */
+  peer?: string;
   types: string[];
   onEvent: (envelope: Envelope) => void;
   onReseed?: () => void;
@@ -65,6 +73,15 @@ const NOTICE_SLACK_MS = 2000;
 // Stream opens that fail in a row, each after a head read that answered,
 // before the console says the Router may be refusing a subscribed type.
 const REFUSED_OPEN_LOG_AFTER = 3;
+// Peer lanes admitted together reconnect once: a lane whose head answered
+// waits this long at most for the other lanes' head reads still in flight.
+const LANE_WIDEN_WAIT_MS = 250;
+// The Router's cap on one connection's lanes (services/router lanes.go).
+const MAX_LANES = 16;
+// The lane frames (services/router lanes.go): hyphenated, so no event
+// type can ever be named like one.
+const LANE_EVENT_FRAME = "peer-lane.event";
+const LANE_STATUS_FRAME = "peer-lane.status";
 
 // THE CONTRACT: the bus is live-only. It never replays history; a consumer
 // that needs state from before it subscribed reads it over REST, behind the
@@ -95,6 +112,27 @@ const REFUSED_OPEN_LOG_AFTER = 3;
 // "incompatible" state; seqs from two logs are never compared. busKeyFor
 // picks the bus for a subscription, and eventsReady(sessionId) the barrier
 // that orders that session's REST reads.
+//
+// Peer lanes: a peer's log can also ride LOCAL's one connection, for a
+// subscriber of every session on that peer (subscribeToEvents({ peer }):
+// the session rail). The rules above hold per lane too, inside the one
+// connection: a lane has its own cursor (the highest seq delivered from
+// that peer's log), head read (GET /peers/{peer}/events/head), ready
+// barrier (peerEventsReady(peer)) and unavailable/paused state, and the
+// connection is opened with every lane's cursor beside the local one
+// (&peers=<name>:<seq>,...&peer_types=<types>). LOCAL's scalar cursor and
+// BusHealth are this device's alone: lane frames never move them.
+// - A peer joins the URL only once its head answered here; a head that
+//   answers widens the connection (one reconnect for lanes admitted
+//   together, lossless like a type widen). A peer whose head can't be read
+//   (older, refusing) stays out of the URL and is rechecked by head read
+//   alone, so it never makes the connection reconnect.
+// - The Router says when a lane stops (peer-lane.status unavailable or
+//   refused): that lane leaves the URL at the next reconnect (none is made
+//   to drop it) and goes back to head rechecks. "reconnecting" is the
+//   Router retrying that lane on its own; nothing to do here.
+// - A lane at zero subscribers is never narrowed away: it's left out at
+//   the next reconnect, keeping its cursor and readiness.
 
 // --- Health (this device's bus only) ----------------------------------------
 
@@ -230,6 +268,7 @@ export function getSessionLive(sessionId: string): SessionLive {
  */
 export function resumePeerBuses(peer?: string): void {
   for (const bus of buses.values()) bus.resume(peer);
+  buses.get(LOCAL)?.resumeLanes(peer);
 }
 
 // --- Messages ---------------------------------------------------------------
@@ -262,6 +301,59 @@ let noticesSince: number | undefined;
 // resetEventsBusForTests); undefined in production.
 let primedCursor: number | undefined;
 
+function routerUrl(path: string): URL {
+  // ROUTER_BASE is "" for same-origin builds (e.g. served by the Router
+  // itself) — the URL constructor requires an absolute base, so fall back
+  // to the page's own origin in that case.
+  return new URL(`${ROUTER_BASE}${path}`, window.location.origin);
+}
+
+/**
+ * GET {eventsPath}/head: where a log ends, to start a live-only cursor from
+ * (a bus's, or a peer lane's). Rejects with IncompatibleServicesError when
+ * the log's services predate the live-only bus, RefusedByPeerError when a
+ * peer refuses this device its log, and a plain Error for anything a retry
+ * may fix (the Router's own peer_not_found among them).
+ */
+async function readHead(eventsPath: string, viaPeer: boolean): Promise<number> {
+  // A head read that hangs would hold every connect (and the ready
+  // barrier) forever: give up after HEAD_TIMEOUT_MS, which counts as a
+  // failed connect.
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), HEAD_TIMEOUT_MS);
+  try {
+    const res = await fetch(routerUrl(`${eventsPath}/head`).toString(), {
+      headers: { Accept: "application/json" },
+      signal: abort.signal,
+    });
+    if (res.status === 404 || res.status === 405) {
+      // Through /peers/{peer}/, the Router's own 404 for a peer it no
+      // longer has isn't the peer's answer: retry like any failed read.
+      if (viaPeer && res.status === 404) {
+        const body = (await res.json().catch(() => ({}))) as { code?: string };
+        if (body.code === "peer_not_found") throw new Error(`GET ${eventsPath}/head: peer not found`);
+      }
+      throw new IncompatibleServicesError(`GET ${eventsPath}/head: ${res.status}`);
+    }
+    if (viaPeer && res.status === 403) {
+      // The peer's Mesh Service: not_exposed is a route its table
+      // doesn't list (a build from before this route), anything else is
+      // it refusing this device (no_access once its grant there drops).
+      const body = (await res.json().catch(() => ({}))) as { code?: string };
+      if (body.code === "not_exposed") throw new IncompatibleServicesError(`GET ${eventsPath}/head: 403 not_exposed`);
+      throw new RefusedByPeerError(`GET ${eventsPath}/head: 403 ${body.code ?? ""}`.trim());
+    }
+    if (!res.ok) throw new Error(`GET ${eventsPath}/head: ${res.status}`);
+    const body = (await res.json()) as { seq?: unknown };
+    if (typeof body.seq !== "number" || !Number.isFinite(body.seq) || body.seq < 0) {
+      throw new Error(`GET ${eventsPath}/head: no seq`);
+    }
+    return body.seq;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // --- One bus ----------------------------------------------------------------
 
 /**
@@ -285,7 +377,8 @@ let primedCursor: number | undefined;
  * Mesh mode adds one bus per remote session that has subscribers (a
  * conversation open on a peer's session): `/peers/{peer}/events`, filtered
  * server-side by that session, so the relayed link carries only that
- * session's events.
+ * session's events. And LOCAL carries peer lanes (Lane, below): whole
+ * peers' logs on this same connection, for subscribers of a peer.
  */
 class Bus {
   private source: EventSource | null = null;
@@ -343,9 +436,18 @@ class Bus {
   private failedOpens = 0;
   private refusedOpenLogged = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
-  private queue: Envelope[] = [];
+  // A queued frame: this device's envelope, or a peer lane's (`peer`).
+  private queue: { peer?: string; env: Envelope }[] = [];
   private draining = false;
   private wakeListening = false;
+  // LOCAL only: the peer lanes, by peer; which of them, and which peer
+  // types, the open connection carries (judged like connectedTypes); and
+  // a widen waiting for lanes admitted together (laneWanted).
+  private readonly lanes = new Map<string, Lane>();
+  private connectedLanes = new Set<string>();
+  private connectedPeerTypes = new Set<string>();
+  private laneWiden = false;
+  private laneWidenTimer: ReturnType<typeof setTimeout> | undefined;
 
   // The ready barrier: resolves once the cursor is known (the first head
   // read landed) and stays resolved for the bus's life — reconnects, widens
@@ -392,61 +494,95 @@ class Bus {
 
   private unionTypes(): string[] {
     const set = new Set<string>();
-    for (const sub of this.subscriptions) for (const t of sub.types) set.add(t);
+    for (const sub of this.subscriptions) {
+      if (sub.peer !== undefined) continue; // a lane's: peer_types
+      for (const t of sub.types) set.add(t);
+    }
     return [...set];
   }
 
-  private url(path: string): URL {
-    // ROUTER_BASE is "" for same-origin builds (e.g. served by the Router
-    // itself) — the URL constructor requires an absolute base, so fall back
-    // to the page's own origin in that case.
-    return new URL(`${ROUTER_BASE}${path}`, window.location.origin);
-  }
-
-  private async fetchHead(): Promise<number> {
-    // A head read that hangs would hold every connect (and the ready
-    // barrier) forever: give up after HEAD_TIMEOUT_MS, which counts as a
-    // failed connect.
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), HEAD_TIMEOUT_MS);
-    try {
-      const res = await fetch(this.url(`${this.eventsPath}/head`).toString(), {
-        headers: { Accept: "application/json" },
-        signal: abort.signal,
-      });
-      if (res.status === 404 || res.status === 405) {
-        // Through /peers/{peer}/, the Router's own 404 for a peer it no
-        // longer has isn't the peer's answer: retry like any failed read.
-        if (!this.isLocal && res.status === 404) {
-          const body = (await res.json().catch(() => ({}))) as { code?: string };
-          if (body.code === "peer_not_found") throw new Error(`GET ${this.eventsPath}/head: peer not found`);
-        }
-        throw new IncompatibleServicesError(`GET ${this.eventsPath}/head: ${res.status}`);
-      }
-      if (!this.isLocal && res.status === 403) {
-        // The peer's Mesh Service: not_exposed is a route its table
-        // doesn't list (a build from before this route), anything else is
-        // it refusing this device (no_access once its grant there drops).
-        const body = (await res.json().catch(() => ({}))) as { code?: string };
-        if (body.code === "not_exposed") throw new IncompatibleServicesError(`GET ${this.eventsPath}/head: 403 not_exposed`);
-        throw new RefusedByPeerError(`GET ${this.eventsPath}/head: 403 ${body.code ?? ""}`.trim());
-      }
-      if (!res.ok) throw new Error(`GET ${this.eventsPath}/head: ${res.status}`);
-      const body = (await res.json()) as { seq?: unknown };
-      if (typeof body.seq !== "number" || !Number.isFinite(body.seq) || body.seq < 0) {
-        throw new Error(`GET ${this.eventsPath}/head: no seq`);
-      }
-      return body.seq;
-    } finally {
-      clearTimeout(timer);
+  laneFor(peer: string): Lane {
+    let lane = this.lanes.get(peer);
+    if (!lane) {
+      lane = new Lane(peer, this);
+      this.lanes.set(peer, lane);
     }
+    return lane;
   }
 
-  private buildUrl(types: string[], since: number): string {
+  /**
+   * The lanes a connection opened now carries: admitted (their head
+   * answered, so a cursor), live and subscribed, at most MAX_LANES; and the
+   * union of their subscribers' types, which the Router applies to each.
+   */
+  private ridingLanes(): { lanes: Lane[]; types: string[] } {
+    const lanes = [...this.lanes.values()]
+      .filter((l) => l.state === "live" && l.cursor !== undefined && l.subs.size > 0)
+      .sort((a, b) => a.peer.localeCompare(b.peer))
+      .slice(0, MAX_LANES);
+    const types = new Set<string>();
+    for (const l of lanes) for (const t of l.types()) types.add(t);
+    // No type, no lane: peer_types is required with peers.
+    return types.size === 0 ? { lanes: [], types: [] } : { lanes, types: [...types] };
+  }
+
+  /**
+   * A lane became live, or a live lane gained a subscriber: widen the
+   * connection if it doesn't carry that yet. Lanes admitted together share
+   * one reconnect: it waits for the other lanes' head reads in flight, up
+   * to LANE_WIDEN_WAIT_MS.
+   */
+  laneWanted(): void {
+    if (!this.laneWiden) {
+      this.laneWiden = true;
+      this.laneWidenTimer = setTimeout(() => this.fireLaneWiden(), LANE_WIDEN_WAIT_MS);
+    }
+    this.laneHeadSettled();
+  }
+
+  /** A lane's head read settled: a waiting widen may go now. */
+  laneHeadSettled(): void {
+    if (!this.laneWiden || [...this.lanes.values()].some((l) => l.headPending)) return;
+    // A microtask: heads that answer in the same tick join this widen.
+    queueMicrotask(() => this.fireLaneWiden());
+  }
+
+  private fireLaneWiden(): void {
+    if (!this.laneWiden) return;
+    this.laneWiden = false;
+    if (this.laneWidenTimer) clearTimeout(this.laneWidenTimer);
+    this.laneWidenTimer = undefined;
+    if (this.subscriptions.size === 0 || this.incompatible) return;
+    if (this.source) {
+      const { lanes, types } = this.ridingLanes();
+      if (lanes.some((l) => !this.connectedLanes.has(l.peer)) || types.some((t) => !this.connectedPeerTypes.has(t))) {
+        this.reconnectAttempt = 0;
+        this.openConnection(); // a deliberate widen — no backoff, resumes from every cursor
+      }
+    } else if (!this.headPending && !this.reconnectTimer) {
+      this.openConnection();
+    }
+    // Otherwise a connect is on its way, and reads the lanes when it opens.
+  }
+
+  private url(path: string): URL {
+    return routerUrl(path);
+  }
+
+  private fetchHead(): Promise<number> {
+    return readHead(this.eventsPath, !this.isLocal);
+  }
+
+  private buildUrl(types: string[], since: number, lanes: Lane[] = [], peerTypes: string[] = []): string {
     const url = this.url(this.eventsPath);
     url.searchParams.set("types", types.join(","));
     url.searchParams.set("since", String(since));
     if (this.sessionId) url.searchParams.set("session_id", this.sessionId);
+    if (lanes.length > 0) {
+      // Each name escaped, so "," and ":" in it can't split the list.
+      url.searchParams.set("peers", lanes.map((l) => `${encodeURIComponent(l.peer)}:${l.cursor}`).join(","));
+      url.searchParams.set("peer_types", peerTypes.join(","));
+    }
     return url.toString();
   }
 
@@ -464,7 +600,25 @@ class Bus {
     this.consecutiveFailures = 0;
     this.setHealth("live");
     for (const sub of this.subscriptions) {
+      if (sub.peer !== undefined) continue; // a lane's: dispatchLane
       if (sub.sessionId && env.session_id !== sub.sessionId) continue;
+      if (!sub.types.includes(env.type)) continue;
+      sub.onEvent(env);
+    }
+  }
+
+  /**
+   * A peer lane's envelope: deduped against that lane's cursor alone (its
+   * own log; never compared with this device's seqs), delivered to that
+   * lane's subscribers. Nothing here touches the connection's health or
+   * LOCAL's cursor: a lane's traffic says nothing about this device's.
+   */
+  private dispatchLane(peer: string, env: Envelope): void {
+    const lane = this.lanes.get(peer);
+    if (!lane || !this.connectedLanes.has(peer)) return;
+    if (env.seq <= (lane.cursor ?? 0)) return;
+    lane.cursor = env.seq;
+    for (const sub of lane.subs) {
       if (!sub.types.includes(env.type)) continue;
       sub.onEvent(env);
     }
@@ -474,12 +628,34 @@ class Bus {
     this.sourceOpened = true; // a frame proves the stream opened
     this.failedOpens = 0;
     this.refusedOpenLogged = false;
-    this.queue.push(JSON.parse(e.data) as Envelope);
+    this.enqueue({ env: JSON.parse(e.data) as Envelope });
+  };
+
+  private handleLaneFrame = (e: MessageEvent<string>): void => {
+    const frame = JSON.parse(e.data) as { peer?: unknown; envelope?: Envelope };
+    if (typeof frame.peer !== "string" || !frame.envelope) return;
+    this.enqueue({ peer: frame.peer, env: frame.envelope });
+  };
+
+  // Not queued: it says nothing about any envelope's order.
+  private handleLaneStatus = (e: MessageEvent<string>): void => {
+    const frame = JSON.parse(e.data) as { peer?: unknown; state?: unknown; code?: unknown };
+    if (typeof frame.peer !== "string" || !this.connectedLanes.has(frame.peer)) return;
+    const state = String(frame.state);
+    // The Router stopped following it: this connection no longer carries
+    // it (its URL still names it until the next reconnect, which nothing
+    // here forces), so its head answering again is a widen.
+    if (state === "unavailable" || state === "refused") this.connectedLanes.delete(frame.peer);
+    this.lanes.get(frame.peer)?.onStatus(state, typeof frame.code === "string" ? frame.code : undefined);
+  };
+
+  private enqueue(item: { peer?: string; env: Envelope }): void {
+    this.queue.push(item);
     if (this.queue.length > MAX_QUEUE) {
       // Never buffer unboundedly — drop what's queued and resume from the
-      // durable log at the cursor (our last *dispatched* seq). Nothing
-      // already delivered is redelivered; nothing still queued is lost, only
-      // re-fetched.
+      // durable log at the cursor (our last *dispatched* seq; each lane's
+      // likewise). Nothing already delivered is redelivered; nothing still
+      // queued is lost, only re-fetched.
       this.queue = [];
       this.draining = false;
       this.scheduleReconnect();
@@ -492,9 +668,13 @@ class Bus {
     // itself one at a time, which would make MAX_QUEUE unreachable.
     if (this.draining) return;
     this.draining = true;
-    while (this.queue.length > 0) this.dispatchOne(this.queue.shift()!);
+    while (this.queue.length > 0) {
+      const item = this.queue.shift()!;
+      if (item.peer === undefined) this.dispatchOne(item.env);
+      else this.dispatchLane(item.peer, item.env);
+    }
     this.draining = false;
-  };
+  }
 
   private onConnectError = (): void => {
     if (!this.sourceOpened) {
@@ -696,12 +876,18 @@ class Bus {
    * since gone idle keeps the peer reading "needs update".
    */
   private peerHeadAnswered(): void {
-    for (const bus of buses.values()) {
-      if (bus === this || bus.peer !== this.peer || !bus.incompatible) continue;
-      if (bus.subscriptions.size === 0) bus.forgetIncompatible();
-      else bus.resume();
+    peerHeadAnswered(this.peer, this);
+  }
+
+  /** `peer`'s head answered on another bus or lane (see peerHeadAnswered). */
+  peerAnswered(peer: string): void {
+    if (this.isLocal) {
+      this.lanes.get(peer)?.peerAnswered();
+      return;
     }
-    clearPeerIncompatible(this.peer);
+    if (this.peer !== peer || !this.incompatible) return;
+    if (this.subscriptions.size === 0) this.forgetIncompatible();
+    else this.resume();
   }
 
   /**
@@ -769,10 +955,19 @@ class Bus {
     if (this.cursor === undefined) return; // only ever called once the head is known
     const types = this.unionTypes();
     this.connectedTypes = new Set(types);
+    // Lanes ride LOCAL only (a peer bus has none). With no lane the URL
+    // and listeners are exactly what they were before lanes existed.
+    const riding = this.isLocal ? this.ridingLanes() : { lanes: [], types: [] };
+    this.connectedLanes = new Set(riding.lanes.map((l) => l.peer));
+    this.connectedPeerTypes = new Set(riding.types);
     this.sourceOpened = false;
-    const source = new EventSource(this.buildUrl(types, this.cursor));
+    const source = new EventSource(this.buildUrl(types, this.cursor, riding.lanes, riding.types));
     this.source = source;
     for (const type of types) source.addEventListener(type, this.handleFrame as EventListener);
+    if (riding.lanes.length > 0) {
+      source.addEventListener(LANE_EVENT_FRAME, this.handleLaneFrame as EventListener);
+      source.addEventListener(LANE_STATUS_FRAME, this.handleLaneStatus as EventListener);
+    }
     source.addEventListener("open", () => {
       this.sourceOpened = true;
       this.failedOpens = 0;
@@ -796,6 +991,7 @@ class Bus {
       this.resume();
       return;
     }
+    if (this.isLocal) this.resumeLanes();
     if (this.incompatible || this.subscriptions.size === 0 || this.source || this.headPending) return;
     this.reconnectAttempt = 0;
     this.openConnection();
@@ -833,6 +1029,18 @@ class Bus {
     this.queue = [];
     this.draining = false;
     this.listenForWake(false);
+    // Lanes keep their cursor and readiness, as the bus does.
+    for (const lane of this.lanes.values()) lane.teardown();
+    this.connectedLanes = new Set();
+    this.connectedPeerTypes = new Set();
+    this.laneWiden = false;
+    if (this.laneWidenTimer) clearTimeout(this.laneWidenTimer);
+    this.laneWidenTimer = undefined;
+  }
+
+  /** A degraded lane (or only `peer`'s) tries its head now. */
+  resumeLanes(peer?: string): void {
+    for (const lane of this.lanes.values()) if (peer === undefined || lane.peer === peer) lane.resume();
   }
 
   /**
@@ -850,6 +1058,11 @@ class Bus {
     this.subscriptions.add(sub);
     if (this.incompatible && this.isLocal) return;
     this.listenForWake(true);
+    if (sub.peer !== undefined) {
+      // A lane's: admitted by its head read, widened in by laneWanted.
+      this.laneFor(sub.peer).add(sub);
+      return;
+    }
     if (this.paused || this.incompatible) {
       // A peer bus waiting on resume() or its slow recheck.
       if (!this.reconnectTimer && !this.headPending) {
@@ -872,6 +1085,7 @@ class Bus {
 
   remove(sub: Subscription): void {
     if (!this.subscriptions.delete(sub)) return;
+    if (sub.peer !== undefined) this.lanes.get(sub.peer)?.remove(sub);
     if (this.subscriptions.size === 0) {
       // The cursor and readiness are deliberately kept: the next subscriber
       // resumes from here.
@@ -879,6 +1093,233 @@ class Bus {
       this.setHealth("connecting");
     }
   }
+}
+
+// --- Peer lanes ---------------------------------------------------------------
+
+/**
+ * One peer's log riding LOCAL's connection (THE CONTRACT, "Peer lanes"):
+ * its cursor, head read, ready barrier and state. The connection (the Bus)
+ * carries it; this keeps it honest.
+ *
+ * - "pending": no head read has answered yet (or it is retrying one that
+ *   failed: the peer offline, or not registered here yet).
+ * - "live": its head answered; it rides the connection from its cursor.
+ * - "unavailable": the peer's mads can't serve it (no GET /events/head
+ *   there, or the Router said so). The peer is marked (markPeerIncompatible)
+ *   and its head rechecked every PEER_BACKOFF_MAX_MS.
+ * - "paused": the peer refuses this device. Rechecked on resume() (a peer.*
+ *   event, a wake) and every PAUSED_RECHECK_MS, never sooner: each refused
+ *   try is audited on the host.
+ * A degraded lane's barrier resolves, so its REST reads run (and say what
+ * the host refuses) rather than wait; when its head answers again it
+ * starts over from that head and its subscribers re-read (onReseed).
+ */
+class Lane {
+  readonly subs = new Set<Subscription>();
+  cursor: number | undefined;
+  state: "pending" | "live" | "unavailable" | "paused" = "pending";
+  headPending = false;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private attempt = 0;
+  // Bumped by teardown, so a head read that lands after it is ignored.
+  private gen = 0;
+  // Set by a degraded state: the next head that answers starts over.
+  private reseedOnHead = false;
+  private resolveReady: (() => void) | undefined;
+  ready: Promise<void>;
+
+  constructor(
+    readonly peer: string,
+    private readonly bus: Bus,
+  ) {
+    this.ready = new Promise<void>((resolve) => {
+      this.resolveReady = resolve;
+    });
+    if (primedCursor !== undefined) {
+      this.cursor = primedCursor;
+      this.state = "live";
+      this.markReady();
+    }
+  }
+
+  private get label(): string {
+    return `events (${this.peer} lane)`;
+  }
+
+  private markReady(): void {
+    this.resolveReady?.();
+    this.resolveReady = undefined;
+  }
+
+  private clearTimer(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = undefined;
+  }
+
+  types(): string[] {
+    const set = new Set<string>();
+    for (const sub of this.subs) for (const t of sub.types) set.add(t);
+    return [...set];
+  }
+
+  add(sub: Subscription): void {
+    this.subs.add(sub);
+    if (this.state === "live") {
+      this.bus.laneWanted();
+    } else if (!this.headPending && !this.timer) {
+      if (this.state === "pending") this.check();
+      else this.scheduleRecheck();
+    }
+    // Otherwise a head read (or its retry) is on its way.
+  }
+
+  /** Never narrows the connection: the lane is left out at the next reconnect. */
+  remove(sub: Subscription): void {
+    if (!this.subs.delete(sub) || this.subs.size > 0) return;
+    this.clearTimer();
+  }
+
+  /** Read the head: admission, or a degraded lane's recheck. */
+  private check(): void {
+    this.clearTimer();
+    this.headPending = true;
+    const gen = ++this.gen;
+    readHead(`/peers/${encodeURIComponent(this.peer)}/events`, true)
+      .then(
+        (head) => {
+          if (gen !== this.gen) return;
+          this.headPending = false;
+          this.admit(head);
+        },
+        (err: unknown) => {
+          if (gen !== this.gen) return;
+          this.headPending = false;
+          if (err instanceof IncompatibleServicesError) this.degrade("unavailable", err.message);
+          else if (err instanceof RefusedByPeerError) this.degrade("paused", err.message);
+          else this.retry();
+        },
+      )
+      .finally(() => {
+        if (gen === this.gen) this.bus.laneHeadSettled();
+      });
+  }
+
+  private admit(head: number): void {
+    this.attempt = 0;
+    if (this.reseedOnHead) {
+      // What was read while degraded wasn't ordered against this log.
+      this.cursor = head;
+      for (const sub of this.subs) sub.onReseed?.();
+    } else if (this.cursor === undefined) {
+      this.cursor = head;
+    } else if (head < this.cursor) {
+      console.warn(`${this.label}: the event log restarted below this lane's cursor (${head} < ${this.cursor}); resuming from ${head}`);
+      this.cursor = head;
+    }
+    this.reseedOnHead = false;
+    this.state = "live";
+    this.markReady();
+    peerHeadAnswered(this.peer);
+    if (this.subs.size > 0) this.bus.laneWanted();
+  }
+
+  // A head read that may answer next time: the peer's own backoff.
+  private retry(): void {
+    if (this.subs.size === 0) return;
+    const delay = Math.random() * Math.min(PEER_BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** this.attempt);
+    this.attempt++;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      if (this.subs.size > 0) this.check();
+    }, delay);
+  }
+
+  private degrade(state: "unavailable" | "paused", detail: string): void {
+    const already = this.state === state;
+    this.state = state;
+    this.reseedOnHead = true;
+    this.markReady();
+    if (state === "unavailable") {
+      if (!already) console.error(`${this.label}: ${detail} — mads on ${this.peer} is older than this window; its sessions' live updates are off until it's updated`);
+      markPeerIncompatible(this.peer);
+    } else if (!already) {
+      console.warn(`${this.label}: ${detail} — ${this.peer} doesn't let this device view; live updates paused`);
+    }
+    this.scheduleRecheck();
+  }
+
+  private scheduleRecheck(): void {
+    this.clearTimer();
+    if (this.subs.size === 0) return;
+    this.timer = setTimeout(
+      () => {
+        this.timer = undefined;
+        if (this.subs.size > 0) this.check();
+      },
+      this.state === "paused" ? PAUSED_RECHECK_MS : PEER_BACKOFF_MAX_MS,
+    );
+  }
+
+  /** The Router's peer-lane.status for this lane on the open connection. */
+  onStatus(state: string, code: string | undefined): void {
+    if (this.state !== "live") return;
+    if (state === "unavailable" && code === "peer_not_found") {
+      // Not the peer's answer: this Router doesn't have it (yet). Its head
+      // is retried, and the lane resumes from its cursor when it answers.
+      this.state = "pending";
+      this.retry();
+    } else if (state === "unavailable") {
+      this.degrade("unavailable", `the Router stopped following it (${code ?? "unavailable"})`);
+    } else if (state === "refused") {
+      this.degrade("paused", `the Router was refused (${code ?? "refused"})`);
+    }
+    // "live" and "reconnecting": the Router's own retry, nothing to do.
+  }
+
+  /** Try a degraded lane's head now (resumePeerBuses, a wake). */
+  resume(): void {
+    if (this.state !== "paused" && this.state !== "unavailable" && !(this.state === "pending" && this.timer)) return;
+    if (this.subs.size === 0 || this.headPending) return;
+    this.attempt = 0;
+    this.check();
+  }
+
+  /**
+   * Another bus read this peer's head: if this lane is unavailable, it
+   * starts over (now, or as if new when idle, like Bus.peerAnswered).
+   */
+  peerAnswered(): void {
+    if (this.state !== "unavailable" || this.headPending) return;
+    if (this.subs.size > 0) {
+      this.resume();
+      return;
+    }
+    this.clearTimer();
+    this.state = "pending";
+    this.reseedOnHead = false;
+    this.cursor = undefined;
+    this.ready = new Promise<void>((resolve) => {
+      this.resolveReady = resolve;
+    });
+  }
+
+  teardown(): void {
+    this.clearTimer();
+    this.gen++;
+    this.headPending = false;
+    this.attempt = 0;
+  }
+}
+
+/**
+ * A head read of `peer`'s log answered (a bus's or a lane's): its mads can
+ * be followed. Its mark clears, and every bus and lane of it still marked
+ * unavailable starts over.
+ */
+function peerHeadAnswered(peer: string, except?: Bus): void {
+  for (const bus of buses.values()) if (bus !== except) bus.peerAnswered(peer);
+  clearPeerIncompatible(peer);
 }
 
 // --- The buses ----------------------------------------------------------------
@@ -916,7 +1357,11 @@ function busFor(key: string): Bus {
 onSessionHostsChanged(() => {
   const moving: Subscription[] = [];
   for (const bus of buses.values()) {
-    for (const sub of bus.subscriptions) if (busKeyFor(sub.sessionId) !== sub.bus) moving.push(sub);
+    for (const sub of bus.subscriptions) {
+      // A peer lane's subscriber is a whole peer's, on LOCAL for good.
+      if (sub.peer !== undefined) continue;
+      if (busKeyFor(sub.sessionId) !== sub.bus) moving.push(sub);
+    }
   }
   for (const sub of moving) {
     buses.get(sub.bus)?.remove(sub);
@@ -969,6 +1414,17 @@ export function eventsReady(sessionId?: string): Promise<void> {
 }
 
 /**
+ * eventsReady for a peer lane (subscribeToEvents({ peer })): resolves once
+ * that lane's cursor is known (its GET /peers/{peer}/events/head landed),
+ * or once the lane is degraded (the peer older, or refusing this device),
+ * so REST reads run rather than wait. Order a REST read of that peer's
+ * state the same way: subscribe, await this, read, merge (live wins).
+ */
+export function peerEventsReady(peer: string): Promise<void> {
+  return busFor(LOCAL).laneFor(peer).ready;
+}
+
+/**
  * eventsReady() — this device's bus only — for an action the user is
  * waiting on (a job's Start button; every caller is a host-local job):
  * rejects with EVENTS_NOT_READY_MESSAGE after `timeoutMs` instead of
@@ -995,7 +1451,8 @@ export function eventsReadyWithin(timeoutMs: number = READY_TIMEOUT_MS): Promise
 /**
  * Subscribes to the Router's /events SSE stream via a single window-wide
  * connection shared by every subscriber (or, for a session on a mesh peer,
- * that session's own peer stream). Returns an unsubscribe function; the
+ * that session's own peer stream; or, with `peer`, every session on that
+ * peer, as a lane on the window-wide connection). Returns an unsubscribe function; the
  * underlying EventSource closes once the last subscriber on its bus
  * detaches.
  *
@@ -1007,8 +1464,12 @@ export function subscribeToEvents(
   params: SubscribeParams,
   onEvent: (envelope: Envelope) => void,
 ): () => void {
+  if (params.peer !== undefined && (params.sessionId !== undefined || params.peer === "")) {
+    throw new Error("subscribeToEvents: peer is a whole peer's sessions; it can't be empty or come with a sessionId");
+  }
   const sub: Subscription = {
     sessionId: params.sessionId,
+    peer: params.peer,
     types: params.types,
     onEvent,
     onReseed: params.onReseed,
@@ -1085,4 +1546,10 @@ export function resetEventsBusForTests(primeCursor?: number): void {
 /** Test read of a bus's cursor (this device's, or `sessionId`'s). */
 export function getEventsCursorForTests(sessionId?: string): number | undefined {
   return buses.get(busKeyFor(sessionId))?.cursor;
+}
+
+/** Test read of a peer lane: its state and cursor, or undefined. */
+export function getPeerLaneForTests(peer: string): { state: string; cursor: number | undefined } | undefined {
+  const lane = buses.get(LOCAL)?.laneFor(peer);
+  return lane && { state: lane.state, cursor: lane.cursor };
 }

@@ -479,6 +479,72 @@ test.describe("mesh mode", () => {
     expect(meshSawLinks.bulk).toBeGreaterThan(0);
   });
 
+  test("the rail follows another device's delegates live, on this window's one event stream", async ({ page }) => {
+    // Every EventSource the page opens, so the test can count the open
+    // ones: the window keeps ONE control-plane connection, and another
+    // device's rail state rides it as a peer lane (router/events.ts).
+    await page.addInitScript(() => {
+      const Native = window.EventSource;
+      const all: EventSource[] = [];
+      (window as unknown as { __eventSources: EventSource[] }).__eventSources = all;
+      window.EventSource = class extends Native {
+        constructor(url: string | URL, init?: EventSourceInit) {
+          super(url, init);
+          all.push(this);
+        }
+      };
+    });
+    const openStreams = () =>
+      page.evaluate(() =>
+        (window as unknown as { __eventSources: EventSource[] }).__eventSources
+          .filter((s) => s.readyState !== EventSource.CLOSED)
+          .map((s) => new URL(s.url)),
+      );
+    const s = await createSession(peer.routerURL, { name: `lanes ${Date.now()}`, provider: "fake" });
+    const before = await (await apiFetch(`${viewer.routerURL}/config`)).json();
+    await openViewer(page);
+    await chooseScope(page, "All devices");
+    const rail = page.locator('[aria-label="Session list"]');
+    await expect(rail.locator(`[data-rail-id="${s.id}"]`)).toBeVisible();
+    // The lane joins once its head answered: then the window's stream names it.
+    await expect
+      .poll(async () => (await openStreams()).map((u) => `${u.pathname}?${u.searchParams.get("peers") ?? ""}`))
+      .toEqual([expect.stringMatching(/^\/events\?peerbox:\d+$/)]);
+    // The viewer Router follows the peer's whole log for it, filtered by type.
+    await expect
+      .poll(() =>
+        meshSawEvents.streams
+          .map((u) => new URL(u, "http://stand-in").searchParams)
+          .some((q) => !q.has("session_id") && (q.get("types") ?? "").includes("session.delegate_changed")),
+      )
+      .toBe(true);
+
+    // A subagent starts on the peer (its runner writes the record; the
+    // fake harness has none, so the test writes it as the runner would).
+    const putDelegate = (state: string, extra: object = {}) =>
+      apiFetch(`${peer.dataURL}/sessions/${s.id}/delegates/h_lanes`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ state, runs: 1, description: "lane-check subagent", started_at: new Date().toISOString(), ...extra }),
+      });
+    expect((await putDelegate("running")).status).toBe(200);
+    // Nested under that session's card, live: no reload, no list poll.
+    const row = rail.locator(`[data-rail-id="${s.id}"] + [data-testid="delegate-rows"]`).getByRole("button", { name: /lane-check subagent/ });
+    await expect(row).toHaveAttribute("data-state", "running", { timeout: 5_000 });
+    expect((await putDelegate("completed", { ended_at: new Date().toISOString() })).status).toBe(200);
+    await expect(row).toHaveAttribute("data-state", "completed", { timeout: 5_000 });
+    try {
+      // Its finished row fades with the window's setting ("0m": at once).
+      await setConfig(viewer.routerURL, { delegate_fade: "0m" });
+      await expect(row).toHaveCount(0, { timeout: 10_000 });
+    } finally {
+      await apiFetch(`${viewer.routerURL}/config`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(before) });
+    }
+    // Still exactly one stream: no connection per device, nor per session.
+    const open = await openStreams();
+    expect(open.map((u) => u.pathname)).toEqual(["/events"]);
+  });
+
   test("a peer can't redirect the browser to this device's own API, nor serve it a page", async ({ page }) => {
     const local = await createSession(viewer.routerURL, { name: `local target ${Date.now()}`, provider: "fake" });
     const trustBefore = ((await (await apiFetch(`${viewer.routerURL}/sessions/${local.id}`)).json()) as { trust?: string }).trust;

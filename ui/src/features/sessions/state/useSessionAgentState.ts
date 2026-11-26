@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { router } from "../../../router/client";
-import { eventsReady, happenedSince, subscribeToEvents, windowNoticesSince } from "../../../router/events";
+import { router, type RouterClient } from "../../../router/client";
+import {
+  eventsReady,
+  getIncompatiblePeers,
+  happenedSince,
+  peerEventsReady,
+  subscribeToEvents,
+  windowNoticesSince,
+} from "../../../router/events";
+import { clientForHost, meshShowsAll, scopePeer, useMesh, type MeshSnapshot } from "../../../router/mesh";
 import { DEFAULT_DELEGATE_FADE_MS } from "../rail/DelegateRows";
 import { isLiveDelegate } from "../../../router/delegateLive";
 import type { SessionAgentState } from "../rail/railGroups";
-import type { AgentState, Delegate, Envelope, Session } from "../../../router/types";
+import type { AgentState, Delegate, Envelope, Session, SessionPermissionRequest } from "../../../router/types";
 
 /**
  * The rail's status line (docs/mockups/sessions-ux-v2.html §1): every signal
@@ -294,6 +302,110 @@ function mirrored(session: Session): AgentState | undefined {
   return state;
 }
 
+function foldFor(folds: Map<string, Fold>, sessionId: string): Fold {
+  let fold = folds.get(sessionId);
+  if (!fold) {
+    fold = emptyFold();
+    folds.set(sessionId, fold);
+  }
+  return fold;
+}
+
+/**
+ * The delegates cold read: the window's live and recently finished
+ * records (see the hook's cold read), under anything the stream has said
+ * since.
+ */
+function readDelegates(client: RouterClient, fadeMs: number): Promise<Delegate[]> {
+  return fadeMs === 0
+    ? client.listDelegatesEndedAfter(new Date().toISOString())
+    : fadeMs === Infinity
+      ? client.listDelegates()
+      : client.listDelegatesEndedAfter(new Date(Date.now() - fadeMs).toISOString());
+}
+
+function mergeDelegates(folds: Map<string, Fold>, list: Delegate[], fadeMs: number): void {
+  for (const d of list) {
+    const fold = foldFor(folds, d.session_id);
+    if (fold.heard.has(d.harness_id)) {
+      // The stream spoke since this snapshot was taken, and wins —
+      // except over a finished record the window merely pruned: the
+      // snapshot can't be staler than an ending, and a window that has
+      // since widened (Never, once Config loads) wants it back.
+      const tracked = fold.delegates.has(d.harness_id) || fold.recent.has(d.harness_id);
+      if (tracked || isLiveDelegate(d)) continue;
+    }
+    if (isLiveDelegate(d)) fold.delegates.set(d.harness_id, d);
+    else fold.recent.set(d.harness_id, d);
+  }
+  for (const fold of folds.values()) pruneRecent(fold, fadeMs, Date.now());
+}
+
+/** The approvals seed's merge (see the hook): true if it added a park. */
+function mergeApprovals(folds: Map<string, Fold>, list: SessionPermissionRequest[]): boolean {
+  const now = new Date().toISOString();
+  let changed = false;
+  for (const req of list) {
+    if (req.status !== "pending" || !req.session_id) continue;
+    const fold = foldFor(folds, req.session_id);
+    if (fold.parksClearedLive || fold.heardPermissions.has(req.id) || fold.pending.has(req.id)) continue;
+    fold.pending.set(req.id, { tool: req.tool, at: now });
+    changed = true;
+  }
+  return changed;
+}
+
+/**
+ * The peers whose sessions the rail lists live (mesh mode): what
+ * usePeerLibrary reads labels from — All devices, or the one device in
+ * scope; visible; connected — plus a peer this window itself marked as
+ * unable to serve its log (getIncompatiblePeers), which reads as
+ * version_mismatch but still lists its sessions: its lane keeps its slow
+ * head recheck, so it comes back without a reload once that peer updates.
+ */
+export function railLanePeers(mesh: MeshSnapshot): string[] {
+  if (!meshShowsAll(mesh)) return [];
+  const only = scopePeer(mesh.scope);
+  const stale = getIncompatiblePeers();
+  return mesh.peers
+    .filter((p) => !p.hidden && (only === undefined || p.name === only))
+    .filter((p) => p.reachability === "connected" || stale.has(p.name))
+    .map((p) => p.name)
+    .sort();
+}
+
+/**
+ * A live subagent whose parent ended before the window: the list didn't
+ * carry the parent, and without it the rail has nowhere to nest the row.
+ * One read per such session — not per record — fills the chain in. Routed
+ * by session id, so a remote session's read goes to its host.
+ */
+async function fillAncestors(folds: Map<string, Fold>, cancelled: () => boolean, publish: () => void): Promise<void> {
+  const missing = [...folds.entries()].filter(([, fold]) =>
+    [...liveAncestors(fold)].some((id) => !fold.delegates.has(id) && !fold.recent.has(id)),
+  );
+  await Promise.all(
+    missing.map(async ([sessionId, fold]) => {
+      const list = await router.getSessionDelegates(sessionId).catch(() => [] as Delegate[]);
+      if (cancelled()) return;
+      const byId = new Map(list.map((d) => [d.harness_id, d]));
+      // Until nothing new: a filled-in parent may name a parent of its own.
+      for (let added = true; added; ) {
+        added = false;
+        for (const id of liveAncestors(fold)) {
+          const d = byId.get(id);
+          // Only the gaps: anything held already is as new or newer.
+          if (!d || fold.delegates.has(id) || fold.recent.has(id)) continue;
+          if (isLiveDelegate(d)) fold.delegates.set(id, d);
+          else fold.recent.set(id, d);
+          added = true;
+        }
+      }
+    }),
+  );
+  if (!cancelled() && missing.length > 0) publish();
+}
+
 /** Only sessions with something to say appear, exactly like useOpenTaskCounts. */
 function project(
   folds: Map<string, Fold>,
@@ -389,25 +501,27 @@ export function useSessionAgentState(
 
   const publish = useCallback(() => setStates(project(folds.current, sessionsRef.current)), []);
 
-  useEffect(() => {
-    // The window's notice epoch, not this mount's: after a surface round trip
-    // the resumed connection brings what finished while the rail was gone,
-    // and that is still news (router/events.ts windowNoticesSince).
-    const noticesSince = windowNoticesSince();
-    const unsubscribe = subscribeToEvents({ types: AGENT_STATE_EVENT_TYPES }, (env) => {
+  // Every envelope, this device's or a peer lane's: folds are keyed by
+  // session id, random per install, so one map holds every device's.
+  // The window's notice epoch, not this mount's: after a surface round trip
+  // the resumed connection brings what finished while the rail was gone,
+  // and that is still news (router/events.ts windowNoticesSince).
+  const onEnvelope = useCallback(
+    (env: Envelope, noticesSince: number) => {
       if (!env.session_id) return;
-      let fold = folds.current.get(env.session_id);
-      if (!fold) {
-        fold = emptyFold();
-        folds.current.set(env.session_id, fold);
-      }
+      const fold = foldFor(folds.current, env.session_id);
       apply(fold, env, fadeRef.current, happenedSince(env, noticesSince));
       // A turn that ends in the session you're looking at was never news.
       if (env.session_id === openRef.current) fold.done = false;
       publish();
-    });
-    return unsubscribe;
-  }, [publish]);
+    },
+    [publish],
+  );
+
+  useEffect(() => {
+    const noticesSince = windowNoticesSince();
+    return subscribeToEvents({ types: AGENT_STATE_EVENT_TYPES }, (env) => onEnvelope(env, noticesSince));
+  }, [onEnvelope]);
 
   // The cold read: delegates that started or ended before this connection
   // opened never announce themselves again, so one call answers for every
@@ -420,64 +534,13 @@ export function useSessionAgentState(
   // over this older snapshot. A changed window reads again.
   useEffect(() => {
     let cancelled = false;
-    // A live subagent whose parent ended before the window: the list didn't
-    // carry the parent, and without it the rail has nowhere to nest the row.
-    // One read per such session — not per record — fills the chain in.
-    const fillAncestors = async () => {
-      const missing = [...folds.current.entries()].filter(([, fold]) =>
-        [...liveAncestors(fold)].some((id) => !fold.delegates.has(id) && !fold.recent.has(id)),
-      );
-      await Promise.all(
-        missing.map(async ([sessionId, fold]) => {
-          const list = await router.getSessionDelegates(sessionId).catch(() => [] as Delegate[]);
-          if (cancelled) return;
-          const byId = new Map(list.map((d) => [d.harness_id, d]));
-          // Until nothing new: a filled-in parent may name a parent of its own.
-          for (let added = true; added; ) {
-            added = false;
-            for (const id of liveAncestors(fold)) {
-              const d = byId.get(id);
-              // Only the gaps: anything held already is as new or newer.
-              if (!d || fold.delegates.has(id) || fold.recent.has(id)) continue;
-              if (isLiveDelegate(d)) fold.delegates.set(id, d);
-              else fold.recent.set(id, d);
-              added = true;
-            }
-          }
-        }),
-      );
-      if (!cancelled && missing.length > 0) publish();
-    };
-    const read = () =>
-      fadeMs === 0
-        ? router.listDelegatesEndedAfter(new Date().toISOString())
-        : fadeMs === Infinity
-          ? router.listDelegates()
-          : router.listDelegatesEndedAfter(new Date(Date.now() - fadeMs).toISOString());
     eventsReady()
-      .then(() => (cancelled ? [] : read()))
+      .then(() => (cancelled ? [] : readDelegates(router, fadeMs)))
       .then((list) => {
         if (cancelled) return;
-        for (const d of list) {
-          let fold = folds.current.get(d.session_id);
-          if (!fold) {
-            fold = emptyFold();
-            folds.current.set(d.session_id, fold);
-          }
-          if (fold.heard.has(d.harness_id)) {
-            // The stream spoke since this snapshot was taken, and wins —
-            // except over a finished record the window merely pruned: the
-            // snapshot can't be staler than an ending, and a window that has
-            // since widened (Never, once Config loads) wants it back.
-            const tracked = fold.delegates.has(d.harness_id) || fold.recent.has(d.harness_id);
-            if (tracked || isLiveDelegate(d)) continue;
-          }
-          if (isLiveDelegate(d)) fold.delegates.set(d.harness_id, d);
-          else fold.recent.set(d.harness_id, d);
-        }
-        for (const fold of folds.current.values()) pruneRecent(fold, fadeMs, Date.now());
+        mergeDelegates(folds.current, list, fadeMs);
         publish();
-        return fillAncestors();
+        return fillAncestors(folds.current, () => cancelled, publish);
       })
       // Best effort: without it, live events still fill the count in.
       .catch(() => undefined);
@@ -518,20 +581,7 @@ export function useSessionAgentState(
       .then(() => (cancelled ? [] : router.listPermissionRequests()))
       .then((list) => {
         if (cancelled) return;
-        const now = new Date().toISOString();
-        let changed = false;
-        for (const req of list) {
-          if (req.status !== "pending" || !req.session_id) continue;
-          let fold = folds.current.get(req.session_id);
-          if (!fold) {
-            fold = emptyFold();
-            folds.current.set(req.session_id, fold);
-          }
-          if (fold.parksClearedLive || fold.heardPermissions.has(req.id) || fold.pending.has(req.id)) continue;
-          fold.pending.set(req.id, { tool: req.tool, at: now });
-          changed = true;
-        }
-        if (changed) publish();
+        if (mergeApprovals(folds.current, list)) publish();
       })
       // Best effort: live events still bring the next park in.
       .catch(() => undefined);
@@ -539,6 +589,91 @@ export function useSessionAgentState(
       cancelled = true;
     };
   }, [publish]);
+
+  // Mesh mode: the other devices' sessions the rail lists, live. Each
+  // listed peer is a lane on this device's one connection
+  // (router/events.ts, "Peer lanes"), never a connection of its own, and
+  // its seeds are the same reads asked of that peer, behind that lane's
+  // barrier (peerEventsReady): subscribed, then ready, then read, then
+  // merged under whatever the stream has said since, exactly as above.
+  // A lane that comes back after it was degraded re-reads (onReseed).
+  const lanePeersKey = railLanePeers(useMesh()).join(",");
+  const [laneEpoch, setLaneEpoch] = useState(0);
+  useEffect(() => {
+    if (lanePeersKey === "") return;
+    const noticesSince = windowNoticesSince();
+    const offs = lanePeersKey.split(",").map((peer) =>
+      subscribeToEvents(
+        { peer, types: AGENT_STATE_EVENT_TYPES, onReseed: () => setLaneEpoch((n) => n + 1) },
+        (env) => onEnvelope(env, noticesSince),
+      ),
+    );
+    return () => {
+      for (const off of offs) off();
+    };
+  }, [lanePeersKey, onEnvelope]);
+
+  // The delegates cold read, per peer (GET /peers/{peer}/delegates).
+  useEffect(() => {
+    if (lanePeersKey === "") return;
+    let cancelled = false;
+    for (const peer of lanePeersKey.split(",")) {
+      const client = clientForHost({ name: peer, self: false, reachable: true });
+      peerEventsReady(peer)
+        .then(() => (cancelled ? [] : readDelegates(client, fadeMs)))
+        .then((list) => {
+          if (cancelled) return;
+          mergeDelegates(folds.current, list, fadeMs);
+          publish();
+          return fillAncestors(folds.current, () => cancelled, publish);
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [lanePeersKey, laneEpoch, fadeMs, publish]);
+
+  // The approvals seed, per remote session: a host's Mesh Service doesn't
+  // expose the window-wide GET /permission-requests to another device, only
+  // each session's own (routed to its host by session id). Only sessions
+  // listed as active can have a park; each is read once per lane epoch
+  // (a session listed later, or waking later, is read when it appears —
+  // one that wakes after the lane subscribed announces its parks live, and
+  // the guards make that read a no-op).
+  const seededApprovals = useRef(new Set<string>());
+  const activeRemote = sessions
+    .filter((s) => s.host && !s.host.self && s.activity === "active" && lanePeersKey.split(",").includes(s.host.name))
+    .map((s) => `${s.host!.name}\u0001${s.id}`)
+    .join("\u0000");
+  useEffect(() => {
+    seededApprovals.current = new Set();
+  }, [lanePeersKey, laneEpoch]);
+  useEffect(() => {
+    if (activeRemote === "") return;
+    let cancelled = false;
+    // A read this run cancels before it lands is owed to the next run.
+    const inFlight = new Set<string>();
+    const seeded = seededApprovals.current;
+    for (const entry of activeRemote.split("\u0000")) {
+      if (seeded.has(entry)) continue;
+      seeded.add(entry);
+      inFlight.add(entry);
+      const [peer, sessionId] = entry.split("\u0001");
+      peerEventsReady(peer)
+        .then(() => (cancelled ? [] : router.getPermissionRequests(sessionId)))
+        .then((list) => {
+          if (cancelled) return;
+          inFlight.delete(entry);
+          if (mergeApprovals(folds.current, list.map((r) => ({ ...r, session_id: sessionId })))) publish();
+        })
+        .catch(() => inFlight.delete(entry));
+    }
+    return () => {
+      cancelled = true;
+      for (const entry of inFlight) seeded.delete(entry);
+    };
+  }, [activeRemote, lanePeersKey, laneEpoch, publish]);
 
   // Republish when the mirror itself changes — between transitions the stream
   // says nothing, so a refetch is where a cold reader's state arrives. Keyed
