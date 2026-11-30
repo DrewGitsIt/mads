@@ -704,6 +704,9 @@ export interface InboundSource {
   session_name?: string;
   /** The link between sender and recipient, either direction, if one exists. */
   link_id?: string;
+  /** Set when the sender is one of the recipient session's own delegates (a subagent): its harness id and description. */
+  delegate_harness_id?: string;
+  delegate_description?: string;
   /** "" / absent: delivered to the agent. "held": the harness held it back (hold_reason says why). */
   state?: "held";
   hold_reason?: string;

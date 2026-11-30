@@ -85,6 +85,8 @@ export interface ChatRendererProps {
   onOpenTool?: (tool: ToolUse) => void;
   /** Task card click → open the subagent's stream in the dock (keyed by spawning tool_use id). */
   onOpenTask?: (toolUseId: string, tool: ToolUse) => void;
+  /** A subagent's message card click → open that subagent (by harness id) as a full-pane page. */
+  onOpenDelegate?: (harnessId: string) => void;
   /** Commit/Land result cards (event-log built), interleaved by time. */
   worktreeCards?: WorktreeCardModel[];
   worktreeActions?: WorktreeCardActions;
@@ -492,6 +494,7 @@ export function ChatRenderer({
   selectedToolId,
   onOpenTool,
   onOpenTask,
+  onOpenDelegate,
   worktreeCards = [],
   worktreeActions,
   permissionRequests = [],
@@ -778,6 +781,7 @@ export function ChatRenderer({
             cadence={
               digest ? digestLink(message.attribution!, links, viewedSessionId, linkName)?.cadence : undefined
             }
+            onOpenDelegate={message.role === "inbound" ? onOpenDelegate : undefined}
             relation={
               inboundLink
                 ? inboundLink.subject_session_id === viewedSessionId
@@ -892,6 +896,7 @@ const MessageRow = memo(function MessageRow({
   attachmentUrl,
   cadence,
   relation,
+  onOpenDelegate,
   findMatches,
   findOpen,
 }: {
@@ -912,6 +917,7 @@ const MessageRow = memo(function MessageRow({
   attachmentUrl?: ChatRendererProps["attachmentUrl"];
   cadence?: Link["cadence"];
   relation?: string;
+  onOpenDelegate?: (harnessId: string) => void;
   findMatches?: number;
   findOpen: boolean;
 }) {
@@ -980,6 +986,7 @@ const MessageRow = memo(function MessageRow({
         inbound={message.inbound}
         timestamp={message.timestamp}
         relation={relation}
+        onOpenDelegate={onOpenDelegate}
         findKey={item.key}
         anchor={anchor}
       />

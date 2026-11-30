@@ -28,6 +28,40 @@ const message = (inbound: Partial<InboundSource> = {}, text = "please rebase ont
 const keyed = (ms: TranscriptMessage[]): KeyedRow[] => ms.map((m, i) => ({ ...m, key: m.key ?? `r${i}` }));
 
 describe("inbound message row", () => {
+  const fromSubagent = (description?: string) =>
+    message({
+      from_name: "general-purpose",
+      session_name: undefined,
+      session_id: undefined,
+      delegate_harness_id: "a3194e",
+      delegate_description: description,
+    });
+
+  it("names a subagent sender by its description, as a subagent, quieter and without the harness channel", () => {
+    render(<ChatRenderer rows={keyed([fromSubagent("Beta Stage 4: release prep")])} />);
+    const row = screen.getByRole("note");
+    expect(row.textContent).toContain("from Beta Stage 4: release prep");
+    expect(row.textContent).toContain("· subagent");
+    expect(row.textContent).not.toContain("via claude-code");
+    expect(row.className).toMatch(/delegate/);
+    // No opener given: the name is plain text, not a dead button.
+    expect(screen.queryByRole("button", { name: "Beta Stage 4: release prep" })).toBeNull();
+  });
+
+  it("opens the subagent's page from its name, by harness id", () => {
+    const opened: string[] = [];
+    render(
+      <ChatRenderer rows={keyed([fromSubagent("Beta Stage 4: release prep")])} onOpenDelegate={(h) => opened.push(h)} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Beta Stage 4: release prep" }));
+    expect(opened).toEqual(["a3194e"]);
+  });
+
+  it("falls back to the subagent type when the delegate has no description", () => {
+    render(<ChatRenderer rows={keyed([fromSubagent()])} />);
+    expect(screen.getByRole("note").textContent).toContain("from general-purpose");
+  });
+
   it("breaks the body's lines where the newlines are, like every other chat row", () => {
     render(<ChatRenderer rows={keyed([message({}, "line one\nline two")])} />);
     expect(screen.getByRole("note").querySelectorAll("br")).toHaveLength(1);

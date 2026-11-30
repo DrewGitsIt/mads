@@ -19,6 +19,12 @@ const FOLD_LINES = 8;
  * of the link chip. A message the harness held back keeps the row but goes
  * quiet and says why.
  *
+ * A message from one of this session's own subagents (the sender resolved
+ * to a delegate) is internal to the agent, not from outside: it names the
+ * subagent by its description, drops "via <harness>", wears the quieter
+ * style, and the name opens the subagent as a page when `onOpenDelegate`
+ * is given.
+ *
  * `relation` is how a resolved link relates the sender to this session
  * ("your leader"); the caller works that out from the links it holds.
  */
@@ -27,6 +33,7 @@ export function InboundMessage({
   inbound,
   timestamp,
   relation,
+  onOpenDelegate,
   findKey,
   anchor,
 }: {
@@ -34,6 +41,8 @@ export function InboundMessage({
   inbound: InboundSource;
   timestamp?: string;
   relation?: string;
+  /** Opens a subagent sender (by harness id) as a full-pane page. */
+  onOpenDelegate?: (harnessId: string) => void;
   findKey?: string;
   /** Marks it as a reading-runway anchor (useRunway). */
   anchor?: RunwayAnchorAttrs;
@@ -41,13 +50,20 @@ export function InboundMessage({
   const [open, setOpen] = useState(false);
   const at = parseMessageTime(timestamp);
   const harness = harnessLabel(inbound.provider);
-  const sender = inbound.session_name ?? inbound.from_name ?? "another session";
+  const delegate = inbound.delegate_harness_id;
+  const sender =
+    (delegate && inbound.delegate_description) || inbound.session_name || inbound.from_name || "another session";
   const held = inbound.state === "held";
   const body = text?.trim() ?? "";
   const long = body.length > FOLD_CHARS || body.split("\n").length > FOLD_LINES;
   const folded = long && !open;
   return (
-    <div className={`${styles.inbound} ${held ? styles.held : ""}`} role="note" data-find={findKey} {...anchor}>
+    <div
+      className={`${styles.inbound} ${held ? styles.held : ""} ${delegate ? styles.delegate : ""}`}
+      role="note"
+      data-find={findKey}
+      {...anchor}
+    >
       <div className={styles.header}>
         <HarnessMark provider={inbound.provider} />
         {held ? (
@@ -55,6 +71,25 @@ export function InboundMessage({
             Message from <b>{sender}</b> held by {harness}
             {inbound.hold_reason ? `: ${inbound.hold_reason}` : ""}
           </span>
+        ) : delegate ? (
+          <>
+            <span>
+              from{" "}
+              {onOpenDelegate ? (
+                <button
+                  type="button"
+                  className={styles.senderLink}
+                  title="Open this subagent"
+                  onClick={() => onOpenDelegate(delegate)}
+                >
+                  {sender}
+                </button>
+              ) : (
+                <b>{sender}</b>
+              )}
+            </span>
+            <span className={styles.hint}>· subagent</span>
+          </>
         ) : (
           <>
             <span>

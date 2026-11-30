@@ -142,6 +142,10 @@ type Inbound struct {
 	From string `json:"from,omitempty"`
 	// FromName is the harness's own label for the sender.
 	FromName string `json:"from_name,omitempty"`
+	// SenderTask is set when the harness says the sender is one of its own
+	// agent tasks (a subagent): the task id, which is the sender's
+	// Delegate.HarnessID. Opaque like From; matched only against delegates.
+	SenderTask string `json:"sender_task,omitempty"`
 	// State is "" for a message delivered to the agent, or "held" when the
 	// harness held it back.
 	State string `json:"state,omitempty"`

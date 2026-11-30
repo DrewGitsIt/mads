@@ -271,3 +271,22 @@ func TestRenderTranscriptInboundKeepsAttributions(t *testing.T) {
 		t.Errorf("inbound entry = %+v, want its resolved source", out[1])
 	}
 }
+
+// The digest names a sender by the most specific identity it resolved to: a
+// delegate's description, then a mads session, then the harness's label.
+func TestInboundLabel(t *testing.T) {
+	for _, c := range []struct {
+		src  *contracts.InboundSource
+		want string
+	}{
+		{nil, "another session"},
+		{&contracts.InboundSource{FromName: "general-purpose", DelegateDescription: "Beta Stage 4"}, "Beta Stage 4"},
+		{&contracts.InboundSource{FromName: "a-3c", SessionName: "Study"}, "Study"},
+		{&contracts.InboundSource{FromName: "general-purpose"}, "general-purpose"},
+		{&contracts.InboundSource{}, "another session"},
+	} {
+		if got := inboundLabel(c.src); got != c.want {
+			t.Errorf("inboundLabel(%+v) = %q, want %q", c.src, got, c.want)
+		}
+	}
+}

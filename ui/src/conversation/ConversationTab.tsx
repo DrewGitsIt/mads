@@ -123,6 +123,7 @@ interface ChatHandlers {
   openTask: (toolUseId: string, tool: ToolUse) => void;
   retry: (text: string) => void;
   signIn: () => void;
+  openDelegate: (harnessId: string) => void;
 }
 
 /** No permission cards: the terminal transport's, as one array so it's the same every render. */
@@ -1442,6 +1443,7 @@ export function ConversationTab({
       openTask: (toolUseId: string, tool: ToolUse) => chatHandlers.current?.openTask(toolUseId, tool),
       retry: (text: string) => chatHandlers.current?.retry(text),
       signIn: () => chatHandlers.current?.signIn(),
+      openDelegate: (harnessId: string) => chatHandlers.current?.openDelegate(harnessId),
     }),
     [],
   );
@@ -1700,6 +1702,7 @@ export function ConversationTab({
   };
   renderHandlers = {
     openTool,
+    openDelegate: (harnessId) => onOpenDelegate?.(harnessId),
     openTask: (toolUseId, tool) =>
       openSubagent(
         toolUseId,
@@ -1930,6 +1933,7 @@ export function ConversationTab({
                       selectedToolId={dockTarget?.type === "tool" ? dockTarget.toolId : undefined}
                       onOpenTool={chatCallbacks.openTool}
                       onOpenTask={chatCallbacks.openTask}
+                      onOpenDelegate={onOpenDelegate ? chatCallbacks.openDelegate : undefined}
                       worktreeCards={worktree.cards}
                       worktreeActions={worktreeActions}
                       permissionRequests={livePermissionRequests}

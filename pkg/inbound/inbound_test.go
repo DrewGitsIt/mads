@@ -13,11 +13,13 @@ import (
 // memData is an in-memory Data: an event log with chosen timestamps, paged
 // two at a time so the resolver's paging is exercised.
 type memData struct {
-	envs     []contracts.Envelope
-	links    []contracts.Link
-	names    map[string]string
-	reads    int
-	sessions int
+	envs      []contracts.Envelope
+	links     []contracts.Link
+	names     map[string]string
+	delegates []contracts.Delegate
+	reads     int
+	sessions  int
+	dlgReads  int
 }
 
 func (m *memData) announce(session, addr string, at time.Time) {
@@ -38,6 +40,11 @@ func (m *memData) Events(_ context.Context, since int64, _ string, types []strin
 
 func (m *memData) LinksForSession(context.Context, string) ([]contracts.Link, error) {
 	return m.links, nil
+}
+
+func (m *memData) SessionDelegates(context.Context, string) ([]contracts.Delegate, error) {
+	m.dlgReads++
+	return m.delegates, nil
 }
 
 func (m *memData) Session(_ context.Context, id string) (contracts.Session, error) {
@@ -118,5 +125,43 @@ func TestSourceWithoutData(t *testing.T) {
 	}
 	if r.Source(context.Background(), nil, t0) != nil {
 		t.Error("nil inbound gave a source")
+	}
+}
+
+// A sender the harness names as one of its tasks resolves to the
+// recipient's delegate with that harness id: its description, and no
+// session lookup (a task id is not an address). One read serves a run of
+// messages; a task spawned after the cached read is found on a miss, but an
+// older message's miss doesn't read again.
+func TestSourceResolvesDelegateSender(t *testing.T) {
+	d := &memData{delegates: []contracts.Delegate{{HarnessID: "a31", Description: "Beta Stage 4: release prep"}}}
+	r := New(d, "ses_me", "claude-code")
+	r.now = func() time.Time { return t0 }
+	in := &provider.Inbound{Channel: "peer", From: "a31", FromName: "general-purpose", SenderTask: "a31"}
+	src := r.Source(context.Background(), in, t0)
+	want := contracts.InboundSource{Channel: "peer", Provider: "claude-code", FromName: "general-purpose", DelegateHarnessID: "a31", DelegateDescription: "Beta Stage 4: release prep"}
+	if *src != want {
+		t.Errorf("source = %+v, want %+v", *src, want)
+	}
+	r.Source(context.Background(), in, t0)
+	if d.dlgReads != 1 || d.reads != 0 || d.sessions != 0 {
+		t.Errorf("reads: delegates %d, events %d, sessions %d; want 1, 0, 0", d.dlgReads, d.reads, d.sessions)
+	}
+
+	// Spawned after the cached read: a newer message's miss reads again.
+	d.delegates = append(d.delegates, contracts.Delegate{HarnessID: "b72", Description: "Stage 5"})
+	r.now = func() time.Time { return t0.Add(time.Second) }
+	newer := &provider.Inbound{Channel: "peer", From: "b72", SenderTask: "b72"}
+	if src := r.Source(context.Background(), newer, t0.Add(time.Minute)); src.DelegateDescription != "Stage 5" {
+		t.Errorf("new delegate = %+v, want Stage 5", *src)
+	}
+	// Unknown and older than the cached read: no new read; unresolved.
+	reads := d.dlgReads
+	gone := &provider.Inbound{Channel: "peer", From: "zzz", FromName: "general-purpose", SenderTask: "zzz"}
+	if src := r.Source(context.Background(), gone, t0.Add(-time.Hour)); src.DelegateHarnessID != "" || src.FromName != "general-purpose" {
+		t.Errorf("unknown task = %+v, want unresolved with the harness label", *src)
+	}
+	if d.dlgReads != reads {
+		t.Errorf("an older miss read delegates again (%d, was %d)", d.dlgReads, reads)
 	}
 }

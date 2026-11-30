@@ -85,12 +85,15 @@ func (r *Runner) onInbound(ev provider.Event) provider.Event {
 	return ev
 }
 
-// inboundLabel names an inbound message's sender for the digest: the mads
-// session when it resolved to one, else the harness's own label.
+// inboundLabel names an inbound message's sender for the digest: the
+// delegate's description or the mads session when it resolved to one, else
+// the harness's own label.
 func inboundLabel(src *contracts.InboundSource) string {
 	switch {
 	case src == nil:
 		return "another session"
+	case src.DelegateDescription != "":
+		return src.DelegateDescription
 	case src.SessionName != "":
 		return src.SessionName
 	case src.FromName != "":

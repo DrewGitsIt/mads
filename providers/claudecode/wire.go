@@ -157,6 +157,10 @@ type wireOrigin struct {
 	Name  string `json:"name"`
 	Body  string `json:"body"`
 	MsgID string `json:"msg_id"`
+	// SenderTaskID is set when a subagent sent it (SendMessage, wrapped as
+	// <agent-message>): its agent id, which From then equals and Name is
+	// its subagent type ("general-purpose"). claude-code 2.1.285.
+	SenderTaskID string `json:"senderTaskId"`
 }
 
 // peerChannel is the Inbound.Channel of claude-code's cross-session messages.
@@ -167,7 +171,7 @@ func (o *wireOrigin) isPeer() bool { return o != nil && o.Kind == "peer" }
 
 // inbound is the neutral form of a peer origin.
 func (o *wireOrigin) inbound() *provider.Inbound {
-	return &provider.Inbound{Channel: peerChannel, From: o.From, FromName: o.Name}
+	return &provider.Inbound{Channel: peerChannel, From: o.From, FromName: o.Name, SenderTask: o.SenderTaskID}
 }
 
 // isPeerReplay reports whether this is the replayed user line of a

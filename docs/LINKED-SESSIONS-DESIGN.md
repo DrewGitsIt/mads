@@ -201,7 +201,7 @@ same kind of thing as a background task's completion notice: a timeline entry
 that may open an unprompted turn. Three layers:
 
 1. **Provider (neutral contract, `providers/provider`).** `provider.Inbound`
-   {channel, from, from_name, state, hold_reason}; `EventInbound` live and
+   {channel, from, from_name, sender_task, state, hold_reason}; `EventInbound` live and
    transcript Role `"inbound"`, Text = the bare body; optional
    `PeerAddresser` = the session's own address in the same opaque format its
    senders' `From` uses. A held message (`state: "held"`) reached the
@@ -213,7 +213,12 @@ that may open an unprompted turn. Three layers:
    exits), then the link between the two (either direction) and the sender's
    current name → `contracts.InboundSource`, on the transcript
    (`TranscriptMessage.inbound`, live and dormant alike) and the live
-   stream's `"inbound"` event. A delivered message that lands with no turn in
+   stream's `"inbound"` event. A sender the harness names as one of its own
+   tasks (`sender_task`: a subagent messaging its parent, coordinator or
+   sibling) resolves instead to the recipient's delegate with that harness
+   id (`delegate_harness_id`, `delegate_description`); the chat shows it as
+   a quieter "from <description> · subagent" row whose name opens the
+   subagent's page. A delivered message that lands with no turn in
    flight is a turn the runner didn't start: busy (so Send/Inject queue
    behind it) and agent working until its turn end, its digest opening with
    the message. It writes no `link.message_injected` — that event means
@@ -224,7 +229,8 @@ that may open an unprompted turn. Three layers:
    of kind `"peer"`; mads's own echoed sends produce nothing), the
    `peer_message_hold` system line, `messaging_socket_path` on init, and the
    two transcript shapes (idle arrival: an `isMeta` user line with the
-   origin; mid-turn: a `queued_command` attachment).
+   origin; mid-turn: a `queued_command` attachment), and the origin's
+   `senderTaskId` on a subagent's message.
 
 **Neutrality rule:** nothing above the provider layer knows about sockets,
 `isMeta`, `command_lifecycle`, or Claude Code; an address is only ever

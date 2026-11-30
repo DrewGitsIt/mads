@@ -55,6 +55,32 @@
   color: inherit;
 }
 
+/* From this session's own subagent: internal to the agent, so quieter than
+   a message from outside — no dashed edge, just a faint rail on the left. */
+.delegate {
+  border: none;
+  border-left: 2px solid var(--line);
+  border-radius: 0;
+  padding-block: var(--space-1);
+}
+
+.senderLink {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--text2);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 2px;
+}
+
+.senderLink:hover {
+  text-decoration-color: currentColor;
+}
+
 .disclose {
   align-self: flex-start;
   background: none;

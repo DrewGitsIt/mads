@@ -2,7 +2,8 @@
 // reached an agent from outside mads (providers/provider.Inbound) into the
 // contracts form the UI renders (contracts.InboundSource), resolving the
 // sender to a mads session when its address is one a session announced
-// (contracts.SessionPeerAddress). Shared by the session runner (live stream
+// (contracts.SessionPeerAddress), or to one of the recipient's own delegates
+// when the harness names the sender's task (provider.Inbound.SenderTask). Shared by the session runner (live stream
 // and live transcript) and the Router (a dormant session's transcript), so
 // both render a message the same way.
 //
@@ -27,6 +28,7 @@ type Data interface {
 	Events(ctx context.Context, since int64, sessionID string, types []string) ([]contracts.Envelope, error)
 	LinksForSession(ctx context.Context, sessionID string) ([]contracts.Link, error)
 	Session(ctx context.Context, id string) (contracts.Session, error)
+	SessionDelegates(ctx context.Context, sessionID string) ([]contracts.Delegate, error)
 }
 
 // clockSkew is how far after a message's own time an address announcement
@@ -60,6 +62,7 @@ type Resolver struct {
 	sightings map[string][]sighting
 	names     map[string]cached[string]
 	links     cached[[]contracts.Link]
+	delegates cached[[]contracts.Delegate]
 	now       func() time.Time
 }
 
@@ -84,9 +87,11 @@ func New(data Data, recipient, providerName string) *Resolver {
 }
 
 // Source is in's contracts form for a message that arrived at time at. The
-// harness's own fields always carry over; SessionID, SessionName and LinkID
-// are filled only when the sender resolves to a mads session. nil for a nil
-// in. Lookups are best-effort: a failed read leaves the source unresolved.
+// harness's own fields always carry over; DelegateHarnessID and
+// DelegateDescription are filled when the sender is one of the recipient's
+// delegates, SessionID, SessionName and LinkID otherwise when it resolves to
+// a mads session. nil for a nil in. Lookups are best-effort: a failed read
+// leaves the source unresolved.
 func (r *Resolver) Source(ctx context.Context, in *provider.Inbound, at time.Time) *contracts.InboundSource {
 	if in == nil {
 		return nil
@@ -100,6 +105,12 @@ func (r *Resolver) Source(ctx context.Context, in *provider.Inbound, at time.Tim
 	}
 	if at.IsZero() {
 		at = r.now()
+	}
+	if in.SenderTask != "" {
+		if d, ok := r.delegate(ctx, in.SenderTask, at); ok {
+			src.DelegateHarnessID, src.DelegateDescription = d.HarnessID, d.Description
+			return src // a task id is not an address: no session to find
+		}
 	}
 	sender := r.senderAt(ctx, in.From, at)
 	if sender == "" {
@@ -185,6 +196,39 @@ func (r *Resolver) name(ctx context.Context, id string) string {
 	r.names[id] = cached[string]{v: sess.Name, at: r.now()}
 	r.mu.Unlock()
 	return sess.Name
+}
+
+// delegate is the recipient's delegate whose harness id is task. The cached
+// list serves while fresh; a miss reads again unless the cached read already
+// came after at (give or take clockSkew), when a newer read can't add it — a
+// subagent's record is written when it is spawned, before it can message.
+func (r *Resolver) delegate(ctx context.Context, task string, at time.Time) (contracts.Delegate, bool) {
+	r.mu.Lock()
+	c := r.delegates
+	r.mu.Unlock()
+	find := func(list []contracts.Delegate) (contracts.Delegate, bool) {
+		for _, d := range list {
+			if d.HarnessID == task {
+				return d, true
+			}
+		}
+		return contracts.Delegate{}, false
+	}
+	fresh := !c.at.IsZero() && r.now().Sub(c.at) < detailTTL
+	if d, ok := find(c.v); ok && fresh {
+		return d, true
+	}
+	if fresh && c.at.After(at.Add(clockSkew)) {
+		return contracts.Delegate{}, false
+	}
+	list, err := r.data.SessionDelegates(ctx, r.recipient)
+	if err != nil {
+		return find(c.v) // a stale record beats none
+	}
+	r.mu.Lock()
+	r.delegates = cached[[]contracts.Delegate]{v: list, at: r.now()}
+	r.mu.Unlock()
+	return find(list)
 }
 
 // linkWith is the link between sender and the recipient, either direction;

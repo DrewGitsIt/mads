@@ -305,3 +305,26 @@ func TestPeerSeenKeepsRepeatedWords(t *testing.T) {
 		t.Error("an id-less record of a seen body not deduped")
 	}
 }
+
+// A subagent's SendMessage to its parent (claude-code 2.1.285, from a real
+// transcript with the body replaced): the origin's senderTaskId is the
+// subagent's agent id, carried as Inbound.SenderTask for the resolver to
+// match against the session's delegates. Both stored shapes carry it.
+func TestPeerSenderTask(t *testing.T) {
+	origin := `{"kind":"peer","from":"a3194e0e0618fa6af","senderTaskId":"a3194e0e0618fa6af","name":"general-purpose","body":"Keep-awake loop running."}`
+	lines := `{"type":"user","uuid":"u-1","timestamp":"2026-11-28T23:40:52.932Z","isMeta":true,"origin":` + origin + `,"message":{"role":"user","content":"Another Claude session sent a message:\n<agent-message from=\"a3194e0e0618fa6af\">\nKeep-awake loop running.\n</agent-message>"}}
+{"type":"attachment","uuid":"att-1","timestamp":"2026-11-28T23:41:00Z","attachment":{"type":"queued_command","prompt":"<agent-message from=\"a3194e0e0618fa6af\">\nSecond note.\n</agent-message>","origin":{"kind":"peer","from":"a3194e0e0618fa6af","senderTaskId":"a3194e0e0618fa6af","name":"general-purpose","body":"Second note.","msg_id":"m-2"}}}
+`
+	msgs, err := normalizeTranscript(strings.NewReader(lines))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 2 {
+		t.Fatalf("messages = %+v, want two inbound rows", msgs)
+	}
+	for _, m := range msgs {
+		if m.Role != "inbound" || m.Inbound == nil || m.Inbound.SenderTask != "a3194e0e0618fa6af" || m.Inbound.FromName != "general-purpose" {
+			t.Errorf("row = %+v (inbound %+v), want an inbound row from task a3194e0e0618fa6af", m, m.Inbound)
+		}
+	}
+}

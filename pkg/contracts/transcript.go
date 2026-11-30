@@ -185,6 +185,12 @@ type InboundSource struct {
 	// LinkID is the link between sender and recipient, either direction,
 	// when one exists.
 	LinkID string `json:"link_id,omitempty"`
+	// DelegateHarnessID and DelegateDescription are set only when the sender
+	// resolved to one of the recipient session's own delegates (a subagent
+	// messaging its parent, a coordinator, or a sibling): its
+	// Delegate.HarnessID and Description.
+	DelegateHarnessID   string `json:"delegate_harness_id,omitempty"`
+	DelegateDescription string `json:"delegate_description,omitempty"`
 	// State is "" for a message delivered to the agent, "held" when the
 	// harness held it back; HoldReason is the harness's reason then.
 	State      string `json:"state,omitempty"`
