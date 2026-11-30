@@ -183,17 +183,20 @@ export function subagentRows(s: ConvState, parent: string): KeyedRow[] {
   return s.tail.map((k) => rowOf(s, k)).filter((r): r is KeyedRow => !!r && r.parent === parent);
 }
 
+/** The key prefix keyPage gives a row without one: its index in that page. */
+const POSITIONAL = "row:";
+
 /**
  * Page rows as keyed rows: a tool_result folds into the tool row with its
  * key (a call and its result share one). Rows without a key (an unkeyed
- * provider) get positional keys — stable only within one page, which is all
- * an unkeyed session ever merges.
+ * provider) get positional keys — stable only within one page, so mergePage
+ * drops the stored ones before merging the next.
  */
 export function keyPage(rows: TranscriptMessage[]): KeyedRow[] {
   const out: KeyedRow[] = [];
   const byKey = new Map<string, KeyedRow>();
   rows.forEach((m, i) => {
-    const key = m.key || `row:${i}`;
+    const key = m.key || `${POSITIONAL}${i}`;
     if (m.role === "tool_result") {
       const call = byKey.get(key) ?? (m.tool?.id ? out.find((r) => r.role === "tool" && r.tool?.id === m.tool?.id) : undefined);
       if (call?.tool) {
@@ -253,9 +256,18 @@ export function conversationReducer(s: ConvState, a: ConvAction): ConvState {
  * yet (settled after it was read) stay after it. A page that overlaps
  * nothing loaded is a new history (a gap, or the first page): it replaces
  * the stored rows and resets the paging cursor.
+ *
+ * Stored positional keys go first: they name a slot in the page they came
+ * from, so a later page re-delivers that row under another one, and keeping
+ * the old key would leave a copy behind (after the page, at the bottom).
  */
 function mergePage(s: ConvState, page: KeyedRow[], hasMore: boolean): ConvState {
   const rows = flatRows(s);
+  const positional = s.stored.filter((k) => k.startsWith(POSITIONAL));
+  if (positional.length) {
+    for (const k of positional) delete rows[k];
+    s = { ...s, stored: s.stored.filter((k) => !k.startsWith(POSITIONAL)) };
+  }
   const pageKeys = new Set(page.map((r) => r.key));
   const overlap = s.stored.findIndex((k) => pageKeys.has(k));
   let before: string[] = [];

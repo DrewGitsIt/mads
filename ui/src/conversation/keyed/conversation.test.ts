@@ -103,6 +103,20 @@ describe("conversationReducer", () => {
     expect(s.cursor).toBe("u0"); // older rows stayed ahead: the cursor is still theirs
   });
 
+  it("a keyless row in a keyed page shows once, in place, as the window slides", () => {
+    // Pages over a0 a1 IN a2 a3 a4: each turn end reads a later window, so the
+    // keyless row's positional key shifts (row:2, row:1, row:0).
+    const inbound: TranscriptMessage = { role: "inbound", text: "IN" };
+    const a = (k: string): TranscriptMessage => ({ role: "agent", key: k, text: k });
+    const s = run(
+      emptyConversation(),
+      page([a("a0"), a("a1"), inbound, a("a2")]),
+      page([a("a1"), inbound, a("a2"), a("a3")], true),
+      page([inbound, a("a2"), a("a3"), a("a4")], true),
+    );
+    expect(orderedRows(s).map((r) => r.text)).toEqual(["a0", "a1", "IN", "a2", "a3", "a4"]);
+  });
+
   it("prepends an older page and moves the cursor", () => {
     let s = run(emptyConversation(), page([{ role: "agent", key: "a1", text: "new" }], true));
     s = run(s, { type: "olderPage", rows: [{ role: "user", key: "u0", text: "old" }], hasMore: false });

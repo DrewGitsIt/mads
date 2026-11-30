@@ -655,9 +655,11 @@ func (st *transcriptState) add(line []byte, msgs []provider.Message) []provider.
 	// A message from another claude process is neither the human nor
 	// the CLI: it becomes an "inbound" entry with the bare body. Idle
 	// arrival: an isMeta user line with a peer origin. Mid-turn: a
-	// queued_command attachment. Unkeyed: its live event carries the
-	// replayed line's uuid, which no capture has shown to equal the
-	// stored line's (or the attachment's source_uuid).
+	// queued_command attachment. Keyed by the stored line's uuid, so the
+	// row keeps one key across turn-end pages; its live event carries the
+	// replayed line's uuid, which no capture has shown to equal the stored
+	// line's (or the attachment's source_uuid), so the live form stays
+	// unkeyed and the client shows the stored row only.
 	if l.Type == "attachment" {
 		if raw := taskNotice(l.Attachment); raw != "" {
 			// A task notice that arrived mid-turn: the same row as the
@@ -666,7 +668,7 @@ func (st *transcriptState) add(line []byte, msgs []provider.Message) []provider.
 		}
 		if in, body, id := peerAttachment(l.Attachment); in != nil {
 			if !st.peers.repeat(in, body, id) {
-				msgs = append(msgs, provider.Message{Role: "inbound", Inbound: in, Text: body, Timestamp: ts})
+				msgs = append(msgs, provider.Message{Role: "inbound", Inbound: in, Text: body, Timestamp: ts, Key: l.UUID})
 			}
 		} else if text := unpaste(queuedPrompt(l.Attachment)); text != "" {
 			// A mid-turn send: keyed by the stdin uuid it was sent with.
@@ -680,7 +682,7 @@ func (st *transcriptState) add(line []byte, msgs []provider.Message) []provider.
 	}
 	if l.Type == "user" && l.Origin.isPeer() {
 		if !st.peers.repeat(l.Origin.inbound(), l.Origin.Body, l.Origin.MsgID) {
-			msgs = append(msgs, provider.Message{Role: "inbound", Inbound: l.Origin.inbound(), Text: l.Origin.Body, Timestamp: ts})
+			msgs = append(msgs, provider.Message{Role: "inbound", Inbound: l.Origin.inbound(), Text: l.Origin.Body, Timestamp: ts, Key: l.UUID})
 		}
 		return msgs
 	}

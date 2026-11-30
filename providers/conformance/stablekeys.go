@@ -373,15 +373,16 @@ func (c *checker) awaitStored(reader readerFunc, ref string, turns []*keyedTurn)
 	}
 }
 
-// compareKeyed checks the stored rows against what the turns streamed.
-func compareKeyed(turns []*keyedTurn, stored []provider.Message, keyed, thinkingStored, toolDisplay bool) []string {
-	comparedRole := func(role string) bool { return comparedRoleWith(role, thinkingStored) }
+// KeylessRows holds a stored transcript to the stable_keys contract every
+// row, whatever its role: a key, unique within its role. The comparison below
+// only covers the roles the probe's turns produce, but a keyed client merges
+// pages by key, so any keyless row (an inbound message, a notice) gets a
+// page-positional key there that drifts from one page to the next. Exported
+// so an adapter's own tests can hold its fixtures to it.
+func KeylessRows(stored []provider.Message) []string {
 	var errs []string
 	seen := map[string]bool{}
 	for _, m := range stored {
-		if !comparedRole(m.Role) {
-			continue
-		}
 		if m.Key == "" {
 			errs = append(errs, fmt.Sprintf("stored %s row without a Key (%.40q)", m.Role, m.Text))
 			continue
@@ -392,6 +393,13 @@ func compareKeyed(turns []*keyedTurn, stored []provider.Message, keyed, thinking
 			seen[id] = true
 		}
 	}
+	return errs
+}
+
+// compareKeyed checks the stored rows against what the turns streamed.
+func compareKeyed(turns []*keyedTurn, stored []provider.Message, keyed, thinkingStored, toolDisplay bool) []string {
+	comparedRole := func(role string) bool { return comparedRoleWith(role, thinkingStored) }
+	errs := KeylessRows(stored)
 
 	// Split the store into turns at each user row.
 	var parts [][]provider.Message

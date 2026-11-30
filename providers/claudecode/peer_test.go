@@ -273,6 +273,21 @@ func TestPeerTranscript(t *testing.T) {
 	if msgs[2].Timestamp.IsZero() {
 		t.Error("inbound entry lost its timestamp")
 	}
+	// Keyed by the stored line's uuid: the client merges turn-end pages by
+	// key, and a keyless row there gets a page-positional one that drifts.
+	keys := map[string]bool{}
+	for _, m := range msgs {
+		if m.Role != "inbound" {
+			continue
+		}
+		if m.Key == "" || keys[m.Key] {
+			t.Errorf("inbound %q key = %q, want a unique line uuid", m.Text, m.Key)
+		}
+		keys[m.Key] = true
+	}
+	if msgs[2].Key != "0f0ef6c2-a163-4ded-967b-0c132cb9e17a" {
+		t.Errorf("idle inbound key = %q, want its user line's uuid", msgs[2].Key)
+	}
 }
 
 // Two records that both carry a msg_id are one message only when the ids
