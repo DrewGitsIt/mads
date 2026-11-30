@@ -214,6 +214,35 @@ describe("SubagentStream — the subagent's words", () => {
     rerender(<SubagentStream items={items} summary="Run 1 done." running={false} />);
     expect(container.textContent).toContain("Run 1 done.");
   });
+
+  it("shows a message from another subagent as its card, the sender opening its page", () => {
+    const opened: string[] = [];
+    const items: SubStreamItem[] = [
+      { type: "message", text: "Coordinate the RQ searchers" },
+      { type: "tool", tool: { id: "t1", name: "Grep" } },
+      {
+        type: "inbound",
+        text: "RQ1 confirmed.",
+        timestamp: "2026-11-20T10:00:00Z",
+        inbound: {
+          channel: "peer",
+          provider: "claude-code",
+          from_name: "general-purpose",
+          delegate_harness_id: "a32",
+          delegate_description: "RQ1 searcher",
+        },
+      },
+      { type: "tool", tool: { id: "t2", name: "Read" } },
+    ];
+    render(<SubagentStream items={items} running={false} onOpenSubagent={(h) => opened.push(h)} />);
+    const note = screen.getByRole("note");
+    expect(note.textContent).toContain("from RQ1 searcher");
+    expect(note.textContent).toContain("RQ1 confirmed.");
+    // Not mistaken for a relayed parent message.
+    expect(screen.queryByText("From the parent")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "RQ1 searcher" }));
+    expect(opened).toEqual(["a32"]);
+  });
 });
 
 describe("ActivityDock — subagent stream (T15)", () => {

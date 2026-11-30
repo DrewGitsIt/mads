@@ -442,6 +442,19 @@ describe("transcriptSubStream", () => {
     // Whole messages stay separate paragraphs, unlike live deltas.
     expect(items[2]).toEqual({ type: "text", text: "Here's the map.", timestamp: "2026-10-09T10:00:03Z" });
   });
+
+  it("keeps a message another agent sent it, with where it came from", () => {
+    const inbound = { channel: "peer", provider: "claude-code", from_name: "general-purpose", delegate_harness_id: "a32" };
+    const items = transcriptSubStream([
+      { role: "agent", text: "Waiting on the searchers." },
+      { role: "inbound", text: "RQ1 confirmed.", inbound, timestamp: "2026-11-20T10:00:00Z" },
+      { role: "inbound", text: "no source: dropped" },
+    ]);
+    expect(items).toEqual([
+      { type: "text", text: "Waiting on the searchers.", timestamp: undefined },
+      { type: "inbound", text: "RQ1 confirmed.", inbound, timestamp: "2026-11-20T10:00:00Z" },
+    ]);
+  });
 });
 
 describe("appendSubagentItem — text times", () => {

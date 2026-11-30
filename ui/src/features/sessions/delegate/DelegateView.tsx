@@ -173,6 +173,15 @@ export function DelegateView({ sessionId, harnessId, parent, routerClient, onBac
     }
     return byTool;
   }, [delegates, harnessId]);
+  // A message's subagent sender, by harness id: opened by its record, as a
+  // spawned subagent's card is.
+  const openSubagent = useMemo(() => {
+    if (!onOpenDelegate) return undefined;
+    return (h: string) => {
+      const d = delegates.get(h);
+      if (d) onOpenDelegate(d);
+    };
+  }, [delegates, onOpenDelegate]);
   const spawnedBy = record?.parent_harness_id ? delegates.get(record.parent_harness_id) : undefined;
   const title = record?.description || model?.description || record?.type || "Subagent";
   const type = record?.type ?? model?.subagentType;
@@ -263,6 +272,7 @@ export function DelegateView({ sessionId, harnessId, parent, routerClient, onBac
               onOpenTool={(tool) => setOpenTool({ id: tool.id, tool })}
               delegatesByToolUse={spawned}
               onOpenDelegate={onOpenDelegate}
+              onOpenSubagent={openSubagent}
             />
           )}
         </ContentColumn>

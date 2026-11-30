@@ -6,6 +6,7 @@ import { BackgroundElapsed } from "./Background";
 import { BackgroundOutputView } from "./BackgroundOutputView";
 import type { ActivityEntry, SubStreamItem, TaskModel } from "./conversationItems";
 import { DiffView } from "./DiffView";
+import { InboundMessage } from "../ChatRenderer/InboundMessage";
 import { Markdown } from "../ChatRenderer/markdown";
 import { formatMessageTime, parseMessageTime } from "../ChatRenderer/messageTime";
 import { KindIcon, McpBadge, Spinner, StatusGlyph } from "./primitives";
@@ -62,6 +63,8 @@ export interface ActivityDockProps {
   onClose: () => void;
   /** Opens the dock's subagent as a full-pane view (a delegate); absent hides the control. */
   onOpenPage?: () => void;
+  /** Opens another subagent (by harness id) as a full-pane view: the sender of a message in this one's stream. */
+  onOpenSubagent?: (harnessId: string) => void;
 }
 
 /**
@@ -83,6 +86,7 @@ export function ActivityDock({
   onResolvePermission,
   onClose,
   onOpenPage,
+  onOpenSubagent,
 }: ActivityDockProps) {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -129,6 +133,7 @@ export function ActivityDock({
           onResolvePermission={onResolvePermission}
           onClose={onClose}
           onOpenPage={onOpenPage}
+          onOpenSubagent={onOpenSubagent}
         />
       )}
     </div>
@@ -322,6 +327,7 @@ function SubagentDetail({
   onResolvePermission,
   onClose,
   onOpenPage,
+  onOpenSubagent,
 }: {
   view: Extract<DockView, { type: "subagent" }>;
   statuses?: ReadonlyMap<string, ToolStatus>;
@@ -329,6 +335,7 @@ function SubagentDetail({
   onResolvePermission?: (id: string, decision: "allow" | "deny") => Promise<void>;
   onClose: () => void;
   onOpenPage?: () => void;
+  onOpenSubagent?: (harnessId: string) => void;
 }) {
   const blocked = statuses?.get(view.parentToolUseId) === "blocked";
   const running = !blocked && (view.task?.running ?? false);
@@ -371,6 +378,7 @@ function SubagentDetail({
           statuses={statuses}
           permissions={permissions}
           onResolvePermission={onResolvePermission}
+          onOpenSubagent={onOpenSubagent}
         />
       </div>
     </>
@@ -394,6 +402,7 @@ export function SubagentStream({
   onOpenTool,
   delegatesByToolUse,
   onOpenDelegate,
+  onOpenSubagent,
 }: {
   items: SubStreamItem[];
   running: boolean;
@@ -420,6 +429,8 @@ export function SubagentStream({
   delegatesByToolUse?: ReadonlyMap<string, Delegate>;
   /** Opens a spawned subagent's card in the main pane. */
   onOpenDelegate?: (d: Delegate) => void;
+  /** Opens a message's subagent sender (by harness id) in the main pane. */
+  onOpenSubagent?: (harnessId: string) => void;
 }) {
   // Same grouping components as the main stream: fold contiguous
   // tool/thinking items into groups between text paragraphs. While the
@@ -430,11 +441,12 @@ export function SubagentStream({
     const out: (
       | { type: "text"; text: string; timestamp?: string }
       | { type: "message"; text: string; timestamp?: string }
+      | Extract<SubStreamItem, { type: "inbound" }>
       | { type: "group"; entries: ActivityEntry[]; inFlight: boolean }
       | { type: "delegate"; delegate: Delegate }
     )[] = [];
     for (const item of items) {
-      if (item.type === "text" || item.type === "message") {
+      if (item.type === "text" || item.type === "message" || item.type === "inbound") {
         out.push(item);
         continue;
       }
@@ -468,6 +480,15 @@ export function SubagentStream({
               <SubStamp timestamp={b.timestamp} />
             </div>
             {b.text}
+          </div>
+        ) : b.type === "inbound" ? (
+          <div key={i} className={styles.subGroup}>
+            <InboundMessage
+              text={b.text}
+              inbound={b.inbound}
+              timestamp={b.timestamp}
+              onOpenDelegate={onOpenSubagent}
+            />
           </div>
         ) : b.type === "delegate" ? (
           <div key={i} className={styles.subGroup}>

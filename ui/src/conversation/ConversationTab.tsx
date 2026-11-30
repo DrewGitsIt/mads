@@ -2209,6 +2209,14 @@ export function ConversationTab({
                     }
                   : undefined
               }
+              onOpenSubagent={
+                onOpenDelegate
+                  ? (harnessId) => {
+                      setDockTarget(null);
+                      onOpenDelegate(harnessId);
+                    }
+                  : undefined
+              }
             />
           )}
 

@@ -4,6 +4,7 @@ import type {
   DelegateState,
   DelegateWaiting,
   Envelope,
+  InboundSource,
   PermissionRequest,
   SubagentEvent,
   SubagentTask,
@@ -574,6 +575,9 @@ export type SubStreamItem =
    * lifecycle lines (a run's "started" carries it); the live stream never
    * carries them. */
   | { type: "message"; text: string; timestamp?: string }
+  /** A message another agent sent it over its harness's own channel (a
+   * subagent it spawned, its coordinator, a sibling): from its transcript. */
+  | { type: "inbound"; text: string; inbound: InboundSource; timestamp?: string }
   | ActivityEntry;
 
 /** Appends one subagent-tagged event, folding a tool_result into its tool by
@@ -757,6 +761,9 @@ export function transcriptSubStream(messages: readonly TranscriptMessage[]): Sub
     switch (m.role) {
       case "user":
         if (m.text) push({ type: "message", text: m.text, timestamp: m.timestamp });
+        break;
+      case "inbound":
+        if (m.inbound) push({ type: "inbound", text: m.text ?? "", inbound: m.inbound, timestamp: m.timestamp });
         break;
       case "agent":
         // A paragraph per message: the file's text blocks are whole, unlike
