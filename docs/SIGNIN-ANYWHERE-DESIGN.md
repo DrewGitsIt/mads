@@ -1,6 +1,6 @@
 # Signing in to an agent from any device
 
-**Status:** Design, for review. Nothing built. C (a remote session's Sign in says the
+**Status:** Design, reviewed by Drew 2026-12-01. Nothing built. C (a remote session's Sign in says the
 login is on its host) shipped in 10fb74bc and is what this replaces.
 **Date:** 2026-12-01. **Driver:** Drew's claude login expired on one meshed device while
 he was on another. Today the only fix is to sign in at the host's keyboard or over SSH.
@@ -105,7 +105,9 @@ starting → waiting (prompts known) → finishing (CLI exited 0) → signed_in
 - **One at a time per login.** A second start for the same account answers 409 with who
   holds it ("A sign-in is in progress from {device}"), unless it's from the same starter,
   which replaces it (kills the old CLI).
-- **Deadline:** 10 minutes (device codes live 15), then the CLI is killed: `timed_out`.
+- **Deadline:** 2 minutes from start, then the CLI is killed: `timed_out` (Drew: short
+  for safety, and a retry is one click). Longer than a normal browser sign-in needs; a
+  codex device code outlives it (15 min), so the code dies with the CLI.
   Also killed on cancel, on the starter's grant dropping below Chat, and on Router stop.
 - **Exit 0:** the runner marks the login signed in itself (the Data Service call
   `POST /accounts/signed-in` makes today) → `account.auth_changed` → every viewer,
@@ -151,7 +153,7 @@ Only for a remote session whose prompt has a `Loopback`.
   host (routed by session id, so the host's grant and starter binding apply), and writes
   the host's answer back to the browser.
 - Closes after that one request, on the sign-in ending (it watches the same state), or
-  after the 10-minute deadline.
+  after the 2-minute deadline.
 
 **Host side, the runner:** forwards to `http://127.0.0.1:<port><path>?<query>` only when
 - the sign-in is `waiting` and its CLI is still running;
@@ -189,7 +191,7 @@ A provider without `SignInFlow` on a remote session keeps C's notice.
 | A device uses the callback forward to reach arbitrary host-local services | Only the port and path from the URL of a CLI mads started, only while it runs, once. |
 | Another device hijacks or reads someone's sign-in | Starter binding; random `sid`; prompts never in the event log. |
 | A meshed device signs the host into a different account | Possible for any device with Chat (Drew's choice). The host's device activity log records each sign-in start and finish with the device's name. |
-| A stuck CLI holds a login hostage | 10-minute deadline; one per login; cancel on close. |
+| A stuck CLI holds a login hostage | 2-minute deadline; one per login; cancel on close. |
 | The browser shows success but the sign-in failed (claude) | The dialog trusts the CLI's exit only. |
 | Something on the viewer squats the port first | It would receive the code and state but not the PKCE verifier, which never leaves the CLI; the user sees the forward fail (409) and the paste fallback. |
 | A changed CLI prints something new | `Watch` yields nothing; the dialog falls back to paste after 5 s (claude) or shows the failure (codex), never hangs. |
@@ -209,11 +211,9 @@ A provider without `SignInFlow` on a remote session keeps C's notice.
 - **Manual, once per CLI version:** a real sign-in from the Mac on a pop-os session, done
   by Drew.
 
-## Open questions
+## Settled in review (Drew, 2026-12-01)
 
-1. **Codex:** device code everywhere (as above), or its loopback flow locally and device
-   code only remotely? Device code everywhere is one code to type but keeps the dialog
-   identical.
-2. **Deadline:** 10 minutes?
-3. **Second start from another device:** 409 naming the holder (as above), or let it take
-   over?
+- **Deadline:** 2 minutes, not 10.
+- **Codex:** device code everywhere, so the dialog is identical locally and remotely.
+- **A second start from another device:** 409 naming the holder; the same starter replaces
+  its own.
