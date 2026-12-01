@@ -31,6 +31,8 @@ func (s *server) handleSessionAuth(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out.Login = s.loginCommand(sess.Provider, out.Account)
+	_, out.SignIn = s.signInFlow(sess.Provider, out.Account)
+	out.SignIn = out.SignIn && s.signIns != nil
 	writeJSON(w, http.StatusOK, out)
 }
 

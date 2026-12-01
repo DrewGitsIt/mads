@@ -361,6 +361,47 @@ pattern lookup.
   sub-keys of a split user row, and the 400/410 errors are `contracts.TranscriptPage`'s
   (and the session service README's `/transcript`).
 
+- `GET /sessions/{id}/auth` — the session's login and whether it is signed out
+  (docs/AUTH-SIGNIN-DESIGN.md): `{provider, account, signed_out, failed_at?,
+  signed_in_at?, login?: {argv, env}, sign_in?}`. `sign_in` is true when the provider runs
+  its login headless (`provider.SignInFlow`) and this Router runs sign-ins.
+  `POST /accounts/signed-in {account}` marks a login signed in (Deny over the mesh).
+
+### Signing in from any device (docs/SIGNIN-ANYWHERE-DESIGN.md)
+
+The provider's login CLI runs on this host with pipes, no pty (`internal/signin`), for at
+most 2 minutes; its prompts are carried to whoever started it. All five routes are Chat
+over the mesh and session-routed, so a remote session's go to its host. Each sign-in is
+bound to its starter (the relayed device's fingerprint, or this device for the install
+token): anyone else gets 404. Prompts (URLs with OAuth state, device codes) are never in
+the event log or the Router's log; a paired device's start and end are recorded as
+`session.device_sign_in {provider, state}` under its actor (the device activity log).
+
+- `POST /sessions/{id}/auth/sign-in` — start for the session's login: 201 with the
+  sign-in `{id, session_id, provider, account, state, version, prompts[], reason?,
+  expires_at, paste}`. `state` is starting, waiting, finishing, signed_in, failed,
+  timed_out or cancelled; a prompt is `{kind: open_url|show_code|ask_code, url?, code?,
+  loopback?: {port, path}}`. 409 `sign_in_in_progress {holder, holder_is_host}` when
+  another starter holds the login (the same starter's start replaces its own); 404
+  `no_sign_in` when the provider has no headless flow; 503 without a runner.
+- `GET /sessions/{id}/auth/sign-in/{sid}?after=<version>` — the sign-in, long-polled up to
+  25 s for a version after `after`.
+- `POST /sessions/{id}/auth/sign-in/{sid}/code {code}` — a code the page showed, to the
+  CLI's stdin (claude: `code#state`); 204. 400 `no_paste` / `bad_code`; 409
+  `sign_in_ended`.
+- `POST /sessions/{id}/auth/sign-in/{sid}/callback {port, path, query}` — a browser
+  redirect a viewer's forward caught: sent on as a bare GET to
+  `http://127.0.0.1:<port><path>?<query>` only while the sign-in waits with its CLI
+  running, only to the port and path of the loopback its own CLI's URL named, only once;
+  no redirects followed. 200 `{status, location?, content_type, body ≤ 64 KiB}`; 409
+  `callback_refused` otherwise.
+- `DELETE /sessions/{id}/auth/sign-in/{sid}` — cancel: the CLI is killed; 204.
+
+A CLI that exits 0 marks the login signed in (the call `POST /accounts/signed-in` makes,
+so `account.auth_changed` reaches every viewer); any other exit is `failed` with its last
+stderr line. A sign-in is also cancelled when its device's grant drops below chat or the
+device is unpaired, and on Router stop.
+
 ### Git state (docs/GIT-STATE-DESIGN.md)
 
 The Router keeps each session's git-derived state (the repos' branch facts, the change

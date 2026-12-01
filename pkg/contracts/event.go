@@ -413,6 +413,11 @@ const (
 	// session child records the turn itself, so this is where the device
 	// shows. Payload: DeviceMessage.
 	SessionDeviceMessage EventType = "session.device_message"
+	// SessionDeviceSignIn is a paired device starting, then ending, a
+	// sign-in to the session's login on this host
+	// (docs/SIGNIN-ANYWHERE-DESIGN.md). The envelope's actor is the
+	// device. Payload: DeviceSignIn.
+	SessionDeviceSignIn EventType = "session.device_sign_in"
 
 	// LinkCreated fires when a linked-sessions grant set is created
 	// (docs/LINKED-SESSIONS-DESIGN.md). Payload: {"granting_session_id":
@@ -644,7 +649,7 @@ var EventTypes = []EventType{
 	PeerCreated, PeerUpdated, PeerDeleted, PeerReachabilityChanged,
 	DevicePaired, DeviceUnpaired, DeviceGrantChanged, DeviceRefused,
 	DeviceIntroduced, DeviceCodeCreated, DevicePairRequested, DevicePairDeclined,
-	DeviceSettingsChanged, DeviceDiscoverable, DeviceDiscovered, DeviceLevelUncapped, DevicePairStarted, DevicePairingAbandoned, MeshListening, SessionDeviceMessage,
+	DeviceSettingsChanged, DeviceDiscoverable, DeviceDiscovered, DeviceLevelUncapped, DevicePairStarted, DevicePairingAbandoned, MeshListening, SessionDeviceMessage, SessionDeviceSignIn,
 	LinkCreated, LinkUpdated, LinkDeleted, LinkMessageInjected, LinkDigestDiscarded, LinkDigestRestored, TurnEnded,
 	TemplateCreated, TemplateUpdated, TemplateDeleted,
 	ProfileCreated, ProfileUpdated, ProfileDeleted, ConfigUpdated,

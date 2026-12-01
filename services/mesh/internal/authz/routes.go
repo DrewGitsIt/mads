@@ -136,6 +136,14 @@ var Routes = map[string]Class{
 	"DELETE /sessions/{id}/attachments/{aid}":                 Chat,
 	// Trims the conversation (with optional focus text); no tool runs.
 	"POST /sessions/{id}/compact": Chat,
+	// Signing the session's login back in (docs/SIGNIN-ANYWHERE-DESIGN.md,
+	// Drew: chat is enough). Each sign-in is bound to the device that
+	// started it; the callback reaches only the loopback its own CLI named.
+	"POST /sessions/{id}/auth/sign-in":                Chat,
+	"GET /sessions/{id}/auth/sign-in/{sid}":           Chat,
+	"POST /sessions/{id}/auth/sign-in/{sid}/code":     Chat,
+	"POST /sessions/{id}/auth/sign-in/{sid}/callback": Chat,
+	"DELETE /sessions/{id}/auth/sign-in/{sid}":        Chat,
 
 	// Control: managing a session rather than talking to it.
 	"POST /sessions/{id}/rename":               Control,

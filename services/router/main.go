@@ -51,6 +51,7 @@ import (
 	"github.com/drewkidwell/mads/services/router/internal/mesh"
 	"github.com/drewkidwell/mads/services/router/internal/modelcatalog"
 	"github.com/drewkidwell/mads/services/router/internal/runlogs"
+	"github.com/drewkidwell/mads/services/router/internal/signin"
 	"github.com/drewkidwell/mads/services/router/internal/static"
 	"github.com/drewkidwell/mads/services/router/internal/supervisor"
 	"github.com/drewkidwell/mads/services/router/internal/synthwatch"
@@ -190,7 +191,7 @@ func (f frontDoor) door(classify func(r *http.Request) string) *localauth.Door {
 	return api.NewDoor(classify, f.tokens, f.scoped)
 }
 
-func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runner, providers *provider.Registry, creds *credstore.Store, pf preflight.Checker, vaultRefs *vault.RefStore, vaultSources []vault.Source, staticHandler http.Handler, registry *registryclient.Client, runsDir string, attachmentStore *attachments.Store, fastModelFlagBaseURL string, models *modelcatalog.Catalog, routerURL string, ident identity, guard *localguard.Guard, repoState *repostate.Service, gitState *gitstate.Service, auth frontDoor, meshMgr *mesh.Manager) http.Handler {
+func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runner, providers *provider.Registry, creds *credstore.Store, pf preflight.Checker, vaultRefs *vault.RefStore, vaultSources []vault.Source, staticHandler http.Handler, registry *registryclient.Client, runsDir string, attachmentStore *attachments.Store, fastModelFlagBaseURL string, models *modelcatalog.Catalog, routerURL string, ident identity, guard *localguard.Guard, repoState *repostate.Service, gitState *gitstate.Service, auth frontDoor, meshMgr *mesh.Manager, signIns *signin.Runner) http.Handler {
 	var devices http.Handler
 	if meshMgr != nil {
 		devices = meshMgr.Devices()
@@ -222,6 +223,7 @@ func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runne
 		Home:                 filepath.Dir(runsDir),
 		Tokens:               auth.tokens,
 		Scoped:               auth.scoped,
+		SignIns:              signIns,
 	}, auth.door, meshLayer(meshMgr)))
 }
 
@@ -502,9 +504,12 @@ func main() {
 	// Every request's context derives from reqCtx, cancelled at shutdown:
 	// srv.Shutdown alone never ends a long-lived stream (/events, a proxied
 	// child /output), so the drain would otherwise always run its full grace.
+	// Sign-ins run their provider's CLI headless (docs/SIGNIN-ANYWHERE-
+	// DESIGN.md); each one's browser helper lives under run/signin.
+	signIns := api.NewSignIns(data, filepath.Join(*madsHome, "run", "signin"))
 	reqCtx, reqCancel := context.WithCancel(context.Background())
 	defer reqCancel()
-	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return reqCtx }, Handler: newMux(data, sup, jobs, providers, creds, pf, vaultRefs, vaultSources, static.New(*uiDist), reg, filepath.Join(*madsHome, "runs"), attachmentStore, *fastmodelBaseURL, models, "http://"+*addr, newIdentity(*uiDist), guard, repoState, gitState, auth, meshMgr)}
+	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return reqCtx }, Handler: newMux(data, sup, jobs, providers, creds, pf, vaultRefs, vaultSources, static.New(*uiDist), reg, filepath.Join(*madsHome, "runs"), attachmentStore, *fastmodelBaseURL, models, "http://"+*addr, newIdentity(*uiDist), guard, repoState, gitState, auth, meshMgr, signIns)}
 
 	// The first SIGINT/SIGTERM starts shutdown; later ones are logged, never
 	// fatal. Restoring the default action instead (what NotifyContext's stop
@@ -548,6 +553,8 @@ func main() {
 	signalWatcher := digestwatch.NewSignalWatcher(data, jobs)
 	go signalWatcher.Run(ctx)
 
+	go api.FollowSignInGrants(ctx, data, signIns)
+
 	mergeWatcher := digestwatch.NewMergeWatcher(data, jobs)
 	go mergeWatcher.Run(ctx)
 
@@ -585,6 +592,8 @@ func main() {
 		// Service is still up, then end whatever streams are left.
 		httpDone := make(chan error, 1)
 		go func() { httpDone <- srv.Shutdown(shutdownCtx) }()
+		// No sign-in outlives the Router: their CLIs are killed.
+		signIns.Close(shutdownCtx)
 		sup.Shutdown(shutdownCtx)
 		reqCancel()
 		if err := <-httpDone; err != nil {

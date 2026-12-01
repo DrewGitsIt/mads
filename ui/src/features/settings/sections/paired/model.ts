@@ -350,6 +350,9 @@ interface DevicePayload {
   renew?: boolean;
   closed_at?: string;
   reason?: string;
+  /** session.device_sign_in: starting, or how it ended. */
+  provider?: string;
+  state?: string;
 }
 
 /** "device:<name>/<short>" → the device's current name (by its short fingerprint), else the name it had. */
@@ -519,8 +522,26 @@ export function activityLine(env: Envelope, rows: DeviceRow[], now?: Date, prev?
       return line("neutral", "Setup", ["Setup opened: other mads devices on the mesh network can find this device"]);
     case "session.device_message":
       return line("neutral", "Message", [...actor, "sent a message to a session"]);
+    case "session.device_sign_in":
+      return line(p.state === "signed_in" ? "ok" : "neutral", "Sign-in", [...actor, signInWords(p.state)]);
     default:
       return line("neutral", "Action", [...actor, humanize(env.type)]);
+  }
+}
+
+/** A device's sign-in to a session's login here, as it started or ended. */
+function signInWords(state?: string): string {
+  switch (state) {
+    case "starting":
+      return "started signing in to a session's login here";
+    case "signed_in":
+      return "signed a session's login in here";
+    case "failed":
+      return "tried to sign a session's login in here; it failed";
+    case "timed_out":
+      return "tried to sign a session's login in here; it timed out";
+    default:
+      return "stopped signing in to a session's login here";
   }
 }
 

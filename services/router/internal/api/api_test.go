@@ -37,6 +37,10 @@ import (
 var testChildBin string
 var sessionBin string
 
+// signInCLI is providers/fake/signincli, which stands in for `claude auth
+// login` and `codex login --device-auth` (signin_test.go).
+var signInCLI string
+
 func TestMain(m *testing.M) {
 	// credstore.Set needs a data key from the OS keyring; run every test in
 	// this binary against an in-memory mock so the suite passes without a
@@ -63,6 +67,13 @@ func TestMain(m *testing.M) {
 		"github.com/drewkidwell/mads/services/session")
 	if out, err := build.CombinedOutput(); err != nil {
 		panic("build session: " + err.Error() + "\n" + string(out))
+	}
+
+	signInCLI = filepath.Join(dir, "signincli")
+	build = exec.Command("go", "build", "-o", signInCLI,
+		"github.com/drewkidwell/mads/providers/fake/signincli")
+	if out, err := build.CombinedOutput(); err != nil {
+		panic("build signincli: " + err.Error() + "\n" + string(out))
 	}
 
 	// A real mads binary beside the session binary: the session child's
