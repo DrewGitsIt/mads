@@ -81,6 +81,7 @@ func TestClassify(t *testing.T) {
 		{"DELETE", "/sessions/ses_1/auth/sign-in/abc", "DELETE /sessions/{id}/auth/sign-in/{sid}", Chat},
 		// Marking a login signed in stays the host's own.
 		{"POST", "/accounts/signed-in", "POST /accounts/signed-in", Deny},
+		{"POST", "/sign-in-forwards", "POST /sign-in-forwards", Deny},
 		{"PUT", "/config", "PUT /config", Deny},
 		{"GET", "/credentials", "GET /credentials", Deny},
 		// The live-only bus: a viewer reads the log head for a session here;

@@ -1,9 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"slices"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/dataclient"
+	"github.com/drewkidwell/mads/pkg/localauth"
 	"github.com/drewkidwell/mads/providers/provider"
 	"github.com/drewkidwell/mads/services/router/internal/signin"
 )
@@ -277,5 +280,89 @@ func sleepCtx(ctx context.Context, d time.Duration) {
 	select {
 	case <-ctx.Done():
 	case <-t.C:
+	}
+}
+
+// selfHandler is the Router's stack below the front door (Options.self).
+type selfHandler struct{ h http.Handler }
+
+// relay makes a request to this Router's own routes as its user (the
+// install token's holder), session-routed like the UI's: a callback
+// forward reaching a remote session's sign-in (signin.Relay).
+func (s *server) relay(ctx context.Context, method, path string, body any) (int, []byte, error) {
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, err
+		}
+		rd = bytes.NewReader(b)
+	}
+	ctx = localauth.WithPrincipal(ctx, localauth.Principal{Kind: localauth.Install})
+	req, err := http.NewRequestWithContext(ctx, method, path, rd)
+	if err != nil {
+		return 0, nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.RemoteAddr = "127.0.0.1:0"
+	rec := &relayRecorder{header: http.Header{}, status: http.StatusOK}
+	s.self.h.ServeHTTP(rec, req)
+	return rec.status, rec.body.Bytes(), nil
+}
+
+// relayRecorder keeps a relayed answer's status and its first 1 MiB.
+type relayRecorder struct {
+	header http.Header
+	status int
+	wrote  bool
+	body   bytes.Buffer
+}
+
+func (r *relayRecorder) Header() http.Header { return r.header }
+
+func (r *relayRecorder) WriteHeader(code int) {
+	if !r.wrote {
+		r.status, r.wrote = code, true
+	}
+}
+
+func (r *relayRecorder) Write(p []byte) (int, error) {
+	r.wrote = true
+	if room := 1<<20 - r.body.Len(); room > 0 {
+		r.body.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
+}
+
+func (r *relayRecorder) Flush() {}
+
+// handleSignInForward answers POST /sign-in-forwards {session_id,
+// sign_in_id, port, path}: listen on this device's loopback for a remote
+// session's sign-in, whose redirect sends the browser here
+// (signin.Forwards). This device's own: never over the mesh. 201
+// {port, expires_at}; 409 port_in_use (the dialog falls back to pasting
+// the code) or no_loopback.
+func (s *server) handleSignInForward(w http.ResponseWriter, r *http.Request) {
+	if _, relayed := dataclient.MeshRelay(r.Context()); relayed {
+		writeJSON(w, http.StatusForbidden, map[string]string{"code": "relayed", "error": "a forward listens on this device's own loopback, for its own user"})
+		return
+	}
+	var req signin.ForwardRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	f, err := s.forwards.Open(r.Context(), req)
+	var nl *signin.NoLoopbackError
+	switch {
+	case errors.Is(err, signin.ErrPortInUse):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "port_in_use", "error": err.Error()})
+	case errors.As(err, &nl):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "no_loopback", "error": nl.Error()})
+	case err != nil:
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+	default:
+		writeJSON(w, http.StatusCreated, f)
 	}
 }

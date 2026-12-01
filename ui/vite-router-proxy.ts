@@ -48,6 +48,7 @@ export const ROUTER_API_PREFIXES = [
   "registry",
   "repos",
   "retros",
+  "sign-in-forwards",
   "sessions",
   "tasks",
   "templates",

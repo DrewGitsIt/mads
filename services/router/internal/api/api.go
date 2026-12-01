@@ -71,8 +71,11 @@ type server struct {
 	tokens *localauth.Store
 	scoped *localauth.Registry
 	// signIns runs headless sign-ins (signin.go); nil answers their routes
-	// with 503.
-	signIns *signin.Runner
+	// with 503. forwards are this device's callback forwards for sign-ins
+	// on other devices, reaching them through self.
+	signIns  *signin.Runner
+	forwards *signin.Forwards
+	self     *selfHandler
 }
 
 // Options bundles server's dependencies so New takes a single argument —
@@ -158,6 +161,11 @@ type Options struct {
 	// the same list localguard enforces in front of it (main.go). Nil
 	// grants none.
 	OriginAllowed func(origin string) bool
+
+	// self is the whole stack below the front door, as NewHandler builds
+	// it (mesh routing included), for requests the Router makes to its own
+	// routes. Unset (New), the route table alone.
+	self *selfHandler
 }
 
 // New returns the Router's HTTP handler. See Options's doc for the
@@ -182,7 +190,11 @@ func NewMux(opts Options) *http.ServeMux {
 	if opts.StaticHandler == nil {
 		opts.StaticHandler = http.NotFoundHandler()
 	}
-	s := &server{data: opts.Data, sup: opts.Sup, jobs: opts.Jobs, providers: opts.Providers, creds: opts.Creds, preflight: opts.Preflight, vaultRefs: opts.VaultRefs, vaultSources: opts.VaultSources, version: opts.Version, registry: opts.Registry, runsDir: opts.RunsDir, attachments: opts.Attachments, fastModelFlagBaseURL: opts.FastModelFlagBaseURL, models: opts.Models, routerURL: opts.RouterURL, root: opts.Root, uiDist: opts.UIDist, startedAt: opts.StartedAt, repoState: opts.RepoState, gitState: opts.GitState, home: opts.Home, tokens: opts.Tokens, scoped: opts.Scoped, signIns: opts.SignIns}
+	s := &server{data: opts.Data, sup: opts.Sup, jobs: opts.Jobs, providers: opts.Providers, creds: opts.Creds, preflight: opts.Preflight, vaultRefs: opts.VaultRefs, vaultSources: opts.VaultSources, version: opts.Version, registry: opts.Registry, runsDir: opts.RunsDir, attachments: opts.Attachments, fastModelFlagBaseURL: opts.FastModelFlagBaseURL, models: opts.Models, routerURL: opts.RouterURL, root: opts.Root, uiDist: opts.UIDist, startedAt: opts.StartedAt, repoState: opts.RepoState, gitState: opts.GitState, home: opts.Home, tokens: opts.Tokens, scoped: opts.Scoped, signIns: opts.SignIns, self: opts.self}
+	if s.self == nil {
+		s.self = &selfHandler{}
+	}
+	s.forwards = signin.NewForwards(s.relay, 0)
 	if s.gitState == nil {
 		s.gitState = gitstate.New(gitstate.Options{Emit: s.emitGitState})
 	}
@@ -338,6 +350,7 @@ func NewMux(opts Options) *http.ServeMux {
 	mux.HandleFunc("POST /sessions/{id}/auth/sign-in/{sid}/code", s.handleSignInCode)
 	mux.HandleFunc("POST /sessions/{id}/auth/sign-in/{sid}/callback", s.handleSignInCallback)
 	mux.HandleFunc("DELETE /sessions/{id}/auth/sign-in/{sid}", s.handleCancelSignIn)
+	mux.HandleFunc("POST /sign-in-forwards", s.handleSignInForward)
 	mux.HandleFunc("GET /sessions/{id}", s.handleGetSession)
 	mux.HandleFunc("GET /sessions", s.handleListSessions)
 	mux.HandleFunc("GET /workspaces", s.handleListWorkspaces)
@@ -413,6 +426,9 @@ func NewMux(opts Options) *http.ServeMux {
 	mux.Handle("DELETE /devices/{fp}", devices)
 	mux.Handle("POST /devices/{fp}/remove-everywhere", devices)
 	mux.Handle("/", opts.StaticHandler)
+	if s.self.h == nil {
+		s.self.h = mux
+	}
 	return mux
 }
 

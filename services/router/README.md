@@ -397,6 +397,16 @@ the event log or the Router's log; a paired device's start and end are recorded 
   `callback_refused` otherwise.
 - `DELETE /sessions/{id}/auth/sign-in/{sid}` — cancel: the CLI is killed; 204.
 
+- `POST /sign-in-forwards {session_id, sign_in_id, port, path}` — the viewer side, for a
+  remote session's sign-in whose prompt has a loopback: listen on this device's
+  `127.0.0.1:<port>` and `[::1]:<port>` (no IPv6 loopback: v4 alone), take exactly one
+  `GET <path>?<query>` (query ≤ 8 KiB, Host a loopback name) and hand it to the host
+  through the session-routed `.../callback`, writing the host CLI's answer back to the
+  browser. Anything else is 404 and changes nothing. Checked first against the sign-in
+  (waiting, and its own loopback); closed after the one request, when the sign-in ends,
+  or at 2 minutes. 201 `{port, expires_at}`; 409 `port_in_use` (the dialog pastes the
+  code instead) or `no_loopback`; 403 for a relayed caller. Deny over the mesh.
+
 A CLI that exits 0 marks the login signed in (the call `POST /accounts/signed-in` makes,
 so `account.auth_changed` reaches every viewer); any other exit is `failed` with its last
 stderr line. A sign-in is also cancelled when its device's grant drops below chat or the

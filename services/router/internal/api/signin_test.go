@@ -301,3 +301,31 @@ func TestSignInRoutesWithoutARunner(t *testing.T) {
 		t.Error("auth offers a sign-in with no runner")
 	}
 }
+
+// POST /sign-in-forwards listens only for a waiting sign-in's own loopback,
+// never for a relayed caller. On one machine the CLI already holds the
+// port, so it is in use: the dialog's paste fallback.
+func TestSignInForwardRoute(t *testing.T) {
+	srvURL, _, id := newSignInServer(t)
+	base := srvURL + "/sessions/" + id + "/auth"
+	_, v := signInCall(t, local, "POST", base+"/sign-in", nil)
+	sid := v["id"].(string)
+	v = pollUntil(t, local, base+"/sign-in/"+sid, v, hasLoopback)
+	port, _ := loopbackOf(t, v)
+
+	fwd := map[string]any{"session_id": id, "sign_in_id": sid, "port": port, "path": "/callback"}
+	if code, r := signInCall(t, local, "POST", srvURL+"/sign-in-forwards", fwd); code != 409 || r["code"] != "port_in_use" {
+		t.Errorf("forward = %d %v, want port_in_use", code, r)
+	}
+	if code, r := signInCall(t, thinkpad, "POST", srvURL+"/sign-in-forwards", fwd); code != 403 {
+		t.Errorf("relayed forward = %d %v, want 403", code, r)
+	}
+	fwd["port"] = port + 1
+	if code, r := signInCall(t, local, "POST", srvURL+"/sign-in-forwards", fwd); code != 409 || r["code"] != "no_loopback" {
+		t.Errorf("another port = %d %v, want no_loopback", code, r)
+	}
+	fwd["port"], fwd["sign_in_id"] = port, strings.Repeat("0", 32)
+	if code, r := signInCall(t, local, "POST", srvURL+"/sign-in-forwards", fwd); code != 409 || r["code"] != "no_loopback" {
+		t.Errorf("another sign-in = %d %v, want no_loopback", code, r)
+	}
+}
