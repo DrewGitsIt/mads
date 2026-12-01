@@ -223,6 +223,18 @@ describe("SignInDialog, headless", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
+  it("a login the host reads as signed in already: says so, calmly, with Close", async () => {
+    const client = new FakeRouterClient();
+    client.signInStartError = new SignInRefusedError(409, "not_signed_out", "this session's login is already signed in");
+    const onClose = vi.fn();
+    render(<SignInDialog auth={auth} sessionId="ses_1" provider="Claude Code" host="thinkpad" routerClient={client} shellHost={undefined} onSignedIn={vi.fn()} onClose={onClose} />);
+    expect(await screen.findByText("Claude Code on thinkpad is already signed in.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(client.signInCancels).toEqual([]);
+  });
+
   it("closing cancels the sign-in", async () => {
     const { client, step, onClose, view } = setup();
     await waitFor(() => expect(client.signInStarts).toHaveLength(1));

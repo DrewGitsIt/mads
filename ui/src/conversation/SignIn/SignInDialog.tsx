@@ -96,6 +96,7 @@ function FlowSignIn({ sessionId, provider, host, routerClient, signedIn, onSigne
   // again, so a late answer (the forward's) acts on nothing.
   const activeRef = useRef<string>(undefined);
   const [startError, setStartError] = useState<string>();
+  const [alreadySignedIn, setAlreadySignedIn] = useState(false);
   // The user chose to paste, or the forward couldn't listen.
   const [pasteMode, setPasteMode] = useState(false);
   const [forward, setForward] = useState<"none" | "opening" | "open" | "failed">("none");
@@ -115,6 +116,7 @@ function FlowSignIn({ sessionId, provider, host, routerClient, signedIn, onSigne
     setView(undefined);
     viewRef.current = undefined;
     setStartError(undefined);
+    setAlreadySignedIn(false);
     setPasteMode(false);
     setForward("none");
     setLate(false);
@@ -135,7 +137,11 @@ function FlowSignIn({ sessionId, provider, host, routerClient, signedIn, onSigne
         cur = await routerClient.startSignIn(sessionId);
       } catch (err) {
         if (!live) return;
-        if (err instanceof SignInRefusedError && err.code === "sign_in_in_progress") {
+        if (err instanceof SignInRefusedError && err.code === "not_signed_out") {
+          // The host signs in only a login that reads signed out: this one
+          // has recovered since (another sign-in, or a turn that worked).
+          setAlreadySignedIn(true);
+        } else if (err instanceof SignInRefusedError && err.code === "sign_in_in_progress") {
           setStartError(err.holderIsHost ? `A sign-in is in progress on ${host ?? "this device"}.` : `A sign-in is in progress from ${err.holder}.`);
         } else {
           setStartError(err instanceof Error ? err.message : String(err));
@@ -248,7 +254,14 @@ function FlowSignIn({ sessionId, provider, host, routerClient, signedIn, onSigne
 
   const ended = view && ENDED.has(view.state);
   let body;
-  if (startError) {
+  if (alreadySignedIn) {
+    body = (
+      <p className={styles.description} role="status">
+        {provider}
+        {host ? ` on ${host}` : ""} is already signed in.
+      </p>
+    );
+  } else if (startError) {
     body = (
       <p className={styles.failed} role="status">
         {startError}
@@ -346,9 +359,9 @@ function FlowSignIn({ sessionId, provider, host, routerClient, signedIn, onSigne
       {body}
       <div className={styles.actions}>
         <Button variant="ghost" onClick={onClose}>
-          {ended || startError ? "Close" : "Cancel"}
+          {ended || startError || alreadySignedIn ? "Close" : "Cancel"}
         </Button>
-        {(ended || startError) && (
+        {(ended || startError) && !alreadySignedIn && (
           <Button variant="primary" onClick={() => setAttempt((n) => n + 1)}>
             Try again
           </Button>

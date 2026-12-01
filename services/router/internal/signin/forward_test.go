@@ -191,7 +191,7 @@ func TestForwardTakesOneMatchingGET(t *testing.T) {
 		{"GET", base + "/callback"},
 		{"GET", base + "/callback?code=1"},
 		{"GET", base + "/callback?state=s"},
-		{"GET", base + "/callback?error=access_denied&state=s"},
+		{"GET", base + "/callback?error=access_denied"},
 	} {
 		if code, _, _ := get(t, c.method, c.url); code != 404 {
 			t.Errorf("%s %.60s = %d, want 404", c.method, c.url, code)
@@ -303,6 +303,26 @@ func TestForwardAnswerIsWholeAndInert(t *testing.T) {
 	}
 	if body != big {
 		t.Errorf("body: %d bytes, want %d", len(body), len(big))
+	}
+	closed(t, fmt.Sprintf("127.0.0.1:%d", h.port))
+}
+
+// An OAuth denial (error and state) is the browser's one redirect too: it
+// goes to the host, so the CLI ends at once rather than at the deadline.
+func TestForwardTakesADenial(t *testing.T) {
+	h := newHostSide(t)
+	fs := signin.NewForwards(h.relay, 0)
+	openForward(t, fs, h)
+	base := fmt.Sprintf("http://127.0.0.1:%d", h.port)
+	if code, _, _ := get(t, "GET", base+"/callback?error=access_denied"); code != 404 {
+		t.Errorf("an error without its state = %d, want 404", code)
+	}
+	if code, _, _ := get(t, "GET", base+"/callback?error=access_denied&state=s1"); code != 302 {
+		t.Fatalf("the denial = %d", code)
+	}
+	calls := h.callbacks()
+	if len(calls) != 1 || calls[0]["query"] != "error=access_denied&state=s1" {
+		t.Errorf("host got %+v", calls)
 	}
 	closed(t, fmt.Sprintf("127.0.0.1:%d", h.port))
 }

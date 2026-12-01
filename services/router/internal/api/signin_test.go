@@ -240,7 +240,7 @@ func TestSignInRoutes(t *testing.T) {
 }
 
 func TestSignInRoutesPasteCancelAndNone(t *testing.T) {
-	srvURL, _, id := newSignInServer(t)
+	srvURL, data, id := newSignInServer(t)
 	base := srvURL + "/sessions/" + id + "/auth"
 	code, v := signInCall(t, local, "POST", base+"/sign-in", nil)
 	if code != 201 {
@@ -259,7 +259,11 @@ func TestSignInRoutesPasteCancelAndNone(t *testing.T) {
 		t.Errorf("ended %v", v)
 	}
 
-	// Started again and cancelled: the login is free for another device.
+	// Signed out again, started again and cancelled: the login is free for
+	// another device.
+	if err := data.AccountAuthFailed(context.Background(), contracts.AccountAuthFailed{Account: signInAccount, Provider: "claude-code", SessionID: id}); err != nil {
+		t.Fatal(err)
+	}
 	_, v = signInCall(t, local, "POST", base+"/sign-in", nil)
 	u = base + "/sign-in/" + v["id"].(string)
 	if code, _ := signInCall(t, local, "DELETE", u, nil); code != 204 {
@@ -327,5 +331,53 @@ func TestSignInForwardRoute(t *testing.T) {
 	fwd["port"], fwd["sign_in_id"] = port, strings.Repeat("0", 32)
 	if code, r := signInCall(t, local, "POST", srvURL+"/sign-in-forwards", fwd); code != 409 || r["code"] != "no_loopback" {
 		t.Errorf("another sign-in = %d %v, want no_loopback", code, r)
+	}
+}
+
+// A sign-in starts only on a login that reads signed out: no device that
+// may chat can switch a healthy login to another account. A running one,
+// and its starter's replacement, carry on while it stays signed out.
+func TestSignInStartsOnlyOnASignedOutLogin(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	srvURL, data, id := newSignInServer(t)
+	ctx := context.Background()
+	start := func(sessionID string) (int, map[string]any) {
+		return signInCall(t, thinkpad, "POST", srvURL+"/sessions/"+sessionID+"/auth/sign-in", nil)
+	}
+
+	// No row for the login at all: never seen failing.
+	fresh := contracts.Session{Name: "fresh", Provider: "claude-code", Activity: contracts.SessionInactive}
+	if err := data.CreateSession(ctx, &fresh); err != nil {
+		t.Fatal(err)
+	}
+	if code, r := start(fresh.ID); code != 409 || r["code"] != "not_signed_out" {
+		t.Errorf("no row = %d %v, want 409 not_signed_out", code, r)
+	}
+
+	// Signed out: it starts, and its starter may replace it.
+	code, first := start(id)
+	if code != 201 {
+		t.Fatalf("signed out = %d %v", code, first)
+	}
+	if code, r := start(id); code != 201 || r["id"] == first["id"] {
+		t.Errorf("the starter's replacement = %d %v", code, r)
+	}
+
+	// Signed in since (signed_in_at past failed_at): refused, though the
+	// row is there.
+	time.Sleep(10 * time.Millisecond)
+	if err := data.AccountAuthOK(ctx, contracts.AccountAuthOK{Account: signInAccount}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := getSessionAuth(t, srvURL, id); got.SignedOut {
+		t.Fatalf("auth = %+v, want signed in", got)
+	}
+	if code, r := start(id); code != 409 || r["code"] != "not_signed_out" {
+		t.Errorf("signed in = %d %v, want 409 not_signed_out", code, r)
+	}
+	if code, r := signInCall(t, local, "POST", srvURL+"/sessions/"+id+"/auth/sign-in", nil); code != 409 || r["code"] != "not_signed_out" {
+		t.Errorf("signed in, this device = %d %v", code, r)
 	}
 }

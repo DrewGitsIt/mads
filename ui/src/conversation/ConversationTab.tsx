@@ -287,7 +287,11 @@ export function ConversationTab({
     refetchAuth();
     setCommandToast({ tone: "ok", message: `Signed in to ${signingInProvider}` });
   }, [refetchAuth, signingInProvider]);
-  const closeSignIn = useCallback(() => setSigningIn(undefined), []);
+  // Closing reads the login again: the host may have said it's signed in.
+  const closeSignIn = useCallback(() => {
+    setSigningIn(undefined);
+    refetchAuth();
+  }, [refetchAuth]);
   const checkoutBranch = useCheckoutBranch(routerClient, session);
   // The reveal's reading pace in words per minute (Native by default).
   const wordsPerMinute = streamPaceToWpm(useStreamSpeed(routerClient));

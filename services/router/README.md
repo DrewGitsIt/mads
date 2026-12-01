@@ -379,7 +379,9 @@ the event log or the Router's log; a paired device's start and end are recorded 
 
 - `POST /sessions/{id}/auth/sign-in` — start for the session's login: 201 with the
   sign-in `{id, session_id, provider, account, state, version, prompts[], reason?,
-  expires_at, paste}`. `state` is starting, waiting, finishing, signed_in, failed,
+  expires_at, paste}`. Only a login that reads signed out (its `account_auth` row; no
+  row counts as signed in) may start one: otherwise 409 `not_signed_out`, so no device
+  can switch a healthy login to another account. Checked at start only. `state` is starting, waiting, finishing, signed_in, failed,
   timed_out or cancelled; a prompt is `{kind: open_url|show_code|ask_code, url?, code?,
   loopback?: {port, path}}`. 409 `sign_in_in_progress {holder, holder_is_host}` when
   another starter holds the login (the same starter's start replaces its own); 404
@@ -401,7 +403,8 @@ the event log or the Router's log; a paired device's start and end are recorded 
 - `POST /sign-in-forwards {session_id, sign_in_id, port, path}` — the viewer side, for a
   remote session's sign-in whose prompt has a loopback: listen on this device's
   `127.0.0.1:<port>` and `[::1]:<port>` (no IPv6 loopback: v4 alone), take exactly one
-  `GET <path>?<query>` carrying `code` and `state` (query ≤ 8 KiB, Host a loopback name)
+  `GET <path>?<query>` carrying `state` and `code` (or `error`, an OAuth denial, so the
+  CLI fails at once) (query ≤ 8 KiB, Host a loopback name)
   and hand it to the host through the session-routed `.../callback`, writing the host
   CLI's answer back to the browser as inert text (`text/plain`, `Content-Security-Policy:
   sandbox`, `nosniff`; `Location` only on a 3xx). Anything else is 404 and changes nothing. Checked first against the sign-in

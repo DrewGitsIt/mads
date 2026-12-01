@@ -74,8 +74,10 @@ func (s *server) signInRequest(w http.ResponseWriter, r *http.Request) (signin.S
 }
 
 // handleStartSignIn answers POST /sessions/{id}/auth/sign-in: run the
-// session's login headless. 201 with the sign-in; 409 when another device
-// is signing the same login in; 404 when the provider has no headless flow.
+// session's login headless. 201 with the sign-in; 409 not_signed_out unless
+// the login reads signed out (a failed send was reported against it, and
+// nothing has worked since); 409 when another device is signing the same
+// login in; 404 when the provider has no headless flow.
 func (s *server) handleStartSignIn(w http.ResponseWriter, r *http.Request) {
 	st, ok := s.signInRequest(w, r)
 	if !ok {
@@ -95,6 +97,20 @@ func (s *server) handleStartSignIn(w http.ResponseWriter, r *http.Request) {
 	flow, ok := s.signInFlow(sess.Provider, account)
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "no_sign_in", "error": "this session's provider has no sign-in mads can run"})
+		return
+	}
+	// Only a signed-out login is signed in again: a healthy one (or one
+	// never seen failing) can't be switched to another account by any
+	// device that may chat. Checked at start; a running sign-in carries on.
+	signedOut := false
+	for _, a := range rows {
+		if a.Account == account && account != "" {
+			signedOut = a.SignedOut
+			break
+		}
+	}
+	if !signedOut {
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "not_signed_out", "error": "this session's login is already signed in"})
 		return
 	}
 	v, err := s.signIns.Start(signin.Request{

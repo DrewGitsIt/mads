@@ -11,8 +11,8 @@
 //	                                  page and a code
 //
 // The sign-in finishes on a callback or pasted line carrying the state and
-// a code: exit 0, or exit 1 for the code "bad" (claude's page shows success
-// either way). The device flow finishes when $FAKE_SIGNIN_DONE exists (its
+// a code: exit 0, or exit 1 for the code "bad" or a callback carrying an
+// OAuth error (claude's page shows success either way). The device flow finishes when $FAKE_SIGNIN_DONE exists (its
 // content "bad" fails it). $FAKE_SIGNIN_LOG, when set, gets a JSON line
 // with its pid and environment, and one per callback request (method,
 // path, headers).
@@ -86,10 +86,15 @@ func claude() {
 		q.Set("state", state)
 		return "https://claude.example/oauth/authorize?" + q.Encode()
 	}
-	result := make(chan bool, 1)
+	// result is how the sign-in ended: "" signed in, else claude's error.
+	result := make(chan string, 1)
 	finish := func(code string) {
+		reason := ""
+		if code == "bad" {
+			reason = "OAuth error: Request failed with status code 400"
+		}
 		select {
-		case result <- code != "bad":
+		case result <- reason:
 		default:
 		}
 	}
@@ -97,6 +102,15 @@ func claude() {
 	mux.HandleFunc("/callback", func(w http.ResponseWriter, r *http.Request) {
 		logLine(map[string]any{"method": r.Method, "path": r.URL.Path, "host": r.Host, "headers": r.Header})
 		q := r.URL.Query()
+		if e := q.Get("error"); e != "" && q.Get("state") == state {
+			// A denial on the authorize page: the sign-in fails at once.
+			http.Redirect(w, r, "https://claude.example/oauth/code/success", http.StatusFound)
+			select {
+			case result <- "OAuth error: " + e:
+			default:
+			}
+			return
+		}
 		if q.Get("state") != state || q.Get("code") == "" {
 			http.Error(w, "state mismatch", http.StatusBadRequest)
 			return
@@ -123,10 +137,10 @@ func claude() {
 			finish(code)
 		}
 	}()
-	if ok := <-result; !ok {
+	if reason := <-result; reason != "" {
 		// Let the redirect reach the caller first, as claude does.
 		time.Sleep(100 * time.Millisecond)
-		fmt.Fprintln(os.Stderr, "OAuth error: Request failed with status code 400")
+		fmt.Fprintln(os.Stderr, reason)
 		os.Exit(1)
 	}
 	time.Sleep(100 * time.Millisecond)

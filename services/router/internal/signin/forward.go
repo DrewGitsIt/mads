@@ -198,8 +198,9 @@ func hasLoopback(prompts []provider.Prompt, port int, path string) bool {
 	return false
 }
 
-// handler takes exactly one GET of the forward's path carrying a code and
-// a state (from a page on this device's loopback) and answers it with the
+// handler takes exactly one GET of the forward's path carrying a state and
+// a code, or a state and an OAuth error (a denial, which ends the CLI at
+// once), from a page on this device's loopback, and answers it with the
 // host CLI's answer, made safe to serve from localhost. Anything else is 404
 // and changes nothing.
 func (fs *Forwards) handler(f *forward, base string, port int) http.Handler {
@@ -209,7 +210,7 @@ func (fs *Forwards) handler(f *forward, base string, port int) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		if r.Method != http.MethodGet || r.URL.Path != f.req.Path || !hosts[r.Host] ||
-			len(r.URL.RawQuery) > MaxCallbackQuery || q.Get("code") == "" || q.Get("state") == "" ||
+			len(r.URL.RawQuery) > MaxCallbackQuery || q.Get("state") == "" || (q.Get("code") == "" && q.Get("error") == "") ||
 			!f.used.CompareAndSwap(false, true) {
 			http.NotFound(w, r)
 			return

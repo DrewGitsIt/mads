@@ -276,3 +276,14 @@ Where the build differs from, or settles what, the design above left open:
   and end are recorded in order. A callback the CLI doesn't answer is 502 `no_answer`,
   never the URL (it holds the code and state). The dialog's paste fallback, once shown,
   stays; a forward set up after the dialog closed never opens the browser.
+- **Only a signed-out login starts a sign-in** (Drew, after review). `POST .../sign-in`
+  answers 409 `not_signed_out` unless the session's login reads signed out in
+  `account_auth` (a failed send reported, nothing working since); a login with no row
+  counts as signed in. Otherwise any device that may chat could switch a healthy login to
+  another account. The UI only offers Sign in after a failed send; now the host holds to
+  the same. Checked at start only: a running sign-in, and its starter's replacement while
+  the login stays signed out, carry on. The dialog says "{provider} on {host} is already
+  signed in." and closing it reads the login again.
+- **An OAuth denial is forwarded too.** The forward's one request is a redirect carrying
+  `state` and either `code` or `error` (the user refused on the provider's page), so the
+  CLI hears the denial at once and fails, rather than the dialog waiting out the deadline.

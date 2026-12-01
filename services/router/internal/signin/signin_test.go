@@ -697,3 +697,17 @@ func TestExitKillsWhatTheCLILeft(t *testing.T) {
 	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
 	gone(t, pid)
 }
+
+// A denial on the provider's page, forwarded, fails the sign-in at once.
+func TestADeniedCallbackFailsPromptly(t *testing.T) {
+	h := newHarness(t, nil)
+	v, lb, state := h.claudeWaiting(t, thinkpad)
+	t0 := time.Now()
+	if _, err := h.r.Callback(context.Background(), v.ID, "ses_1", thinkpad, lb.Port, "/callback", "error=access_denied&state="+state); err != nil {
+		t.Fatalf("callback: %v", err)
+	}
+	v = h.until(t, v, thinkpad, ended)
+	if v.State != signin.Failed || v.Reason != "OAuth error: access_denied" || time.Since(t0) > 5*time.Second {
+		t.Fatalf("ended %+v after %v, want failed with the denial, at once", v, time.Since(t0))
+	}
+}
