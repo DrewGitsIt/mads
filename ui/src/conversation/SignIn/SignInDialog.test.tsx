@@ -21,6 +21,7 @@ function setup(withHost = true) {
   const view = render(
     <SignInDialog
       auth={auth}
+      sessionId="ses_1"
       provider="Claude Code"
       routerClient={client}
       shellHost={withHost ? fake.host : undefined}

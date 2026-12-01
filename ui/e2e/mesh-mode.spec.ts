@@ -36,6 +36,11 @@ import { startStandIn, type StandIn } from "./lib/standinMesh";
 // device key (the viewer's $MADS_HOME/device.key) let in. The viewer adds
 // it pinned to the stand-in's fingerprint, so every request of the journey
 // crosses a verified, reused connection.
+// Where the viewer's sign-in forward listens, relative to the port it
+// forwards for (MADS_TEST_SIGNIN_FORWARD_SHIFT): below the ephemeral range
+// the CLI's port comes from.
+const SIGNIN_SHIFT = -10000;
+
 async function chooseScope(page: import("@playwright/test").Page, option: string) {
   await page.getByRole("button", { name: /^Show sessions from: / }).click();
   await page.getByRole("menuitemradio", { name: new RegExp(`^${option}`) }).click();
@@ -86,7 +91,10 @@ test.describe("mesh mode", () => {
 
   test.beforeAll(async () => {
     fastModel = await startFastModelFixture();
-    viewer = await bootTopology({ fastModelURL: fastModel.url });
+    // Both stacks share this machine's loopback, where the peer's sign-in
+    // CLI holds its callback port: the viewer's forward listens SIGNIN_SHIFT
+    // below it instead (a mesh_loopback build's knob, signin.Forwards).
+    viewer = await bootTopology({ fastModelURL: fastModel.url, env: { MADS_TEST_SIGNIN_FORWARD_SHIFT: String(SIGNIN_SHIFT) } });
     peer = await bootTopology({ fastModelURL: fastModel.url });
     await onboard(viewer);
     peerDir = await onboard(peer);
@@ -151,6 +159,17 @@ test.describe("mesh mode", () => {
         headers.host = target.host;
         headers.authorization = `Bearer ${peer.token}`;
         delete headers["proxy-authorization"];
+        // Like services/mesh, the device it let in rides along to the peer
+        // Router, whatever the caller sent under those names. Stamped on the
+        // sign-in routes, which bind a sign-in to its device; elsewhere the
+        // journeys have always run as the peer's own user.
+        for (const h of Object.keys(headers)) if (h.startsWith("x-mads-mesh-")) delete headers[h];
+        if (/\/auth\/sign-in(\/|\?|$)/.test(req.url ?? "")) {
+          headers["x-mads-mesh-peer"] = "laptop";
+          headers["x-mads-mesh-level"] = "chat";
+          headers["x-mads-mesh-device"] = viewerDevice;
+          headers["x-mads-actor"] = `device:laptop/${viewerDevice.slice(0, 19)}`;
+        }
         const up = http.request(
           { host: target.hostname, port: target.port, method: req.method, path: req.url, headers },
           (upRes) => {
@@ -665,6 +684,148 @@ test.describe("mesh mode", () => {
     } finally {
       meshAnswer = null;
     }
+  });
+
+  // Signing in from any device (docs/SIGNIN-ANYWHERE-DESIGN.md): the fake
+  // provider's login is the stand-in CLI (providers/fake/signincli), acting
+  // as `claude auth login`. The page's window.open is caught, never a real
+  // browser; the test plays the browser's redirect itself.
+  async function catchOpens(page: import("@playwright/test").Page) {
+    await page.addInitScript(() => {
+      (window as unknown as { opened: string[] }).opened = [];
+      window.open = (url?: string | URL) => {
+        (window as unknown as { opened: string[] }).opened.push(String(url));
+        return null;
+      };
+    });
+  }
+  async function opened(page: import("@playwright/test").Page): Promise<string[]> {
+    return page.evaluate(() => (window as unknown as { opened: string[] }).opened);
+  }
+  // The loopback the CLI's authorize URL redirects to, and its state.
+  function loopbackOf(url: string): { port: number; state: string } {
+    const u = new URL(url);
+    const redirect = new URL(u.searchParams.get("redirect_uri")!);
+    return { port: Number(redirect.port), state: u.searchParams.get("state")! };
+  }
+  async function signedOutSession(routerURL: string, name: string): Promise<string> {
+    const s = await createSession(routerURL, { name, provider: "fake" });
+    await sendChatMessage(routerURL, s.id, "authfail");
+    await pollTranscriptContains(routerURL, s.id, "Not logged in");
+    return s.id;
+  }
+  async function openSession(page: import("@playwright/test").Page, id: string, remote: boolean) {
+    await openViewer(page);
+    if (remote) await chooseScope(page, "All devices");
+    await page.locator('[aria-label="Session list"]').locator(`[data-rail-id="${id}"]`).click();
+    await expect(page.getByText("Signed out of fake")).toBeVisible({ timeout: 20_000 });
+    const started = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith(`/sessions/${id}/auth/sign-in`));
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    const res = await started;
+    expect(res.status()).toBe(201);
+    return ((await res.json()) as { id: string }).id;
+  }
+
+  test("sign in on this device: the login runs headless here and the browser finishes it", async ({ page }) => {
+    const id = await signedOutSession(viewer.routerURL, "signed out here");
+    await catchOpens(page);
+    await openSession(page, id, false);
+    const dialog = page.getByRole("dialog", { name: "Sign in to fake" });
+    await expect(dialog).toContainText("Finish signing in to fake in your browser.");
+    const urls = await opened(page);
+    expect(urls).toHaveLength(1);
+    const { port, state } = loopbackOf(urls[0]);
+    // The browser's redirect, straight to the CLI on this machine.
+    const res = await fetch(`http://127.0.0.1:${port}/callback?code=good&state=${state}`, { redirect: "manual" });
+    expect(res.status).toBe(302);
+    await expect(page.getByText("Signed in to fake")).toBeVisible({ timeout: 20_000 });
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText("Not delivered")).toBeVisible();
+  });
+
+  test("sign in to another device's login from here: its CLI runs there, the callback is forwarded", async ({ page }) => {
+    const id = await signedOutSession(peer.routerURL, "signed out on peerbox");
+    await catchOpens(page);
+    const forward = page.waitForRequest((r) => r.url().endsWith("/sign-in-forwards"));
+    await openSession(page, id, true);
+    const dialog = page.getByRole("dialog", { name: "Sign in to fake on peerbox" });
+    await expect(dialog).toContainText("Finish signing in to fake in your browser.");
+    // The forward was set up before the browser opened.
+    const fwd = (await forward).postDataJSON() as { session_id: string; port: number; path: string };
+    const urls = await opened(page);
+    expect(urls).toHaveLength(1);
+    const { port, state } = loopbackOf(urls[0]);
+    expect(fwd).toMatchObject({ session_id: id, port, path: "/callback" });
+    // The browser's redirect reaches this device's listener, which hands it
+    // to peerbox's CLI and passes its answer back.
+    const res = await fetch(`http://localhost:${port + SIGNIN_SHIFT}/callback?code=good&state=${state}`, { redirect: "manual" });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("https://claude.example/oauth/code/success");
+    await expect(page.getByText("Signed in to fake")).toBeVisible({ timeout: 20_000 });
+    await expect(dialog).toHaveCount(0);
+    // Its one request taken, the forward is closed.
+    await expect
+      .poll(() => fetch(`http://127.0.0.1:${port + SIGNIN_SHIFT}/callback`).then(() => "open", () => "closed"))
+      .toBe("closed");
+  });
+
+  test("another device's login, with the port held here: the code is pasted instead", async ({ page }) => {
+    const id = await signedOutSession(peer.routerURL, "signed out, port held");
+    await catchOpens(page);
+    page.allowStatus("/sign-in-forwards");
+    // Something on this device holds the port first.
+    let held: net.Server | undefined;
+    await page.route("**/sign-in-forwards", async (route) => {
+      const { port } = route.request().postDataJSON() as { port: number };
+      held = net.createServer();
+      await new Promise<void>((r) => held!.listen(port + SIGNIN_SHIFT, "127.0.0.1", r));
+      await route.continue();
+    });
+    try {
+      await openSession(page, id, true);
+      const dialog = page.getByRole("dialog", { name: "Sign in to fake on peerbox" });
+      const field = dialog.getByRole("textbox", { name: "Code" });
+      await expect(field).toBeVisible();
+      await expect(dialog).toContainText("couldn't take the browser's answer for peerbox");
+      // The manual URL opened, the one whose page shows the code.
+      const urls = await opened(page);
+      const manual = urls.find((u) => !u.includes("localhost"))!;
+      expect(manual).toBeTruthy();
+      const state = new URL(manual).searchParams.get("state")!;
+      await field.fill(`good#${state}`);
+      await dialog.getByRole("button", { name: "Sign in" }).click();
+      await expect(page.getByText("Signed in to fake")).toBeVisible({ timeout: 20_000 });
+      await expect(dialog).toHaveCount(0);
+    } finally {
+      held?.close();
+    }
+  });
+
+  test("cancel ends the sign-in on its host; another device gets 404, and is told who holds the login", async ({ page }) => {
+    const id = await signedOutSession(peer.routerURL, "signed out, cancelled");
+    await catchOpens(page);
+    const sid = await openSession(page, id, true);
+    const dialog = page.getByRole("dialog", { name: "Sign in to fake on peerbox" });
+    await expect(dialog).toContainText("Finish signing in to fake in your browser.");
+
+    // Another paired device, as the Mesh Service would stamp it, and the
+    // host's own user: neither can see or touch it.
+    const phone = { "X-Mads-Mesh-Peer": "phone", "X-Mads-Mesh-Device": "FP-PHONE", "X-Mads-Actor": "device:phone/FP-PHONE" };
+    const base = `${peer.routerURL}/sessions/${id}/auth/sign-in`;
+    expect((await apiFetch(`${base}/${sid}`, { headers: phone })).status).toBe(404);
+    expect((await apiFetch(`${base}/${sid}`, { method: "DELETE", headers: phone })).status).toBe(404);
+    expect((await apiFetch(`${base}/${sid}`)).status).toBe(404);
+    const busy = await apiFetch(base, { method: "POST", headers: phone });
+    expect(busy.status).toBe(409);
+    expect(await busy.json()).toMatchObject({ code: "sign_in_in_progress", holder: "laptop" });
+
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    // This device, its starter, reads it cancelled on its host.
+    await expect
+      .poll(async () => ((await (await apiFetch(`${viewer.routerURL}/sessions/${id}/auth/sign-in/${sid}`)).json()) as { state: string }).state)
+      .toBe("cancelled");
+    await expect(page.getByText("Signed out of fake")).toBeVisible();
   });
 
   test("Paired devices: the peer's row reads both directions; a level change and Show sessions save at once", async ({ page }) => {

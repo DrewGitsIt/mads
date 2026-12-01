@@ -71,6 +71,8 @@ import type {
   Retro,
   Session,
   SessionAuth,
+  SignIn,
+  SignInForwardRequest,
   SessionReport,
   SessionDefaults,
   SendResult,
@@ -208,6 +210,18 @@ export interface RouterClient {
   getSessionAuth(sessionId: string): Promise<SessionAuth>;
   /** The user finished signing in to `account`: clears signed-out for every session on it. */
   markSignedIn(account: string): Promise<void>;
+  /**
+   * Starts the session's login headless on its host (docs/SIGNIN-ANYWHERE-DESIGN.md).
+   * A refusal (another device holds the login, no headless flow) throws SignInRefusedError.
+   */
+  startSignIn(sessionId: string): Promise<SignIn>;
+  /** The sign-in once its version is past `after`, long-polled by the Router. */
+  getSignIn(sessionId: string, signInId: string, after: number, signal?: AbortSignal): Promise<SignIn>;
+  /** A code the provider's page showed, for the CLI. A refused code throws SignInRefusedError. */
+  pasteSignInCode(sessionId: string, signInId: string, code: string): Promise<void>;
+  cancelSignIn(sessionId: string, signInId: string): Promise<void>;
+  /** This device listens for a remote sign-in's loopback. In use: SignInRefusedError "port_in_use". */
+  openSignInForward(req: SignInForwardRequest): Promise<void>;
   bounce(sessionId: string): Promise<void>;
 
   // --- Chat/Terminal transport handoff (single provider conversation,
@@ -539,6 +553,31 @@ export class RouterUnauthorizedError extends Error {
   constructor() {
     super("router request refused: no valid install token");
   }
+}
+
+/** A sign-in route's refusal: its `code` (sign_in_in_progress, port_in_use, bad_code, ...) and, for a held login, who holds it. */
+export class SignInRefusedError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly holder?: string,
+    readonly holderIsHost?: boolean,
+  ) {
+    super(message);
+  }
+}
+
+/** readJSON, but a non-ok answer with a code throws SignInRefusedError. */
+async function readSignIn<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    const body = (await res
+      .clone()
+      .json()
+      .catch(() => null)) as { code?: string; error?: string; holder?: string; holder_is_host?: boolean } | null;
+    if (body?.code) throw new SignInRefusedError(res.status, body.code, body.error ?? body.code, body.holder, body.holder_is_host);
+  }
+  return readJSON<T>(res);
 }
 
 export class RouterValidationError extends Error {
@@ -937,6 +976,39 @@ export class FetchRouterClient implements RouterClient {
 
   async markSignedIn(account: string): Promise<void> {
     return routerPost(this.baseUrl, "/accounts/signed-in", { account });
+  }
+
+  async startSignIn(sessionId: string): Promise<SignIn> {
+    return readSignIn(await fetch(`${this.baseUrl}/sessions/${sessionId}/auth/sign-in`, { method: "POST" }));
+  }
+
+  async getSignIn(sessionId: string, signInId: string, after: number, signal?: AbortSignal): Promise<SignIn> {
+    const url = `${this.baseUrl}/sessions/${sessionId}/auth/sign-in/${signInId}?after=${after}`;
+    return readSignIn(await (signal ? fetch(url, { signal }) : fetch(url)));
+  }
+
+  async pasteSignInCode(sessionId: string, signInId: string, code: string): Promise<void> {
+    return readSignIn(
+      await fetch(`${this.baseUrl}/sessions/${sessionId}/auth/sign-in/${signInId}/code`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      }),
+    );
+  }
+
+  async cancelSignIn(sessionId: string, signInId: string): Promise<void> {
+    return readSignIn(await fetch(`${this.baseUrl}/sessions/${sessionId}/auth/sign-in/${signInId}`, { method: "DELETE" }));
+  }
+
+  async openSignInForward(req: SignInForwardRequest): Promise<void> {
+    await readSignIn(
+      await fetch(`${this.baseUrl}/sign-in-forwards`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(req),
+      }),
+    );
   }
 
   async bounce(sessionId: string): Promise<void> {

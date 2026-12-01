@@ -143,7 +143,10 @@ func fastModelDynamicConfig(cfg contracts.Config, flagBaseURL, flagAPIKeyEnv, fl
 // listing + model-discovery spawns, inherit-mode env). Last
 // hand-registration site of its kind: W7.9's providers/load collapses
 // these blocks into descriptor loading — new providers go there, not here.
-func buildProviderRegistry(madsHome string) (*provider.Registry, error) {
+//
+// fakeSignInCLI, when set, gives the fake provider a headless sign-in run
+// by that stand-in (providers/fake/signincli): the e2e harness's.
+func buildProviderRegistry(madsHome, fakeSignInCLI string) (*provider.Registry, error) {
 	providers := provider.NewRegistry()
 	if err := providers.Register(claudecode.New(claudecode.Config{})); err != nil {
 		return nil, fmt.Errorf("register claudecode provider: %w", err)
@@ -165,10 +168,14 @@ func buildProviderRegistry(madsHome string) (*provider.Registry, error) {
 	// -provider fake writes to — the two are always separate Fake
 	// instances (different processes), so an announced OneShot ref's
 	// history is otherwise invisible here (pipeline_turns.go's turnsFor).
-	if err := providers.Register(fake.New(
+	fakeOpts := []fake.Option{
 		fake.WithTranscriptDir(filepath.Join(madsHome, "fake-transcripts")),
 		fake.WithBackgroundDir(filepath.Join(madsHome, "fake-background")),
-	)); err != nil {
+	}
+	if fakeSignInCLI != "" {
+		fakeOpts = append(fakeOpts, fake.WithSignInCLI(fakeSignInCLI))
+	}
+	if err := providers.Register(fake.New(fakeOpts...)); err != nil {
 		return nil, fmt.Errorf("register fake provider: %w", err)
 	}
 	return providers, nil
@@ -320,6 +327,7 @@ func main() {
 	madsHome := flag.String("mads-home", defaultMadsHome(), "local state root for credentials (env MADS_HOME)")
 	registryURL := flag.String("registry-url", "", "remote registry base URL (empty: unset — install/update/publish return a clear error)")
 	insecureNoAuth := flag.Bool("insecure-no-auth", false, "serve without the install token; refused unless this is a go test build")
+	fakeSignInCLI := flag.String("fake-sign-in-cli", "", "give the fake provider a headless sign-in run by this stand-in CLI (providers/fake/signincli): the e2e harness's; never a real login")
 	meshAllowLoopback := flag.Bool("mesh-allow-loopback", false, "let mesh peers at 127.0.0.1 be dialled: the e2e harness's stand-in devices; refused unless this is a go test build or one built with -tags mesh_loopback")
 	fakeNetworks := flag.String("fake-networks", "", "with -mesh-allow-loopback: a JSON file of the networks (meshnet.Network, loopback addresses only) this device is on, read every time, instead of its interfaces")
 	localAPISocket := flag.String("localapi-socket", "", "tailscaled LocalAPI socket, for finding devices on the tailnet, Tailscale vouching and the sign-in prompt; default: found as tailscale's own CLI finds it (on macOS, the Tailscale app's port and token)")
@@ -381,7 +389,7 @@ func main() {
 		log.Printf("router: this device is %s", deviceID.Fingerprint().Short())
 	}
 
-	providers, err := buildProviderRegistry(*madsHome)
+	providers, err := buildProviderRegistry(*madsHome, *fakeSignInCLI)
 	if err != nil {
 		log.Fatalf("router: %v", err)
 	}

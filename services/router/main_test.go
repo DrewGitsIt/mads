@@ -123,7 +123,7 @@ func TestGuardRefusesForgedRequests(t *testing.T) {
 // boots with: goose and hermes alongside the pre-existing three, proving the
 // extraction out of main() was lossless.
 func TestBuildProviderRegistryIncludesGoose(t *testing.T) {
-	reg, err := buildProviderRegistry(t.TempDir())
+	reg, err := buildProviderRegistry(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestBuildProviderRegistryIncludesGoose(t *testing.T) {
 // row with its behavior matrix straight from the registry — the goose
 // registration needed no handler changes (reads.go iterates the registry).
 func TestProvidersEndpointListsGoose(t *testing.T) {
-	providers, err := buildProviderRegistry(t.TempDir())
+	providers, err := buildProviderRegistry(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

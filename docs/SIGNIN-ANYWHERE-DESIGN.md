@@ -1,7 +1,8 @@
 # Signing in to an agent from any device
 
-**Status:** Design, reviewed by Drew 2026-12-01. Nothing built. C (a remote session's Sign in says the
-login is on its host) shipped in 10fb74bc and is what this replaces.
+**Status:** Built on signin-forward (reviewed by Drew 2026-12-01; as-built notes at the
+end). C (a remote session's Sign in says the login is on its host) shipped in 10fb74bc; it
+stays only for a remote session whose provider has no `SignInFlow` (hermes).
 **Date:** 2026-12-01. **Driver:** Drew's claude login expired on one meshed device while
 he was on another. Today the only fix is to sign in at the host's keyboard or over SSH.
 
@@ -217,3 +218,52 @@ A provider without `SignInFlow` on a remote session keeps C's notice.
 - **Codex:** device code everywhere, so the dialog is identical locally and remotely.
 - **A second start from another device:** 409 naming the holder; the same starter replaces
   its own.
+
+## As built (signin-forward, 2026-12-01)
+
+Where the build differs from, or settles what, the design above left open:
+
+- **The callback carries the port.** `POST .../callback` takes `{port, path, query}`: the
+  viewer names the port it listened on, and the runner refuses any port or path but its
+  own CLI's loopback. Narrower than `{path, query}`, never wider.
+- **`POST /sign-in-forwards` takes no `peer`.** The callback is routed by session id, as
+  designed, so the field had no use. Before listening, the forward reads the sign-in
+  (routed the same way) and refuses (409 `no_loopback`) unless it is waiting on exactly
+  that port and path. Its listener also wants a loopback `Host` (`localhost`, `127.0.0.1`,
+  `[::1]` at that port), against DNS rebinding. A machine with no IPv6 loopback listens
+  on 127.0.0.1 alone (a browser can't try `::1` there either); "in use" on either is 409.
+- **The viewer reaches the host in process.** The forward calls the Router's own stack
+  below the front door (mesh routing included) as the install token's holder, so its
+  requests carry the same device stamp as the dialog's and pass the same starter binding.
+- **Watch sees lines.** The runner hands `Watch` one line at a time (split on `\n` or
+  `\r`; a last unterminated line at EOF). Prompt kinds are `open_url`, `show_code`,
+  `ask_code` on the wire. claude's manual URL yields an `open_url` without a loopback and
+  an `ask_code` carrying the same URL (the page the paste field opens).
+- **The CLI output in the Watch tests is reconstructed, not captured.** This build may not
+  run the real `claude auth login` or `codex login`; the table tests use text shaped on the
+  spike's notes (claude 2.1.285's messages and URLs, codex 0.154.0's device prompt in
+  colour), plus TTY colour and OSC 8 variants and unparseable output. The manual check
+  (a real sign-in per CLI version) is what confirms them.
+- **409 names the holder** as `{code: "sign_in_in_progress", holder, holder_is_host}`;
+  the dialog says "A sign-in is in progress from {device}" (or "on {host}"). A relayed
+  request that names no device is refused (403): no starter can be bound to it.
+- **Grant drops** are seen on `device.grant_changed` and `device.unpaired` (the Router
+  follows the log). A tailnet capability lowering a device's effective level writes no
+  event, so that case ends at the 2-minute deadline instead.
+- **Device activity:** a paired device's start and end are `session.device_sign_in
+  {provider, state}`, written as the device (its actor); never a prompt. This device's own
+  sign-ins aren't recorded.
+- **Exit 0** goes `finishing` → `signed_in` even if the Data Service call fails (logged):
+  the login itself worked, as the terminal dialog already decided. A cancel while
+  finishing is ignored. An ended sign-in stays readable for 5 minutes. The CLI runs in its
+  helper directory, its own process group.
+- **The dialog:** a remote session's title is "Sign in to {provider} on {host}". ShowCode
+  reads "Enter this code at {the page's host}:" rather than naming OpenAI, so it fits any
+  provider; *Copy code* opens the page on the first copy. A paste the provider can't use
+  (claude: not `code#state`) is 400 `bad_code`, shown under the field.
+- **Test seams:** `providers/fake/signincli` stands in for both CLIs; the Router's
+  `-fake-sign-in-cli` gives the fake provider a `SignInFlow` over it (claude-code's Watch
+  and Paste), and the fake's built-in prompt `authfail` fails a turn for auth on
+  `fake:default`. The e2e suite's two stacks share one loopback, where the host CLI holds
+  the port, so a `mesh_loopback` build reads `MADS_TEST_SIGNIN_FORWARD_SHIFT` to move the
+  viewer's listener off it; a production build has no such knob.
