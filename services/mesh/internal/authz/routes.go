@@ -136,6 +136,14 @@ var Routes = map[string]Class{
 	"DELETE /sessions/{id}/attachments/{aid}":                 Chat,
 	// Trims the conversation (with optional focus text); no tool runs.
 	"POST /sessions/{id}/compact": Chat,
+	// Signing the session's login back in (docs/SIGNIN-ANYWHERE-DESIGN.md,
+	// Drew: chat is enough). Each sign-in is bound to the device that
+	// started it; the callback reaches only the loopback its own CLI named.
+	"POST /sessions/{id}/auth/sign-in":                Chat,
+	"GET /sessions/{id}/auth/sign-in/{sid}":           Chat,
+	"POST /sessions/{id}/auth/sign-in/{sid}/code":     Chat,
+	"POST /sessions/{id}/auth/sign-in/{sid}/callback": Chat,
+	"DELETE /sessions/{id}/auth/sign-in/{sid}":        Chat,
 
 	// Control: managing a session rather than talking to it.
 	"POST /sessions/{id}/rename":               Control,
@@ -267,18 +275,21 @@ var Routes = map[string]Class{
 	"POST /credentials/vault-refs":          Deny,
 	"DELETE /credentials/vault-refs/{name}": Deny,
 	"POST /accounts/signed-in":              Deny,
-	"GET /imports/conversations":            Deny,
-	"POST /imports/conversations":           Deny,
-	"POST /update/check":                    Deny,
-	"GET /registry/index":                   Deny,
-	"POST /registry/install":                Deny,
-	"POST /registry/update":                 Deny,
-	"POST /registry/publish":                Deny,
-	"GET /metrics/cost":                     Deny,
-	"GET /metrics/agents":                   Deny,
-	"GET /metrics/tasks":                    Deny,
-	"GET /metrics/capabilities":             Deny,
-	"GET /metrics/pipelines":                Deny,
+	// A sign-in's callback forward listens on this device's own loopback
+	// (docs/SIGNIN-ANYWHERE-DESIGN.md): this device's user's alone.
+	"POST /sign-in-forwards":      Deny,
+	"GET /imports/conversations":  Deny,
+	"POST /imports/conversations": Deny,
+	"POST /update/check":          Deny,
+	"GET /registry/index":         Deny,
+	"POST /registry/install":      Deny,
+	"POST /registry/update":       Deny,
+	"POST /registry/publish":      Deny,
+	"GET /metrics/cost":           Deny,
+	"GET /metrics/agents":         Deny,
+	"GET /metrics/tasks":          Deny,
+	"GET /metrics/capabilities":   Deny,
+	"GET /metrics/pipelines":      Deny,
 
 	// GET /repos/state?path= reads the branch facts of whatever checkout
 	// holds an arbitrary host path, not one of a session's repos: over the

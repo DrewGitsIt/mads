@@ -80,3 +80,49 @@
 .copy:hover {
   color: var(--text);
 }
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.codeRow {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.codeInput {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg2);
+  color: var(--text);
+  font: 400 var(--fs-sm) var(--mono);
+}
+
+.links {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.link {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font: 400 var(--fs-sm) var(--sans);
+  cursor: pointer;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+/* A device code reads letter by letter. */
+.deviceCode {
+  font: 600 var(--fs-ui) var(--mono);
+  letter-spacing: 0.08em;
+}

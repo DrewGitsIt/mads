@@ -200,6 +200,8 @@ export interface BootTopologyOptions {
   sessionScenario?: string;
   /** Extra Router flags (e.g. -allowed-origins for a dev-server journey). */
   routerArgs?: string[];
+  /** Extra environment for the services (the Router's -tags mesh_loopback test knobs). */
+  env?: Record<string, string>;
 }
 
 /** Builds fresh mads/data/router/session binaries into a scratch dir and boots the full topology, mirroring scripts/e2esmoke/main_test.go. */
@@ -210,6 +212,9 @@ export async function bootTopology(opts: BootTopologyOptions): Promise<Topology>
   const routerBin = path.join(buildDir, "router");
   const sessionBin = path.join(buildDir, "session");
   const pipelineBin = path.join(buildDir, "pipeline");
+  // The stand-in for a login CLI the fake provider signs in with
+  // (docs/SIGNIN-ANYWHERE-DESIGN.md): never a real claude or codex login.
+  const signInBin = path.join(buildDir, "signincli");
 
   for (const [out, pkg] of [
     [madsBin, "./cmd/mads"],
@@ -217,6 +222,7 @@ export async function bootTopology(opts: BootTopologyOptions): Promise<Topology>
     [routerBin, "./services/router"],
     [sessionBin, "./services/session"],
     [pipelineBin, "./services/pipeline"],
+    [signInBin, "./providers/fake/signincli"],
   ] as const) {
     // mesh_loopback: the Paired devices journeys' stand-in devices listen
     // on 127.0.0.1, which a production Router refuses to dial
@@ -240,6 +246,7 @@ export async function bootTopology(opts: BootTopologyOptions): Promise<Topology>
   const agentBinDir = path.join(tmpDir, "agent-bin-standins");
   mkdirSync(agentBinDir, { recursive: true });
   env.MADS_AGENT_BIN_DIR = agentBinDir;
+  Object.assign(env, opts.env);
 
   // The real Pipeline Engine child, so the Tasks tab's Run button (POST
   // /pipelines) launches a real run like `mads run` does.
@@ -284,6 +291,8 @@ export async function bootTopology(opts: BootTopologyOptions): Promise<Topology>
       // Never this machine's real tailscaled (a socket that doesn't exist).
       "-localapi-socket",
       path.join(tmpDir, "no-tailscaled.sock"),
+      "-fake-sign-in-cli",
+      signInBin,
       ...(opts.routerArgs ?? []),
     ],
     env,
@@ -300,6 +309,7 @@ export async function bootTopology(opts: BootTopologyOptions): Promise<Topology>
     await data.terminate();
     verifyNoLeaks(sessionBin);
     verifyNoLeaks(pipelineBin);
+    verifyNoLeaks(signInBin);
     rmSync(buildDir, { recursive: true, force: true });
     rmSync(tmpDir, { recursive: true, force: true });
     // A scratch $MADS_HOME this deep is past the socket-path limit, so the

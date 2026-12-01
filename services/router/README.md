@@ -227,6 +227,26 @@ pattern lookup.
   `id:`/`event:`/`data:` framing the Data Service uses, so a reconnecting client's
   `since=<last id>` resumes without gaps whether it's talking to the Data Service directly
   or through Router.
+  **Peer lanes** (mesh mode, `internal/mesh/lanes.go`): `&peers=<name>:<seq>,...` (each
+  name URL-escaped, at most 16) with `&peer_types=<types>` (required with `peers`, the
+  `types` rules, applied to every lane) adds each named peer's log to the same response,
+  followed from its `seq` over that peer's pinned connection, and filtered by
+  `peer_types` here as well as there. Without `peers` the request
+  isn't touched: the stream and its bytes are exactly as above. With it the local frames
+  are unchanged, and each lane adds frames with no `id:` line (the connection's id is the
+  local log's; a lane's cursor is the client's, per lane):
+  `event: peer-lane.event` / `data: {"peer":"<name>","envelope":{...}}`, and
+  `event: peer-lane.status` / `data: {"peer":"<name>","state":"live|reconnecting|unavailable|refused","code":"..."}`.
+  The hyphen keeps both names out of the event-type namespace (`domain.name` in
+  `[a-z0-9_]`). A lane that drops is retried on its own from the last seq it forwarded
+  (jittered backoff to 30 s, `reconnecting` then `live`); a peer answering 404/405, 403
+  `not_exposed`, 400/422 or a redirect, one whose key isn't pinned or doesn't match
+  (`peer_unpaired`, `peer_pin_mismatch`), or not registered here (`peer_not_found`, also when it's removed
+  mid-stream), is `unavailable`, and any other 403 `refused`: that lane stops and is
+  never retried by the Router (the host audits refusals). Nothing a lane does closes,
+  delays or errors the local stream, whose end ends the response. Bad `peers` or
+  `peer_types` is 400 `bad_request`; a relayed request's `peers`/`peer_types` are
+  dropped (no fan-out).
 - `GET /events/head` — proxies the Data Service's `GET /events/head`: `{"seq": N}`, the
   log's current max seq. The UI's event bus reads it before its first connect and streams
   with `since=N`, so it never replays history (`ui/src/router/events.ts`).
@@ -340,6 +360,63 @@ pattern lookup.
   `pkg/transcriptpage.Respond`, so both paths agree. Cursor rules, the `<key>#<i>`
   sub-keys of a split user row, and the 400/410 errors are `contracts.TranscriptPage`'s
   (and the session service README's `/transcript`).
+
+- `GET /sessions/{id}/auth` — the session's login and whether it is signed out
+  (docs/AUTH-SIGNIN-DESIGN.md): `{provider, account, signed_out, failed_at?,
+  signed_in_at?, login?: {argv, env}, sign_in?}`. `sign_in` is true when the provider runs
+  its login headless (`provider.SignInFlow`) and this Router runs sign-ins.
+  `POST /accounts/signed-in {account}` marks a login signed in (Deny over the mesh).
+
+### Signing in from any device (docs/SIGNIN-ANYWHERE-DESIGN.md)
+
+The provider's login CLI runs on this host with pipes, no pty (`internal/signin`), for at
+most 2 minutes; its prompts are carried to whoever started it. All five routes are Chat
+over the mesh and session-routed, so a remote session's go to its host. Each sign-in is
+bound to its starter (the relayed device's fingerprint, or this device for the install
+token): anyone else gets 404. Prompts (URLs with OAuth state, device codes) are never in
+the event log or the Router's log; a paired device's start and end are recorded as
+`session.device_sign_in {provider, state}` under its actor (the device activity log).
+
+- `POST /sessions/{id}/auth/sign-in` — start for the session's login: 201 with the
+  sign-in `{id, session_id, provider, account, state, version, prompts[], reason?,
+  expires_at, paste}`. Only a login that reads signed out (its `account_auth` row; no
+  row counts as signed in) may start one: otherwise 409 `not_signed_out`, so no device
+  can switch a healthy login to another account. Checked at start only. `state` is starting, waiting, finishing, signed_in, failed,
+  timed_out or cancelled; a prompt is `{kind: open_url|show_code|ask_code, url?, code?,
+  loopback?: {port, path}}`. 409 `sign_in_in_progress {holder, holder_is_host}` when
+  another starter holds the login (the same starter's start replaces its own); 404
+  `no_sign_in` when the provider has no headless flow; 503 without a runner.
+- `GET /sessions/{id}/auth/sign-in/{sid}?after=<version>` — the sign-in, long-polled up to
+  25 s for a version after `after`.
+- `POST /sessions/{id}/auth/sign-in/{sid}/code {code}` — a code the page showed, to the
+  CLI's stdin (claude: `code#state`); 204. 400 `no_paste` / `bad_code`; 409
+  `sign_in_ended`.
+- `POST /sessions/{id}/auth/sign-in/{sid}/callback {port, path, query}` — a browser
+  redirect a viewer's forward caught: sent on as a bare GET to
+  `http://127.0.0.1:<port><path>?<query>` only while the sign-in waits with its CLI
+  running, only to the port and path of the loopback its own CLI's URL named, only once;
+  no redirects followed. 200 `{status, location?, content_type, body ≤ 64 KiB}`; 409
+  `callback_refused` otherwise; 502 `no_answer` (never the URL, which holds the code and
+  state) when the CLI doesn't answer.
+- `DELETE /sessions/{id}/auth/sign-in/{sid}` — cancel: the CLI is killed; 204.
+
+- `POST /sign-in-forwards {session_id, sign_in_id, port, path}` — the viewer side, for a
+  remote session's sign-in whose prompt has a loopback: listen on this device's
+  `127.0.0.1:<port>` and `[::1]:<port>` (no IPv6 loopback: v4 alone), take exactly one
+  `GET <path>?<query>` carrying `state` and `code` (or `error`, an OAuth denial, so the
+  CLI fails at once) (query ≤ 8 KiB, Host a loopback name)
+  and hand it to the host through the session-routed `.../callback`, writing the host
+  CLI's answer back to the browser as inert text (`text/plain`, `Content-Security-Policy:
+  sandbox`, `nosniff`; `Location` only on a 3xx). Anything else is 404 and changes nothing. Checked first against the sign-in
+  (waiting, and its own loopback); closed after the one request, when the sign-in ends,
+  or at 2 minutes. 201 `{port, expires_at}`; 409 `port_in_use` (the dialog pastes the
+  code instead) or `no_loopback`; 403 for a relayed caller. Deny over the mesh.
+
+A CLI that exits 0 marks the login signed in (the call `POST /accounts/signed-in` makes,
+so `account.auth_changed` reaches every viewer); any other exit is `failed` with its last
+stderr line; either way whatever it left in its process group is killed. The CLI's
+environment never carries a mads token. A sign-in is also cancelled when its device's grant drops below chat or the
+device is unpaired, and on Router stop.
 
 ### Git state (docs/GIT-STATE-DESIGN.md)
 
@@ -493,7 +570,8 @@ isn't one.
 - A request carrying `X-Mads-Mesh-Peer` (relayed by this node's Mesh
   Service, present even if empty) is answered by this node alone: no
   `/peers…` (403 `relayed`), no implicit `/sessions/{id}/…` forwarding, no
-  `scope=all` fan-out (the scope is dropped), no `/links` fan-out. So two
+  `scope=all` fan-out (the scope is dropped), no `/links` fan-out, no peer
+  lanes on `GET /events` (`peers` and `peer_types` are dropped). So two
   nodes that view each other never bounce a request, and a device paired
   here never reaches this node's peers through it. It also marks the
   request's context (`dataclient.WithMeshRelay`), so every Data Service

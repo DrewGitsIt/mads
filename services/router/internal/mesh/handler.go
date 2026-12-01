@@ -41,6 +41,8 @@ var reservedNames = map[string]bool{"candidates": true}
 //     /sessions/{id}/..., since that session's events are in its host's
 //     log. The UI's live stream for such a session is
 //     /peers/{peer}/events (ui/src/router/events.ts).
+//   - GET /events?peers=... (the SSE stream): this node's stream plus a
+//     lane per named peer, on the one response (lanes.go).
 //
 // Everything else, and everything when no peer is registered, goes to next
 // untouched.
@@ -84,7 +86,16 @@ func (m *Manager) Handler(next http.Handler) http.Handler {
 				q.Del("scope")
 				r.URL.RawQuery = q.Encode()
 			}
+			// This node's own stream: no peer lanes (lanes.go).
+			stripLanes(r)
 			m.serveLocal(w, r, next)
+			return
+		}
+		if isLaneStream(r) {
+			if !m.admit(w, r) {
+				return
+			}
+			m.serveLanes(w, r, next)
 			return
 		}
 		switch {

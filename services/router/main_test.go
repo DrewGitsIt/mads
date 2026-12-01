@@ -43,7 +43,7 @@ func TestHealth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(newMux(data, sup, jobs, providers, creds, nil, nil, nil, nil, reg, t.TempDir(), nil, "", nil, "", identity{}, localguard.New("router", "", nil), nil, nil, frontDoor{}, nil))
+	srv := httptest.NewServer(newMux(data, sup, jobs, providers, creds, nil, nil, nil, nil, reg, t.TempDir(), nil, "", nil, "", identity{}, localguard.New("router", "", nil), nil, nil, frontDoor{}, nil, nil))
 	defer srv.Close()
 
 	resp, err := srv.Client().Get(srv.URL + "/health")
@@ -77,7 +77,7 @@ func TestGuardRefusesForgedRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(newMux(data, sup, jobs, providers, creds, nil, nil, nil, nil, reg, t.TempDir(), nil, "", nil, "", identity{}, localguard.New("router", "", localguard.DevServerOrigins), nil, nil, frontDoor{}, nil))
+	srv := httptest.NewServer(newMux(data, sup, jobs, providers, creds, nil, nil, nil, nil, reg, t.TempDir(), nil, "", nil, "", identity{}, localguard.New("router", "", localguard.DevServerOrigins), nil, nil, frontDoor{}, nil, nil))
 	defer srv.Close()
 
 	post := func(host string, headers map[string]string) int {
@@ -122,7 +122,7 @@ func TestGuardRefusesForgedRequests(t *testing.T) {
 // Without test mode (MADS_TEST_PROVIDERS) the scripted fake provider is not
 // registered: it would otherwise show in the model picker and Settings.
 func TestBuildProviderRegistryLeavesOutFakeOutsideTestMode(t *testing.T) {
-	reg, err := buildProviderRegistry(t.TempDir(), false)
+	reg, err := buildProviderRegistry(t.TempDir(), false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestBuildProviderRegistryLeavesOutFakeOutsideTestMode(t *testing.T) {
 // boots with: goose and hermes alongside the pre-existing three, proving the
 // extraction out of main() was lossless.
 func TestBuildProviderRegistryIncludesGoose(t *testing.T) {
-	reg, err := buildProviderRegistry(t.TempDir(), true)
+	reg, err := buildProviderRegistry(t.TempDir(), true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestBuildProviderRegistryIncludesGoose(t *testing.T) {
 // row with its behavior matrix straight from the registry — the goose
 // registration needed no handler changes (reads.go iterates the registry).
 func TestProvidersEndpointListsGoose(t *testing.T) {
-	providers, err := buildProviderRegistry(t.TempDir(), true)
+	providers, err := buildProviderRegistry(t.TempDir(), true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestProvidersEndpointListsGoose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(newMux(data, sup, jobs, providers, creds, nil, nil, nil, nil, reg, t.TempDir(), nil, "", nil, "", identity{}, localguard.New("router", "", nil), nil, nil, frontDoor{}, nil))
+	srv := httptest.NewServer(newMux(data, sup, jobs, providers, creds, nil, nil, nil, nil, reg, t.TempDir(), nil, "", nil, "", identity{}, localguard.New("router", "", nil), nil, nil, frontDoor{}, nil, nil))
 	defer srv.Close()
 
 	resp, err := srv.Client().Get(srv.URL + "/providers")
@@ -390,7 +390,7 @@ func TestRepoChangeRecountsKeptSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(newMux(data, sup, jobs, providers, creds, nil, nil, nil, nil, reg, t.TempDir(), nil, "", nil, "", identity{}, localguard.New("router", "", nil), repoState, gs, frontDoor{}, nil))
+	srv := httptest.NewServer(newMux(data, sup, jobs, providers, creds, nil, nil, nil, nil, reg, t.TempDir(), nil, "", nil, "", identity{}, localguard.New("router", "", nil), repoState, gs, frontDoor{}, nil, nil))
 	t.Cleanup(srv.Close)
 
 	// A window opens it: the session is kept, and its checkout watched.

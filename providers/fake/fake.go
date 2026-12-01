@@ -104,6 +104,8 @@ type Fake struct {
 	// and hotSets counts SetMCPServers calls.
 	mcpHotSet bool
 	hotSets   int
+	// signInCLI (WithSignInCLI) backs SignIn.
+	signInCLI string
 	// oneShotResumes records every OneShot's Resume ref, in order
 	// (ResumeCalls).
 	oneShotResumes []string
@@ -623,7 +625,9 @@ type turnPlan struct {
 	slow      bool
 	crash     bool
 	rateLimit bool
-	usage     *UsageOverride
+	// authFailed refuses the turn for auth, on Account.
+	authFailed bool
+	usage      *UsageOverride
 	// announceRef: the rule's AnnounceRef (one-shots only).
 	announceRef bool
 	// blocks, userLag, hold: the rule's Blocks, UserLagMs and
@@ -703,6 +707,8 @@ func (f *Fake) plan(prompt string, history []provider.Message, resumed bool) tur
 		return turnPlan{crash: true}
 	case prompt == "ratelimit":
 		return turnPlan{rateLimit: true}
+	case prompt == "authfail":
+		return turnPlan{authFailed: true}
 	case strings.HasPrefix(prompt, "fail once "):
 		for _, m := range history {
 			if m.Role == "user" && m.Text == prompt {
@@ -1076,6 +1082,15 @@ func (s *fakeSession) respond(prompt string, plan turnPlan, turn int, user provi
 	if plan.userLag > 0 {
 		time.Sleep(plan.userLag)
 		s.store(user)
+	}
+	if plan.authFailed {
+		// As claude-code's signed-out turn: an IsError agent row tagged
+		// auth, and the auth EventError naming the login.
+		const text = "Not logged in · Please run /login"
+		s.f.record(s.ref, provider.Message{Role: "agent", Text: text, IsError: true, ErrorKind: provider.ErrorKindAuth, Key: s.itemKey(turn, "error")})
+		s.emit(provider.Event{Kind: provider.EventError, Text: text, ErrorKind: provider.ErrorKindAuth, Account: &provider.AccountStatus{Account: Account}})
+		s.emit(provider.Event{Kind: provider.EventTurnEnd})
+		return
 	}
 	if plan.rateLimit {
 		rle := provider.RateLimitError{RetryAfter: time.Second, Message: "scripted rate limit"}

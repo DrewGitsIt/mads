@@ -85,6 +85,7 @@ import { QueuedMessages } from "./Composer/QueuedMessages";
 import { matches } from "../platform/hotkeys";
 import { canOpenFiles, getLinkOpener } from "../platform/links";
 import { ProvisioningStrip } from "./ProvisioningStrip";
+import { RemoteSignInDialog } from "./SignIn/RemoteSignInDialog";
 import { SignInDialog } from "./SignIn/SignInDialog";
 import { useSessionAuth } from "./SignIn/useSessionAuth";
 import { providerLabel } from "../features/settings/providerBehaviors";
@@ -271,11 +272,27 @@ export function ConversationTab({
   // up there. Locally the prop client stays the source, as before.
   const agents = useAgentIndex(remoteHost ? hostClient : routerClient);
   // The session's login: while it is signed out, a send the harness refused
-  // for auth offers Sign in (docs/AUTH-SIGNIN-DESIGN.md).
-  const { auth, refetch: refetchAuth } = useSessionAuth(routerClient, sessionId);
+  // for auth offers Sign in (docs/AUTH-SIGNIN-DESIGN.md). A remote
+  // session's login is its host's, heard on that peer's lane.
+  const { auth, refetch: refetchAuth } = useSessionAuth(
+    routerClient,
+    sessionId,
+    remoteHost ? host?.name : undefined,
+  );
   // The login being signed in to: held as it was at Sign in so the dialog's
   // command doesn't change under it.
-  const [signingIn, setSigningIn] = useState<SessionAuth & { login: NonNullable<SessionAuth["login"]> }>();
+  const [signingIn, setSigningIn] = useState<SessionAuth>();
+  const signingInProvider = signingIn ? providerLabel(signingIn.provider) : "";
+  const signInDone = useCallback(() => {
+    setSigningIn(undefined);
+    refetchAuth();
+    setCommandToast({ tone: "ok", message: `Signed in to ${signingInProvider}` });
+  }, [refetchAuth, signingInProvider]);
+  // Closing reads the login again: the host may have said it's signed in.
+  const closeSignIn = useCallback(() => {
+    setSigningIn(undefined);
+    refetchAuth();
+  }, [refetchAuth]);
   const checkoutBranch = useCheckoutBranch(routerClient, session);
   // The reveal's reading pace in words per minute (Native by default).
   const wordsPerMinute = streamPaceToWpm(useStreamSpeed(routerClient));
@@ -1456,7 +1473,10 @@ export function ConversationTab({
     [routerClient, sessionId],
   );
   const allPermissionRequests = useMemo(() => [...permissionRequests.values()], [permissionRequests]);
-  const signInProvider = auth?.signed_out && auth.login ? providerLabel(auth.provider) : undefined;
+  // A sign-in runs headless on the session's host (sign_in), or its login
+  // command in a terminal here; a remote session without the first shows
+  // its host's command instead.
+  const signInProvider = auth?.signed_out && (auth.sign_in || auth.login) ? providerLabel(auth.provider) : undefined;
   const chatSignIn = useMemo(
     () => (signInProvider ? { provider: signInProvider, onSignIn: chatCallbacks.signIn } : undefined),
     [signInProvider, chatCallbacks],
@@ -1711,7 +1731,7 @@ export function ConversationTab({
       ),
     retry: (text) => void retrySend(text),
     signIn: () => {
-      if (auth?.login) setSigningIn({ ...auth, login: auth.login });
+      if (auth?.sign_in || auth?.login) setSigningIn(auth);
     },
   };
   // "Send updates only": wakes a sleeping session within the request, as a
@@ -2176,20 +2196,34 @@ export function ConversationTab({
             onCancel={() => setStopConfirm(undefined)}
           />
 
-          {signingIn && (
-            <SignInDialog
-              auth={signingIn}
-              provider={providerLabel(signingIn.provider)}
-              routerClient={routerClient}
-              shellHost={shellHost}
-              onSignedIn={() => {
-                setSigningIn(undefined);
-                refetchAuth();
-                setCommandToast({ tone: "ok", message: `Signed in to ${providerLabel(signingIn.provider)}` });
-              }}
-              onClose={() => setSigningIn(undefined)}
-            />
-          )}
+          {signingIn &&
+            (remoteHost && !signingIn.sign_in && signingIn.login ? (
+              // No headless sign-in: its login is on the host, so say so,
+              // with the host's command.
+              <RemoteSignInDialog
+                auth={{ ...signingIn, login: signingIn.login }}
+                provider={providerLabel(signingIn.provider)}
+                host={host?.name ?? "the other device"}
+                signedIn={auth?.account === signingIn.account && !auth.signed_out}
+                onSignedIn={() => {
+                  setSigningIn(undefined);
+                  setCommandToast({ tone: "ok", message: `Signed in to ${providerLabel(signingIn.provider)}` });
+                }}
+                onClose={() => setSigningIn(undefined)}
+              />
+            ) : (
+              <SignInDialog
+                auth={signingIn}
+                sessionId={sessionId}
+                provider={providerLabel(signingIn.provider)}
+                host={remoteHost ? (host?.name ?? "the other device") : undefined}
+                routerClient={routerClient}
+                shellHost={shellHost}
+                signedIn={auth?.account === signingIn.account && !auth.signed_out}
+                onSignedIn={signInDone}
+                onClose={closeSignIn}
+              />
+            ))}
 
           {dockView && (
             <ActivityDock

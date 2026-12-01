@@ -251,6 +251,13 @@ describe("activity for the mesh network", () => {
     expect(hiddenActivity(env("device.level_uncapped", { name: "spark", level: "control", had_capability: false }))).toBe(true);
     expect(hiddenActivity(env("device.level_uncapped", { name: "spark", level: "admin", capability: "control", had_capability: true }))).toBe(false);
   });
+  it("words a device's sign-in to a session's login, start and end, never its URL", () => {
+    const signIn = (state: string) => ({ ...env("session.device_sign_in", { provider: "claude-code", state }), actor: "device:thinkpad/ABCD-EFGH" });
+    expect(text(signIn("starting"))).toBe("thinkpad started signing in to a session's login here");
+    expect(text(signIn("signed_in"))).toBe("thinkpad signed a session's login in here");
+    expect(text(signIn("timed_out"))).toBe("thinkpad tried to sign a session's login in here; it timed out");
+    expect(text(signIn("cancelled"))).toBe("thinkpad stopped signing in to a session's login here");
+  });
   it("hides discovery probes and the setup window's minute renewals", () => {
     expect(hiddenActivity(env("device.discovered", { kind: "probe" }))).toBe(true);
     expect(hiddenActivity(env("device.discoverable", { renew: true }))).toBe(true);

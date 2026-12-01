@@ -2,7 +2,7 @@ import type { RouterClient, SessionEventSource } from "./client";
 import { EVENTS_BATCH_LIMIT } from "./eventPages";
 import { isLiveDelegate } from "./delegateLive";
 import type { GitStateRevalidate, RequestOptions, SessionReposAnswer } from "./client";
-import { abortError, checkLinkSessionIds, CommitRefusedError, MoveRefusedError, RouterValidationError } from "./client";
+import { abortError, checkLinkSessionIds, CommitRefusedError, MoveRefusedError, RouterValidationError, SignInRefusedError } from "./client";
 import { FakeEventSource } from "./testFakeEventSource";
 import type {
   GitStatePart,
@@ -77,6 +77,8 @@ import type {
   Retro,
   Session,
   SessionAuth,
+  SignIn,
+  SignInForwardRequest,
   SessionDefaults,
   DirCompletion,
   SessionReport,
@@ -1281,6 +1283,64 @@ export class FakeRouterClient implements RouterClient {
     for (const [id, auth] of this.sessionAuth) {
       if (auth.account === account) this.sessionAuth.set(id, { ...auth, signed_out: false });
     }
+  }
+
+  /**
+   * Headless sign-ins: startSignIn answers `signInStart` (or throws
+   * `signInStartError`); tests move it along with updateSignIn, which wakes
+   * a getSignIn waiting past its version (the Router's long-poll).
+   */
+  signInStart?: SignIn;
+  signInStartError?: Error;
+  pasteSignInError?: Error;
+  signInForwardError?: Error;
+  readonly signInStarts: string[] = [];
+  readonly signInPastes: { id: string; code: string }[] = [];
+  readonly signInCancels: string[] = [];
+  readonly signInForwards: SignInForwardRequest[] = [];
+  private readonly signIns = new Map<string, SignIn>();
+  private signInWaiters: (() => void)[] = [];
+
+  updateSignIn(next: SignIn): void {
+    this.signIns.set(next.id, structuredClone(next));
+    const waiters = this.signInWaiters;
+    this.signInWaiters = [];
+    for (const w of waiters) w();
+  }
+
+  async startSignIn(sessionId: string): Promise<SignIn> {
+    this.signInStarts.push(sessionId);
+    if (this.signInStartError) throw this.signInStartError;
+    if (!this.signInStart) throw new Error("router request failed: 404 not found");
+    this.signIns.set(this.signInStart.id, structuredClone(this.signInStart));
+    return structuredClone(this.signInStart);
+  }
+
+  async getSignIn(_sessionId: string, signInId: string, after: number, signal?: AbortSignal): Promise<SignIn> {
+    for (;;) {
+      if (signal?.aborted) throw abortError();
+      const cur = this.signIns.get(signInId);
+      if (!cur) throw new SignInRefusedError(404, "sign_in_not_found", "no such sign-in");
+      if (cur.version > after) return structuredClone(cur);
+      await new Promise<void>((resolve) => {
+        this.signInWaiters.push(resolve);
+        signal?.addEventListener("abort", () => resolve(), { once: true });
+      });
+    }
+  }
+
+  async pasteSignInCode(_sessionId: string, signInId: string, code: string): Promise<void> {
+    if (this.pasteSignInError) throw this.pasteSignInError;
+    this.signInPastes.push({ id: signInId, code });
+  }
+
+  async cancelSignIn(_sessionId: string, signInId: string): Promise<void> {
+    this.signInCancels.push(signInId);
+  }
+
+  async openSignInForward(req: SignInForwardRequest): Promise<void> {
+    this.signInForwards.push(req);
+    if (this.signInForwardError) throw this.signInForwardError;
   }
 
   /**

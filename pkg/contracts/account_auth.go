@@ -48,7 +48,9 @@ type AccountAuthChangedPayload struct {
 
 // SessionAuth is the Router's GET /sessions/{id}/auth: the session's login
 // and whether it is signed out, plus the command that signs it back in when
-// the provider has one (provider.Authenticator).
+// the provider has one (provider.Authenticator), and whether it signs in
+// headless from any device instead (provider.SignInFlow,
+// docs/SIGNIN-ANYWHERE-DESIGN.md: POST /sessions/{id}/auth/sign-in).
 type SessionAuth struct {
 	Provider   string        `json:"provider"`
 	Account    string        `json:"account"`
@@ -56,6 +58,7 @@ type SessionAuth struct {
 	FailedAt   time.Time     `json:"failed_at,omitzero"`
 	SignedInAt time.Time     `json:"signed_in_at,omitzero"`
 	Login      *LoginCommand `json:"login,omitempty"`
+	SignIn     bool          `json:"sign_in,omitempty"`
 }
 
 // LoginCommand mirrors provider.LoginCommand: Argv[0] is an absolute path;

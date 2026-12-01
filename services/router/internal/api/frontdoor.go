@@ -78,11 +78,14 @@ func NewHandler(opts Options, door func(classify func(r *http.Request) string) *
 	if allowed == nil {
 		allowed = func(string) bool { return false }
 	}
+	self := &selfHandler{}
+	opts.self = self
 	mux := NewMux(opts)
 	var inner http.Handler = mux
 	if layer != nil && layer.Wrap != nil {
 		inner = layer.Wrap(mux)
 	}
+	self.h = inner
 	classify := Classify(mux, layer)
 	// no-store outside the layer, so its own answers (/peers/...) get it too.
 	return door(classify).Wrap(withCORS(allowed, withNoStore(classify, inner)))

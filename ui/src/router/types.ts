@@ -624,6 +624,43 @@ export interface SessionAuth {
   signed_in_at?: string; // RFC3339
   /** How to sign back in, when the provider knows: argv[0] is an absolute path; env holds "K=V" overrides. */
   login?: { argv: string[]; env: string[] };
+  /** The provider's login runs headless on the session's host and finishes in a browser anywhere (docs/SIGNIN-ANYWHERE-DESIGN.md). */
+  sign_in?: boolean;
+}
+
+/** Where a headless sign-in is (services/router/internal/signin). */
+export type SignInState = "starting" | "waiting" | "finishing" | "signed_in" | "failed" | "timed_out" | "cancelled";
+
+/** One thing a sign-in asks of the user (provider.Prompt). */
+export interface SignInPrompt {
+  kind: "open_url" | "show_code" | "ask_code";
+  url?: string;
+  code?: string;
+  /** An open_url whose redirect comes back to the CLI's listener on the session's host. */
+  loopback?: { port: number; path: string };
+}
+
+/** A headless sign-in, as its starter reads it (GET /sessions/{id}/auth/sign-in/{sid}). */
+export interface SignIn {
+  id: string;
+  session_id: string;
+  provider: string;
+  account: string;
+  state: SignInState;
+  version: number;
+  prompts: SignInPrompt[];
+  reason?: string;
+  expires_at: string; // RFC3339
+  /** The flow takes a pasted code (POST .../code). */
+  paste: boolean;
+}
+
+/** POST /sign-in-forwards: this device listens for a remote sign-in's loopback. */
+export interface SignInForwardRequest {
+  session_id: string;
+  sign_in_id: string;
+  port: number;
+  path: string;
 }
 
 // payload of the global "account.auth_changed" Envelope: a login's

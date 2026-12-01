@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { FakeRouterClient } from "../../router/fixtures";
 import type { SessionAuth } from "../../router/types";
 import { makeFakeShellHost } from "../ShellDock/fakeShellHost";
+import { RemoteSignInDialog } from "./RemoteSignInDialog";
 import { SignInDialog } from "./SignInDialog";
 
 const auth: SessionAuth & { login: NonNullable<SessionAuth["login"]> } = {
@@ -20,6 +21,7 @@ function setup(withHost = true) {
   const view = render(
     <SignInDialog
       auth={auth}
+      sessionId="ses_1"
       provider="Claude Code"
       routerClient={client}
       shellHost={withHost ? fake.host : undefined}
@@ -88,5 +90,38 @@ describe("SignInDialog", () => {
     expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe("RemoteSignInDialog", () => {
+  function setupRemote(signedIn = false) {
+    const onSignedIn = vi.fn();
+    const onClose = vi.fn();
+    const props = { auth, provider: "Claude Code", host: "thinkpad", onSignedIn, onClose };
+    const view = render(<RemoteSignInDialog {...props} signedIn={signedIn} />);
+    return { onSignedIn, onClose, rerender: (next: boolean) => view.rerender(<RemoteSignInDialog {...props} signedIn={next} />) };
+  }
+
+  it("says the login is on the host and shows the host's command, with no terminal", () => {
+    const { onClose } = setupRemote();
+    expect(screen.getByRole("heading", { name: "Sign in to Claude Code on thinkpad" })).toBeTruthy();
+    expect(
+      screen.getByText(
+        "This session runs on thinkpad. Its Claude Code login is on that device, so sign in there, then press Retry here.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("Command to run on thinkpad:")).toBeTruthy();
+    expect(screen.getByText("CLAUDE_CONFIG_DIR=/Users/me/.claude-work /usr/local/bin/claude auth login")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("closes as signed in when the host's login flips", () => {
+    const { onSignedIn, rerender } = setupRemote();
+    expect(onSignedIn).not.toHaveBeenCalled();
+    rerender(true);
+    expect(onSignedIn).toHaveBeenCalledOnce();
   });
 });

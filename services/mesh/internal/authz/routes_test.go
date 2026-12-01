@@ -76,6 +76,13 @@ func TestClassify(t *testing.T) {
 		{"POST", "/sessions/ses_1/trust", "POST /sessions/{id}/trust", Control},
 		{"POST", "/sessions/ses_1/land", "POST /sessions/{id}/land", Control},
 		{"DELETE", "/sessions/ses_1", "DELETE /sessions/{id}", Control},
+		{"POST", "/sessions/ses_1/auth/sign-in", "POST /sessions/{id}/auth/sign-in", Chat},
+		{"GET", "/sessions/ses_1/auth/sign-in/abc?after=3", "GET /sessions/{id}/auth/sign-in/{sid}", Chat},
+		{"POST", "/sessions/ses_1/auth/sign-in/abc/callback", "POST /sessions/{id}/auth/sign-in/{sid}/callback", Chat},
+		{"DELETE", "/sessions/ses_1/auth/sign-in/abc", "DELETE /sessions/{id}/auth/sign-in/{sid}", Chat},
+		// Marking a login signed in stays the host's own.
+		{"POST", "/accounts/signed-in", "POST /accounts/signed-in", Deny},
+		{"POST", "/sign-in-forwards", "POST /sign-in-forwards", Deny},
 		{"PUT", "/config", "PUT /config", Deny},
 		{"GET", "/credentials", "GET /credentials", Deny},
 		// The live-only bus: a viewer reads the log head for a session here;
@@ -184,8 +191,13 @@ func TestLevelsReach(t *testing.T) {
 	}
 	wantChat := []string{
 		"DELETE /sessions/{id}/attachments/{aid}",
+		"DELETE /sessions/{id}/auth/sign-in/{sid}",
 		"DELETE /sessions/{id}/queue/{qid}",
+		"GET /sessions/{id}/auth/sign-in/{sid}",
 		"POST /sessions/{id}/attachments",
+		"POST /sessions/{id}/auth/sign-in",
+		"POST /sessions/{id}/auth/sign-in/{sid}/callback",
+		"POST /sessions/{id}/auth/sign-in/{sid}/code",
 		"POST /sessions/{id}/compact",
 		"POST /sessions/{id}/interrupt",
 		"POST /sessions/{id}/messages",

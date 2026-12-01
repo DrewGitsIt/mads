@@ -137,6 +137,10 @@ type Manager struct {
 	self selfCache
 	// reloadMu serializes Reload.
 	reloadMu sync.Mutex
+	// reloaded is closed (and replaced) by every Reload: a peer lane
+	// rechecks its peer is still the one it follows (lanes.go). Nil until
+	// first asked for.
+	reloaded chan struct{}
 	// removed names devices removed everywhere, by fingerprint, so a
 	// retry (the device gone here) still names it.
 	removed map[string]string
@@ -435,7 +439,21 @@ func (m *Manager) Reload(ctx context.Context) error {
 		}
 	}
 	m.dropConns(next, paired)
+	if m.reloaded != nil {
+		close(m.reloaded)
+		m.reloaded = nil
+	}
 	return nil
+}
+
+// reloads is closed by the next Reload (lanes.go).
+func (m *Manager) reloads() <-chan struct{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.reloaded == nil {
+		m.reloaded = make(chan struct{})
+	}
+	return m.reloaded
 }
 
 // HasPeers reports whether any peer is registered; with none, the HTTP

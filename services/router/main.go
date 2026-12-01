@@ -51,6 +51,7 @@ import (
 	"github.com/drewkidwell/mads/services/router/internal/mesh"
 	"github.com/drewkidwell/mads/services/router/internal/modelcatalog"
 	"github.com/drewkidwell/mads/services/router/internal/runlogs"
+	"github.com/drewkidwell/mads/services/router/internal/signin"
 	"github.com/drewkidwell/mads/services/router/internal/static"
 	"github.com/drewkidwell/mads/services/router/internal/supervisor"
 	"github.com/drewkidwell/mads/services/router/internal/synthwatch"
@@ -149,7 +150,10 @@ const envTestProviders = "MADS_TEST_PROVIDERS"
 // testProviders the fake one too. Last hand-registration site of its kind:
 // W7.9's providers/load collapses these blocks into descriptor loading —
 // new providers go there, not here.
-func buildProviderRegistry(madsHome string, testProviders bool) (*provider.Registry, error) {
+//
+// fakeSignInCLI, when set, gives the fake provider a headless sign-in run
+// by that stand-in (providers/fake/signincli): the e2e harness's.
+func buildProviderRegistry(madsHome string, testProviders bool, fakeSignInCLI string) (*provider.Registry, error) {
 	providers := provider.NewRegistry()
 	if err := providers.Register(claudecode.New(claudecode.Config{})); err != nil {
 		return nil, fmt.Errorf("register claudecode provider: %w", err)
@@ -174,10 +178,14 @@ func buildProviderRegistry(madsHome string, testProviders bool) (*provider.Regis
 	// -provider fake writes to — the two are always separate Fake
 	// instances (different processes), so an announced OneShot ref's
 	// history is otherwise invisible here (pipeline_turns.go's turnsFor).
-	if err := providers.Register(fake.New(
+	fakeOpts := []fake.Option{
 		fake.WithTranscriptDir(filepath.Join(madsHome, "fake-transcripts")),
 		fake.WithBackgroundDir(filepath.Join(madsHome, "fake-background")),
-	)); err != nil {
+	}
+	if fakeSignInCLI != "" {
+		fakeOpts = append(fakeOpts, fake.WithSignInCLI(fakeSignInCLI))
+	}
+	if err := providers.Register(fake.New(fakeOpts...)); err != nil {
 		return nil, fmt.Errorf("register fake provider: %w", err)
 	}
 	return providers, nil
@@ -200,7 +208,7 @@ func (f frontDoor) door(classify func(r *http.Request) string) *localauth.Door {
 	return api.NewDoor(classify, f.tokens, f.scoped)
 }
 
-func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runner, providers *provider.Registry, creds *credstore.Store, pf preflight.Checker, vaultRefs *vault.RefStore, vaultSources []vault.Source, staticHandler http.Handler, registry *registryclient.Client, runsDir string, attachmentStore *attachments.Store, fastModelFlagBaseURL string, models *modelcatalog.Catalog, routerURL string, ident identity, guard *localguard.Guard, repoState *repostate.Service, gitState *gitstate.Service, auth frontDoor, meshMgr *mesh.Manager) http.Handler {
+func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runner, providers *provider.Registry, creds *credstore.Store, pf preflight.Checker, vaultRefs *vault.RefStore, vaultSources []vault.Source, staticHandler http.Handler, registry *registryclient.Client, runsDir string, attachmentStore *attachments.Store, fastModelFlagBaseURL string, models *modelcatalog.Catalog, routerURL string, ident identity, guard *localguard.Guard, repoState *repostate.Service, gitState *gitstate.Service, auth frontDoor, meshMgr *mesh.Manager, signIns *signin.Runner) http.Handler {
 	var devices http.Handler
 	if meshMgr != nil {
 		devices = meshMgr.Devices()
@@ -233,6 +241,7 @@ func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runne
 		Home:                 filepath.Dir(runsDir),
 		Tokens:               auth.tokens,
 		Scoped:               auth.scoped,
+		SignIns:              signIns,
 	}, auth.door, meshLayer(meshMgr)))
 }
 
@@ -329,6 +338,7 @@ func main() {
 	madsHome := flag.String("mads-home", defaultMadsHome(), "local state root for credentials (env MADS_HOME)")
 	registryURL := flag.String("registry-url", "", "remote registry base URL (empty: unset — install/update/publish return a clear error)")
 	insecureNoAuth := flag.Bool("insecure-no-auth", false, "serve without the install token; refused unless this is a go test build")
+	fakeSignInCLI := flag.String("fake-sign-in-cli", "", "give the fake provider a headless sign-in run by this stand-in CLI (providers/fake/signincli): the e2e harness's; never a real login")
 	meshAllowLoopback := flag.Bool("mesh-allow-loopback", false, "let mesh peers at 127.0.0.1 be dialled: the e2e harness's stand-in devices; refused unless this is a go test build or one built with -tags mesh_loopback")
 	fakeNetworks := flag.String("fake-networks", "", "with -mesh-allow-loopback: a JSON file of the networks (meshnet.Network, loopback addresses only) this device is on, read every time, instead of its interfaces")
 	localAPISocket := flag.String("localapi-socket", "", "tailscaled LocalAPI socket, for finding devices on the tailnet, Tailscale vouching and the sign-in prompt; default: found as tailscale's own CLI finds it (on macOS, the Tailscale app's port and token)")
@@ -390,7 +400,7 @@ func main() {
 		log.Printf("router: this device is %s", deviceID.Fingerprint().Short())
 	}
 
-	providers, err := buildProviderRegistry(*madsHome, os.Getenv(envTestProviders) == "1")
+	providers, err := buildProviderRegistry(*madsHome, os.Getenv(envTestProviders) == "1", *fakeSignInCLI)
 	if err != nil {
 		log.Fatalf("router: %v", err)
 	}
@@ -513,9 +523,12 @@ func main() {
 	// Every request's context derives from reqCtx, cancelled at shutdown:
 	// srv.Shutdown alone never ends a long-lived stream (/events, a proxied
 	// child /output), so the drain would otherwise always run its full grace.
+	// Sign-ins run their provider's CLI headless (docs/SIGNIN-ANYWHERE-
+	// DESIGN.md); each one's browser helper lives under run/signin.
+	signIns := api.NewSignIns(data, filepath.Join(*madsHome, "run", "signin"))
 	reqCtx, reqCancel := context.WithCancel(context.Background())
 	defer reqCancel()
-	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return reqCtx }, Handler: newMux(data, sup, jobs, providers, creds, pf, vaultRefs, vaultSources, static.New(*uiDist), reg, filepath.Join(*madsHome, "runs"), attachmentStore, *fastmodelBaseURL, models, "http://"+*addr, newIdentity(*uiDist), guard, repoState, gitState, auth, meshMgr)}
+	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return reqCtx }, Handler: newMux(data, sup, jobs, providers, creds, pf, vaultRefs, vaultSources, static.New(*uiDist), reg, filepath.Join(*madsHome, "runs"), attachmentStore, *fastmodelBaseURL, models, "http://"+*addr, newIdentity(*uiDist), guard, repoState, gitState, auth, meshMgr, signIns)}
 
 	// The first SIGINT/SIGTERM starts shutdown; later ones are logged, never
 	// fatal. Restoring the default action instead (what NotifyContext's stop
@@ -559,6 +572,8 @@ func main() {
 	signalWatcher := digestwatch.NewSignalWatcher(data, jobs)
 	go signalWatcher.Run(ctx)
 
+	go api.FollowSignInGrants(ctx, data, signIns)
+
 	mergeWatcher := digestwatch.NewMergeWatcher(data, jobs)
 	go mergeWatcher.Run(ctx)
 
@@ -596,6 +611,8 @@ func main() {
 		// Service is still up, then end whatever streams are left.
 		httpDone := make(chan error, 1)
 		go func() { httpDone <- srv.Shutdown(shutdownCtx) }()
+		// No sign-in outlives the Router: their CLIs are killed.
+		signIns.Close(shutdownCtx)
 		sup.Shutdown(shutdownCtx)
 		reqCancel()
 		if err := <-httpDone; err != nil {

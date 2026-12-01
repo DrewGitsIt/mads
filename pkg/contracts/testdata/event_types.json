@@ -92,6 +92,7 @@
   "device.pairing_abandoned",
   "mesh.listening",
   "session.device_message",
+  "session.device_sign_in",
   "link.created",
   "link.updated",
   "link.deleted",

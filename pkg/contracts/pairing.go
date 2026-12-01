@@ -427,6 +427,16 @@ type DeviceMessage struct {
 	Queued bool `json:"queued,omitempty"`
 }
 
+// DeviceSignIn is session.device_sign_in's payload: a paired device
+// started, or ended, signing this host's login for the session back in
+// (docs/SIGNIN-ANYWHERE-DESIGN.md). Never the sign-in's URLs or codes.
+type DeviceSignIn struct {
+	Provider string `json:"provider"`
+	// State is "starting" when it began, else how it ended: signed_in,
+	// failed, timed_out or cancelled.
+	State string `json:"state"`
+}
+
 // DeviceLastUsed is one device actor's newest event: GET /devices/last-used
 // on the Data Service.
 type DeviceLastUsed struct {

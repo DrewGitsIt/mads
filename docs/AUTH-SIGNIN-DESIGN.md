@@ -137,8 +137,24 @@ its dependency install.
 - `SignInDialog`: a `TerminalView` over a bridge on the shell host's new `run` request (a
   command pty: argv and env, never listed among the dock's shells, never kept alive after
   exit).
+  Since signin-forward, only for a provider without a headless sign-in
+  (`SessionAuth.sign_in`, docs/SIGNIN-ANYWHERE-DESIGN.md); claude-code and codex sign in
+  headless on the session's host.
 - Failed-attempt lines read "failed at 10:42". The message's own hover stamp sat on the
   same row and made two times look like one (Drew's screenshot, 2026-10-22).
+
+### Remote sessions (mesh)
+
+A session on another device (docs/MESH-MODE-DESIGN.md) runs on its host's login, and
+`POST /accounts/signed-in` is Deny over the mesh. Today its Sign in opens
+`RemoteSignInDialog`: "Sign in to {provider} on {host}", a line saying the login is on
+that device (sign in there, then Retry here), and the host's command to copy. No
+terminal runs here and nothing is marked signed in from here. `useSessionAuth` hears
+`account.auth_changed` on the host's peer lane (`subscribeToEvents({ peer })`, reading
+after `peerEventsReady`), so a sign-in done on the host closes the dialog with the usual
+"Signed in to {provider}" toast. For claude-code and codex this dialog is replaced by
+the headless sign-in (docs/SIGNIN-ANYWHERE-DESIGN.md), the same dialog locally and
+remotely; it stays for a provider without one (hermes).
 
 ## Known edges
 
