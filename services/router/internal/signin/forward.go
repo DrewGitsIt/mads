@@ -94,6 +94,10 @@ type forward struct {
 func (f *forward) close() {
 	f.once.Do(func() {
 		f.stop()
+		// Shutdown, not Close: a reply being written is finished first.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = f.srv.Shutdown(ctx)
+		cancel()
 		_ = f.srv.Close()
 		for _, ln := range f.lns {
 			_ = ln.Close()
@@ -194,19 +198,23 @@ func hasLoopback(prompts []provider.Prompt, port int, path string) bool {
 	return false
 }
 
-// handler takes exactly one GET of the forward's path (from a page on this
-// device's loopback) and answers it with the host CLI's own answer.
-// Anything else is 404 and changes nothing.
+// handler takes exactly one GET of the forward's path carrying a code and
+// a state (from a page on this device's loopback) and answers it with the
+// host CLI's answer, made safe to serve from localhost. Anything else is 404
+// and changes nothing.
 func (fs *Forwards) handler(f *forward, base string, port int) http.Handler {
 	hosts := map[string]bool{
 		"localhost:" + strconv.Itoa(port): true, "127.0.0.1:" + strconv.Itoa(port): true, "[::1]:" + strconv.Itoa(port): true,
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
 		if r.Method != http.MethodGet || r.URL.Path != f.req.Path || !hosts[r.Host] ||
-			len(r.URL.RawQuery) > MaxCallbackQuery || !f.used.CompareAndSwap(false, true) {
+			len(r.URL.RawQuery) > MaxCallbackQuery || q.Get("code") == "" || q.Get("state") == "" ||
+			!f.used.CompareAndSwap(false, true) {
 			http.NotFound(w, r)
 			return
 		}
+		// After this answer is written: closing gracefully lets it finish.
 		defer func() { go f.close() }()
 		status, body, err := fs.relay(r.Context(), http.MethodPost, base+"/callback", map[string]any{
 			"port": f.req.Port, "path": f.req.Path, "query": r.URL.RawQuery,
@@ -217,20 +225,22 @@ func (fs *Forwards) handler(f *forward, base string, port int) http.Handler {
 		} else if err == nil {
 			err = fmt.Errorf("the host answered %d", status)
 		}
+		h := w.Header()
+		h.Set("Cache-Control", "no-store")
+		// Whatever the host's CLI answered is served from this device's
+		// localhost: as inert text, never as a page that could script it.
+		h.Set("Content-Type", "text/plain; charset=utf-8")
+		h.Set("Content-Security-Policy", "sandbox")
+		h.Set("X-Content-Type-Options", "nosniff")
 		if err != nil || ans.Status < 100 || ans.Status > 599 {
 			log.Printf("signin: forward to %s: %v", f.req.SessionID, err)
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = io.WriteString(w, "mads couldn't hand this sign-in to the device it runs on. Go back to mads and paste the code instead.\n")
 			return
 		}
-		if ans.Location != "" {
-			w.Header().Set("Location", ans.Location)
+		if ans.Status >= 300 && ans.Status < 400 && ans.Location != "" {
+			h.Set("Location", ans.Location)
 		}
-		if ans.ContentType != "" {
-			w.Header().Set("Content-Type", ans.ContentType)
-		}
-		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(ans.Status)
 		_, _ = io.WriteString(w, ans.Body)
 	})

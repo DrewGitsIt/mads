@@ -215,6 +215,8 @@ func writeSignInError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "sign_in_ended", "error": err.Error()})
 	case errors.Is(err, signin.ErrClosed):
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "sign_in_unavailable", "error": err.Error()})
+	case errors.Is(err, signin.ErrNoAnswer):
+		writeJSON(w, http.StatusBadGateway, map[string]string{"code": "no_answer", "error": err.Error()})
 	default:
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 	}

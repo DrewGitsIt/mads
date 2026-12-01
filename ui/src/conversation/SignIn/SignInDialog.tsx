@@ -92,6 +92,9 @@ function FlowSignIn({ sessionId, provider, host, routerClient, signedIn, onSigne
   const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<SignIn>();
   const viewRef = useRef<SignIn>(undefined);
+  // The sign-in this dialog still follows; cleared when it closes or tries
+  // again, so a late answer (the forward's) acts on nothing.
+  const activeRef = useRef<string>(undefined);
   const [startError, setStartError] = useState<string>();
   // The user chose to paste, or the forward couldn't listen.
   const [pasteMode, setPasteMode] = useState(false);
@@ -119,8 +122,10 @@ function FlowSignIn({ sessionId, provider, host, routerClient, signedIn, onSigne
     setPageOpened(false);
     setCode("");
     setCodeError(undefined);
+    activeRef.current = undefined;
     const show = (v: SignIn) => {
       viewRef.current = v;
+      activeRef.current = v.id;
       setView(v);
     };
     const timer = setTimeout(() => live && setLate(true), ASK_CODE_AFTER_MS);
@@ -160,6 +165,7 @@ function FlowSignIn({ sessionId, provider, host, routerClient, signedIn, onSigne
     })();
     return () => {
       live = false;
+      activeRef.current = undefined;
       ac.abort();
       clearTimeout(timer);
       const v = viewRef.current;
@@ -181,7 +187,13 @@ function FlowSignIn({ sessionId, provider, host, routerClient, signedIn, onSigne
   const showCode = prompts.find((p) => p.kind === "show_code");
   const ask = view?.paste ? prompts.find((p) => p.kind === "ask_code") : undefined;
   const plain = prompts.find((p) => p.kind === "open_url" && !p.loopback);
-  const asking = !!ask && (pasteMode || forward === "failed" || (late && !loopback));
+  const asking = !!ask && (pasteMode || forward === "failed");
+
+  // 5 s and still no loopback URL: the code it is, for good. A loopback URL
+  // that turns up later neither hides the field nor opens another tab.
+  useEffect(() => {
+    if (late && ask && !loopback && !pasteMode) setPasteMode(true);
+  }, [late, ask, loopback, pasteMode]);
 
   // A loopback URL opens once; a remote session's only once this device
   // listens for where it redirects.
@@ -194,8 +206,12 @@ function FlowSignIn({ sessionId, provider, host, routerClient, signedIn, onSigne
     }
     setForward("opening");
     const { port, path } = loopback.loopback;
-    routerClient.openSignInForward({ session_id: sessionId, sign_in_id: view.id, port, path }).then(
+    const id = view.id;
+    routerClient.openSignInForward({ session_id: sessionId, sign_in_id: id, port, path }).then(
       () => {
+        // Closed, retried or over while the forward was set up: no browser.
+        const cur = viewRef.current;
+        if (activeRef.current !== id || !cur || ENDED.has(cur.state) || cur.state === "signed_in") return;
         setForward("open");
         openURL(loopback.url!);
       },

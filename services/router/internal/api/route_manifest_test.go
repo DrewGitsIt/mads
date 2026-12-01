@@ -28,6 +28,8 @@ var routeManifest = []struct {
 	{"GET", "/sessions/abc/auth/sign-in/s1?after=2", "GET /sessions/{id}/auth/sign-in/{sid}"},
 	{"POST", "/sessions/abc/auth/sign-in/s1/code", "POST /sessions/{id}/auth/sign-in/{sid}/code"},
 	{"DELETE", "/sessions/abc/auth/sign-in/s1", "DELETE /sessions/{id}/auth/sign-in/{sid}"},
+	// Not client.ts's: a viewer Router's own sign-in forward calls it.
+	{"POST", "/sessions/abc/auth/sign-in/s1/callback", "POST /sessions/{id}/auth/sign-in/{sid}/callback"},
 	{"POST", "/sign-in-forwards", "POST /sign-in-forwards"},
 	{"POST", "/sessions/abc/bounce", "POST /sessions/{id}/bounce"},
 	{"POST", "/sessions/abc/trust", "POST /sessions/{id}/trust"},

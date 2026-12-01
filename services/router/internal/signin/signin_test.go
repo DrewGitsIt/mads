@@ -616,3 +616,84 @@ func TestPromptsStayOutOfTheLogs(t *testing.T) {
 type writerFunc func(p []byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// A callback the CLI doesn't answer says so without the URL: its query is
+// the code and state.
+func TestAFailedCallbackKeepsItsQueryOut(t *testing.T) {
+	var buf bytes.Buffer
+	var mu sync.Mutex
+	log.SetOutput(writerFunc(func(p []byte) (int, error) { mu.Lock(); defer mu.Unlock(); return buf.Write(p) }))
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	h := newHarness(t, nil)
+	flow := claudeFlow(t)
+	// A CLI that names a loopback and never listens there.
+	port := freePort(t)
+	u := "https://claude.example/oauth/authorize?redirect_uri=" + url.QueryEscape("http://localhost:"+strconv.Itoa(port)+"/callback") + "&state=abc"
+	flow.Argv = []string{"/bin/sh", "-c", `"$BROWSER" "$0"; sleep 30`, u}
+	v := h.until(t, h.start(t, claudeAccount, flow, thisDevice), thisDevice, waitingWith(1))
+	_, err := h.r.Callback(context.Background(), v.ID, "ses_1", thisDevice, port, "/callback", "code=SECRETCODE&state=SECRETSTATE")
+	if !errors.Is(err, signin.ErrNoAnswer) || strings.Contains(err.Error(), "SECRET") {
+		t.Errorf("err = %v, want ErrNoAnswer without the query", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Contains(buf.String(), "SECRET") {
+		t.Errorf("log carries the query:\n%s", buf.String())
+	}
+}
+
+// A device's start and end reach Record in that order, even when it ends
+// at once.
+func TestRecordsInOrder(t *testing.T) {
+	for range 20 {
+		recorded := make(chan signin.View, 4)
+		h := newHarness(t, func(o *signin.Options) {
+			o.Record = func(_ context.Context, v signin.View) { recorded <- v }
+		})
+		v := h.start(t, claudeAccount, claudeFlow(t), thinkpad)
+		if err := h.r.Cancel(v.ID, "ses_1", thinkpad); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []signin.State{signin.Starting, signin.Cancelled} {
+			select {
+			case got := <-recorded:
+				if got.State != want {
+					t.Fatalf("recorded %s, want %s", got.State, want)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("no %s recorded", want)
+			}
+		}
+	}
+}
+
+// What a Router stopped hard left under the helpers' dir is swept at start.
+func TestLeftoverHelpersAreSwept(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "signin")
+	old := filepath.Join(dir, "0123456789abcdef0123456789abcdef")
+	if err := os.MkdirAll(filepath.Join(old, "bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	signin.New(signin.Options{Dir: dir})
+	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("leftover helper dir: %v", err)
+	}
+}
+
+// Exit 0 takes whatever the CLI left running in its group with it.
+func TestExitKillsWhatTheCLILeft(t *testing.T) {
+	h := newHarness(t, nil)
+	flow := claudeFlow(t)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	flow.Argv = []string{"/bin/sh", "-c", `sleep 60 & echo $! > "$0"; exit 0`, pidFile}
+	v := h.until(t, h.start(t, claudeAccount, flow, thisDevice), thisDevice, ended)
+	if v.State != signin.SignedIn {
+		t.Fatalf("ended %+v", v)
+	}
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	gone(t, pid)
+}

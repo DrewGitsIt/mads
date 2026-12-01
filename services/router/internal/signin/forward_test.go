@@ -28,9 +28,11 @@ const (
 type hostSide struct {
 	port  int
 	state signin.State
-	ended chan struct{}
-	mu    sync.Mutex
-	calls []map[string]any
+	// answer is the CLI's answer to a callback; nil is a 302.
+	answer *signin.CallbackAnswer
+	ended  chan struct{}
+	mu     sync.Mutex
+	calls  []map[string]any
 }
 
 func newHostSide(t *testing.T) *hostSide {
@@ -64,7 +66,11 @@ func (h *hostSide) relay(ctx context.Context, method, path string, body any) (in
 		h.mu.Lock()
 		h.calls = append(h.calls, m)
 		h.mu.Unlock()
-		ans, _ := json.Marshal(signin.CallbackAnswer{Status: 302, Location: "https://claude.example/success", ContentType: "text/html", Body: "<p>ok</p>"})
+		a := signin.CallbackAnswer{Status: 302, Location: "https://claude.example/success", ContentType: "text/html", Body: "<p>ok</p>"}
+		if h.answer != nil {
+			a = *h.answer
+		}
+		ans, _ := json.Marshal(a)
 		return 200, ans, nil
 	}
 	return 404, []byte(`{"code":"sign_in_not_found"}`), nil
@@ -152,7 +158,9 @@ func TestForwardOnBothLoopbacks(t *testing.T) {
 				t.Errorf("forward = %+v", f)
 			}
 			code, hdr, body := get(t, "GET", fmt.Sprintf("http://%s:%d/callback?code=c1&state=s1", host, h.port))
-			if code != 302 || hdr.Get("Location") != "https://claude.example/success" || hdr.Get("Content-Type") != "text/html" || body != "<p>ok</p>" {
+			// The CLI's answer, served as inert text from this localhost.
+			if code != 302 || hdr.Get("Location") != "https://claude.example/success" || hdr.Get("Content-Type") != "text/plain; charset=utf-8" ||
+				hdr.Get("Content-Security-Policy") != "sandbox" || hdr.Get("X-Content-Type-Options") != "nosniff" || body != "<p>ok</p>" {
 				t.Fatalf("browser got %d %v %q", code, hdr, body)
 			}
 			calls := h.callbacks()
@@ -176,16 +184,21 @@ func TestForwardTakesOneMatchingGET(t *testing.T) {
 		{"GET", base + "/"},
 		{"GET", base + "/favicon.ico"},
 		{"GET", base + "/callback/x?code=1"},
-		{"POST", base + "/callback?code=1"},
-		{"HEAD", base + "/callback?code=1"},
-		{"GET", base + "/callback?code=" + strings.Repeat("a", signin.MaxCallbackQuery)},
+		{"POST", base + "/callback?code=1&state=s"},
+		{"HEAD", base + "/callback?code=1&state=s"},
+		{"GET", base + "/callback?code=" + strings.Repeat("a", signin.MaxCallbackQuery) + "&state=s"},
+		// Not a redirect carrying both: a stray hit doesn't use it up.
+		{"GET", base + "/callback"},
+		{"GET", base + "/callback?code=1"},
+		{"GET", base + "/callback?state=s"},
+		{"GET", base + "/callback?error=access_denied&state=s"},
 	} {
 		if code, _, _ := get(t, c.method, c.url); code != 404 {
 			t.Errorf("%s %.60s = %d, want 404", c.method, c.url, code)
 		}
 	}
 	// A page on another name (DNS rebinding) is no browser redirect.
-	req, _ := http.NewRequest("GET", base+"/callback?code=1", nil)
+	req, _ := http.NewRequest("GET", base+"/callback?code=1&state=s", nil)
 	req.Host = "evil.example"
 	if resp, err := noRedirects().Do(req); err != nil || resp.StatusCode != 404 {
 		t.Errorf("another Host = %v %v", resp, err)
@@ -272,6 +285,24 @@ func TestForwardOnlyForTheSignInsLoopback(t *testing.T) {
 	h.state = signin.Finishing
 	if _, err := fs.Open(context.Background(), signin.ForwardRequest{SessionID: fwdSession, SignInID: fwdSignIn, Port: h.port, Path: "/callback"}); !errors.As(err, &nl) {
 		t.Errorf("a sign-in not waiting: %v", err)
+	}
+	closed(t, fmt.Sprintf("127.0.0.1:%d", h.port))
+}
+
+// A Location rides only on a redirect, and a large answer reaches the
+// browser whole though the forward closes right after it.
+func TestForwardAnswerIsWholeAndInert(t *testing.T) {
+	h := newHostSide(t)
+	big := strings.Repeat("0123456789abcdef", 4<<10) // 64 KiB, the runner's cap
+	h.answer = &signin.CallbackAnswer{Status: 200, Location: "https://evil.example/", ContentType: "text/html", Body: big}
+	fs := signin.NewForwards(h.relay, 0)
+	openForward(t, fs, h)
+	code, hdr, body := get(t, "GET", fmt.Sprintf("http://127.0.0.1:%d/callback?code=c&state=s", h.port))
+	if code != 200 || hdr.Get("Location") != "" || hdr.Get("Content-Type") != "text/plain; charset=utf-8" || hdr.Get("Content-Security-Policy") != "sandbox" {
+		t.Errorf("browser got %d %v", code, hdr)
+	}
+	if body != big {
+		t.Errorf("body: %d bytes, want %d", len(body), len(big))
 	}
 	closed(t, fmt.Sprintf("127.0.0.1:%d", h.port))
 }

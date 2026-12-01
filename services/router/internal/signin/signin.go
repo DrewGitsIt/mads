@@ -24,6 +24,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,6 +33,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/drewkidwell/mads/pkg/localauth"
 	"github.com/drewkidwell/mads/providers/provider"
 )
 
@@ -98,6 +100,8 @@ var (
 	ErrBadCode = errors.New("that doesn't look like the code the page shows")
 	// ErrEnded is a code or callback for a sign-in that is over.
 	ErrEnded = errors.New("this sign-in has ended")
+	// ErrNoAnswer is a callback the CLI's listener didn't answer.
+	ErrNoAnswer = errors.New("the sign-in command didn't answer")
 	// ErrClosed is a start after the Router began stopping.
 	ErrClosed = errors.New("sign-in is shutting down")
 )
@@ -189,6 +193,15 @@ func New(opts Options) *Runner {
 	if opts.LongPoll <= 0 {
 		opts.LongPoll = DefaultLongPoll
 	}
+	// A Router that stopped hard (or crashed) left its sign-ins' helpers:
+	// their CLIs died with it, so nothing uses them.
+	if opts.Dir != "" {
+		if entries, err := os.ReadDir(opts.Dir); err == nil {
+			for _, e := range entries {
+				_ = os.RemoveAll(filepath.Join(opts.Dir, e.Name()))
+			}
+		}
+	}
 	return &Runner{opts: opts, byID: map[string]*signIn{}, live: map[string]*signIn{}}
 }
 
@@ -198,6 +211,7 @@ type signIn struct {
 	flow                             provider.SignIn
 	expires                          time.Time
 	recordCtx                        context.Context
+	records                          chan View // nil: nothing recorded
 	dir                              string
 	cmd                              *exec.Cmd
 	stdin                            io.WriteCloser
@@ -262,7 +276,14 @@ func (r *Runner) Start(req Request) (View, error) {
 		starter: req.Starter, flow: req.Flow, recordCtx: context.WithoutCancel(ctx),
 		expires: time.Now().Add(r.opts.Deadline), state: Starting, version: 1, changed: make(chan struct{}),
 	}
+	if r.opts.Record != nil && req.Starter.Device != "" {
+		s.records = make(chan View, 4)
+		go r.recorder(s)
+	}
 	if err := r.spawnLocked(s); err != nil {
+		if s.records != nil {
+			close(s.records)
+		}
 		s.cleanup()
 		return View{}, err
 	}
@@ -346,7 +367,8 @@ func (r *Runner) spawnLocked(s *signIn) error {
 	env = append(env, "BROWSER="+helper, "PATH="+binDir+string(os.PathListSeparator)+path)
 
 	cmd := exec.Command(s.flow.Argv[0], s.flow.Argv[1:]...)
-	cmd.Env = env
+	// Never the install or a scoped token, as every agent spawn.
+	cmd.Env = localauth.ScrubEnv(env)
 	cmd.Dir = s.dir
 	// Its own process group: a cancel kills whatever it started too.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -384,6 +406,9 @@ func (r *Runner) spawnLocked(s *signIn) error {
 	go func() {
 		defer r.wg.Done()
 		err := cmd.Wait()
+		// Whatever the CLI left running in its group (a browser helper, a
+		// child of its own) goes with it, however it exited.
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		// The last lines (a failure's reason) are read before the exit is;
 		// a child it left holding the pipes doesn't hold the sign-in up.
 		done := make(chan struct{})
@@ -555,21 +580,40 @@ func (r *Runner) endLocked(s *signIn, state State, reason string) {
 		delete(r.live, s.account)
 	}
 	if !s.exited && s.cmd != nil && s.cmd.Process != nil {
-		// The group's leader isn't reaped yet (exited is set first), so
-		// its pid is still the group's id.
+		// Its whole process group. exited is set only after the leader is
+		// reaped, so the leader may be gone by now; its pid is still the
+		// group's id while anything it started lives (a pid isn't reused
+		// while its group has members), and otherwise there's no one left
+		// to kill.
 		_ = syscall.Kill(-s.cmd.Process.Pid, syscall.SIGKILL)
 	}
 	log.Printf("signin: %s sign-in %s: %s", s.provider, s.id[:8], state)
 	r.record(s)
 }
 
+// record queues s as it is now for Options.Record. A device's sign-in has
+// one goroutine handing them over in order, so the activity log never
+// shows its end before its start.
 func (r *Runner) record(s *signIn) {
-	if r.opts.Record == nil || s.starter.Device == "" {
+	if s.records == nil {
 		return
 	}
 	v := s.view()
 	v.Prompts = nil
-	go r.opts.Record(s.recordCtx, v)
+	select {
+	case s.records <- v:
+	default: // a start and an end at most; never blocks the runner
+	}
+}
+
+// recorder hands s's records to Options.Record, in order, until its end.
+func (r *Runner) recorder(s *signIn) {
+	for v := range s.records {
+		r.opts.Record(s.recordCtx, v)
+		if v.State.Ended() {
+			return
+		}
+	}
 }
 
 // cleanup removes the helper once the CLI is gone.
@@ -761,7 +805,14 @@ func (r *Runner) Callback(ctx context.Context, id, sessionID string, st Starter,
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return CallbackAnswer{}, fmt.Errorf("signin: the sign-in command didn't answer: %w", err)
+		// The URL carries the code and state: neither the answer nor the
+		// log gets it, only what went wrong.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		log.Printf("signin: %s sign-in %s: callback: %v", s.provider, s.id[:8], err)
+		return CallbackAnswer{}, ErrNoAnswer
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxCallbackBody))

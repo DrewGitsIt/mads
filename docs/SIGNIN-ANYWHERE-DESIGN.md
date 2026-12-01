@@ -209,8 +209,8 @@ A provider without `SignInFlow` on a remote session keeps C's notice.
 - **e2e (two stacks):** the fake provider gains a `SignInFlow` backed by the fake CLI;
   the full journey on a local and on a remote session (sign in, forward, toast), the
   paste fallback with the port held, cancel, and a second device getting 404.
-- **Manual, once per CLI version:** a real sign-in from the Mac on a pop-os session, done
-  by Drew.
+- **Manual, once per CLI version:** a real sign-in from one device on another device's
+  session, done by Drew.
 
 ## Settled in review (Drew, 2026-12-01)
 
@@ -267,3 +267,12 @@ Where the build differs from, or settles what, the design above left open:
   `fake:default`. The e2e suite's two stacks share one loopback, where the host CLI holds
   the port, so a `mesh_loopback` build reads `MADS_TEST_SIGNIN_FORWARD_SHIFT` to move the
   viewer's listener off it; a production build has no such knob.
+- **Hardening (review round):** the forward takes its one request only when it carries
+  both `code` and `state` (a stray hit doesn't use it up), and serves the host CLI's answer
+  as inert text (`text/plain`, `Content-Security-Policy: sandbox`, `nosniff`, `Location`
+  only on a 3xx), closing gracefully so a large answer arrives whole. The CLI's
+  environment is scrubbed of mads tokens; whatever it leaves in its process group is
+  killed when it exits; a Router's start sweeps leftover helper dirs; a device's start
+  and end are recorded in order. A callback the CLI doesn't answer is 502 `no_answer`,
+  never the URL (it holds the code and state). The dialog's paste fallback, once shown,
+  stays; a forward set up after the dialog closed never opens the browser.

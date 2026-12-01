@@ -158,6 +158,26 @@ describe("SignInDialog, headless", () => {
     await act(async () => vi.advanceTimersByTime(ASK_CODE_AFTER_MS));
     expect(await screen.findByRole("textbox", { name: "Code" })).toBeTruthy();
     expect(opened).toEqual([manualURL]);
+    // A loopback URL turning up now changes nothing: the field stays, no
+    // second tab.
+    step({ state: "waiting", version: 3, prompts: claudePrompts });
+    await act(async () => vi.advanceTimersByTime(100));
+    expect(screen.getByRole("textbox", { name: "Code" })).toBeTruthy();
+    expect(opened).toEqual([manualURL]);
+  });
+
+  it("closed while the forward is set up: the browser never opens", async () => {
+    const { client, step, view } = setup({ host: "thinkpad" });
+    await waitFor(() => expect(client.signInStarts).toHaveLength(1));
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    vi.spyOn(client, "openSignInForward").mockImplementation(async () => held);
+    step({ state: "waiting", version: 2, prompts: claudePrompts });
+    expect(await screen.findByText("Getting ready…")).toBeTruthy();
+    view.unmount();
+    expect(client.signInCancels).toEqual(["si1"]);
+    await act(async () => release());
+    expect(opened).toEqual([]);
   });
 
   it("a device code: Copy code copies it and opens the page once", async () => {
