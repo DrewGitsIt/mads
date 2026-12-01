@@ -140,6 +140,18 @@ its dependency install.
 - Failed-attempt lines read "failed at 10:42". The message's own hover stamp sat on the
   same row and made two times look like one (Drew's screenshot, 2026-10-22).
 
+### Remote sessions (mesh)
+
+A session on another device (docs/MESH-MODE-DESIGN.md) runs on its host's login, and
+`POST /accounts/signed-in` is Deny over the mesh. Today its Sign in opens
+`RemoteSignInDialog`: "Sign in to {provider} on {host}", a line saying the login is on
+that device (sign in there, then Retry here), and the host's command to copy. No
+terminal runs here and nothing is marked signed in from here. `useSessionAuth` hears
+`account.auth_changed` on the host's peer lane (`subscribeToEvents({ peer })`, reading
+after `peerEventsReady`), so a sign-in done on the host closes the dialog with the usual
+"Signed in to {provider}" toast. A forwarded sign-in (the login run on the host from
+here) is being designed and will replace this dialog.
+
 ## Known edges
 
 - **Router and Electron on different machines:** the login runs in the window's machine,

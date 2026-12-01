@@ -85,6 +85,7 @@ import { QueuedMessages } from "./Composer/QueuedMessages";
 import { matches } from "../platform/hotkeys";
 import { canOpenFiles, getLinkOpener } from "../platform/links";
 import { ProvisioningStrip } from "./ProvisioningStrip";
+import { RemoteSignInDialog } from "./SignIn/RemoteSignInDialog";
 import { SignInDialog } from "./SignIn/SignInDialog";
 import { useSessionAuth } from "./SignIn/useSessionAuth";
 import { providerLabel } from "../features/settings/providerBehaviors";
@@ -270,8 +271,13 @@ export function ConversationTab({
   // up there. Locally the prop client stays the source, as before.
   const agents = useAgentIndex(remoteHost ? hostClient : routerClient);
   // The session's login: while it is signed out, a send the harness refused
-  // for auth offers Sign in (docs/AUTH-SIGNIN-DESIGN.md).
-  const { auth, refetch: refetchAuth } = useSessionAuth(routerClient, sessionId);
+  // for auth offers Sign in (docs/AUTH-SIGNIN-DESIGN.md). A remote
+  // session's login is its host's, heard on that peer's lane.
+  const { auth, refetch: refetchAuth } = useSessionAuth(
+    routerClient,
+    sessionId,
+    remoteHost ? host?.name : undefined,
+  );
   // The login being signed in to: held as it was at Sign in so the dialog's
   // command doesn't change under it.
   const [signingIn, setSigningIn] = useState<SessionAuth & { login: NonNullable<SessionAuth["login"]> }>();
@@ -2172,20 +2178,34 @@ export function ConversationTab({
             onCancel={() => setStopConfirm(undefined)}
           />
 
-          {signingIn && (
-            <SignInDialog
-              auth={signingIn}
-              provider={providerLabel(signingIn.provider)}
-              routerClient={routerClient}
-              shellHost={shellHost}
-              onSignedIn={() => {
-                setSigningIn(undefined);
-                refetchAuth();
-                setCommandToast({ tone: "ok", message: `Signed in to ${providerLabel(signingIn.provider)}` });
-              }}
-              onClose={() => setSigningIn(undefined)}
-            />
-          )}
+          {signingIn &&
+            (remoteHost ? (
+              // Its login is on the host: say so, with the host's command.
+              <RemoteSignInDialog
+                auth={signingIn}
+                provider={providerLabel(signingIn.provider)}
+                host={host?.name ?? "the other device"}
+                signedIn={auth?.account === signingIn.account && !auth.signed_out}
+                onSignedIn={() => {
+                  setSigningIn(undefined);
+                  setCommandToast({ tone: "ok", message: `Signed in to ${providerLabel(signingIn.provider)}` });
+                }}
+                onClose={() => setSigningIn(undefined)}
+              />
+            ) : (
+              <SignInDialog
+                auth={signingIn}
+                provider={providerLabel(signingIn.provider)}
+                routerClient={routerClient}
+                shellHost={shellHost}
+                onSignedIn={() => {
+                  setSigningIn(undefined);
+                  refetchAuth();
+                  setCommandToast({ tone: "ok", message: `Signed in to ${providerLabel(signingIn.provider)}` });
+                }}
+                onClose={() => setSigningIn(undefined)}
+              />
+            ))}
 
           {dockView && (
             <ActivityDock

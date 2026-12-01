@@ -112,7 +112,7 @@ export function SignInDialog({ auth, provider, routerClient, shellHost, onSigned
 }
 
 /** The login command on one line with a Copy button. */
-function CopyCommand({ command }: { command: string }) {
+export function CopyCommand({ command }: { command: string }) {
   const [copied, setCopied] = useState(false);
 
   function copyCommand() {
