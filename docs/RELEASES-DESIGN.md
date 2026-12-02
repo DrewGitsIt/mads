@@ -3,8 +3,8 @@
 **Status:** R0 (CI green, 891f4da3), R1 (version stamping and reporting),
 R2a (the Go release pipeline: tarballs, manifest, signing, workflow), R2b
 (Linux AppImage and deb, shell bootstrap) and R3a (install layout) built; the
-rest is the agreed design. R2b's pieces have each been checked, but the
-packaged app has not been launched yet (see its "Not verified").
+rest is the agreed design. The packaged AppImage was launched end to end on
+2026-12-02 (see R2b's "Launch test").
 **Date:** 2026-12-01.
 **Driver:** Drew.
 **Builds on:** `docs/REBUILD-SPEC.md` §14 (installation and updates),
@@ -487,12 +487,21 @@ update checks in the app (R4), the signed `latest-linux.yml` (below).
   rarer case. If R4 wants electron-updater anyway, wait for v27 and sign in
   `sign-publish`.
 
-Not verified: the packaged app has not been started (no display in the
-build environment), so the shell bootstrap against a real `mads up`, the
-shell host forking from inside `app.asar`, node-pty's load from
-`app.asar.unpacked`, and the AppImage on a host without FUSE 2 are untested.
-Not built for arm64 locally; the CI matrix does it. The deb was inspected, not
-installed. The `desktopName` / WM_CLASS association electron-builder warns
+Launch test (2026-12-02, x64 AppImage, fresh `HOME`/`MADS_HOME`, Router and
+Data on 27473/27474, driven over Chrome DevTools): the shell installed the
+bundled services and switched `current`, `mads up` started all three, the
+window loaded the Router's UI and showed the first-run wizard, an
+authenticated `/version` call worked, a terminal ran from the packed
+node-pty (starting in `$HOME`), and closing the window stopped every
+service and the AppImage mount. It found two bugs, both fixed: the asar
+lacked the shell host's `@xterm/headless` and `@xterm/addon-serialize`
+(`scripts/check-app-modules.mjs` now fails the build on any module main
+needs but the asar lacks), and production UI builds called
+`localhost:17373` instead of their own origin.
+
+Not verified: the AppImage on a host without FUSE 2; the arm64 package
+running (CI builds it); the deb installed (it was inspected only).
+The `desktopName` / WM_CLASS association electron-builder warns
 about is not set.
 
 ### R3: installer and dev-layout adoption
