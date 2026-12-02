@@ -16,6 +16,17 @@ export interface DeviceSigilProps {
 const isPalette = (p: string | undefined): p is PaletteName => !!p && Object.hasOwn(palettes, p);
 
 /**
+ * A device's colour and the ink drawn on it: its palette's accent and
+ * accent-ink in this window's light or dark, or neutral for a palette this
+ * build doesn't know (a newer device's), or none.
+ */
+export function useDeviceColours(palette: string | undefined): { fill: string; ink: string } {
+  const theme = useAppliedTheme();
+  const tokens = isPalette(palette) ? palettes[palette][theme] : undefined;
+  return { fill: tokens?.accent ?? "var(--text3)", ink: tokens?.accentInk ?? "var(--bg0)" };
+}
+
+/**
  * Another device's mark (docs/MESH-MODE-DESIGN.md, "Device identity"): its
  * pattern from its key, its colour that device's own palette accent in this
  * window's light or dark. A palette this build doesn't know (a newer
@@ -23,10 +34,7 @@ const isPalette = (p: string | undefined): p is PaletteName => !!p && Object.has
  * the device's name in words (a tooltip, a label).
  */
 export function DeviceSigil({ fingerprint, palette, stale, size = 14 }: DeviceSigilProps) {
-  const theme = useAppliedTheme();
-  const tokens = isPalette(palette) ? palettes[palette][theme] : undefined;
-  const fill = tokens?.accent ?? "var(--text3)";
-  const ink = tokens?.accentInk ?? "var(--bg0)";
+  const { fill, ink } = useDeviceColours(palette);
   const pad = size * 0.12;
   const cell = (size - pad * 2) / SIGIL_GRID;
   const cells = sigilCells(fingerprint);
