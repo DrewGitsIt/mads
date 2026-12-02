@@ -1,6 +1,6 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { refreshPeers, resetMeshForTests } from "../../../router/mesh";
+import { refreshPeers, resetMeshForTests, setMeshScope } from "../../../router/mesh";
 import type { PeerStatus, Session } from "../../../router/types";
 import { palettes } from "../../../tokens/palettes";
 import { SessionRail } from "./SessionRail";
@@ -69,6 +69,27 @@ describe("SessionRail device marks", () => {
     // This device's sessions carry no sigil.
     expect(card("local one").querySelector("[data-rail-host]")).toBeNull();
     expect(card("local one").querySelector('[aria-label="claude-code"]')).toBeTruthy();
+  });
+
+  it("dims every other card while a device is picked out from the key", async () => {
+    render(
+      <SessionRail
+        sessions={[
+          session({ id: "r", name: "remote one", host: { name: "tower", self: false, peer_id: "per_tower", reachable: true } }),
+          session({ id: "l", name: "local one", host: { name: "mac", self: true, reachable: true } }),
+        ]}
+        openTaskCounts={{}}
+      />,
+    );
+    await act(() => refreshPeers());
+    act(() => setMeshScope("all"));
+    const key = screen.getByRole("button", { name: "tower: 1 session. Show only these" });
+    const dimmed = () => ["remote one", "local one"].filter((n) => /spotDim/.test(card(n).className));
+    expect(dimmed()).toEqual([]);
+    fireEvent.mouseEnter(key);
+    expect(dimmed()).toEqual(["local one"]);
+    fireEvent.mouseLeave(key.parentElement!);
+    expect(dimmed()).toEqual([]);
   });
 
   it("fades the sigil and says so when the device isn't answering", async () => {

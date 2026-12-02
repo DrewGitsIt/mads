@@ -268,6 +268,7 @@ export function SessionRail({
   const { isUnseen, markSeen } = useUnseenSessions(sessions, selectedId, sessionsLoaded);
   const now = useRelativeNow();
   const [filter, setFilter] = useState<RailFilter>("all");
+  const [spotDevice, setSpotDevice] = useState<string>();
   const [doneOpen, setDoneOpen] = useDoneOpen();
   const [doneShowAll, setDoneShowAll] = useState(false);
   const [drag, setDrag] = useState<DragState>();
@@ -395,6 +396,14 @@ export function SessionRail({
   const doneLeaving = [...leavingDone.values()].filter((fromDone) => fromDone).length;
   // While a query is live there is one list: every hit is a result —
   // including the ones checked off, which is the whole point of going looking.
+  // Cards in the list by the other device they're on: the device key's
+  // counts (DeviceScopeBar). This device's aren't keyed: no mark means here.
+  const deviceCounts: Record<string, number> = {};
+  for (const row of visible) {
+    for (const s of [row.session, ...railDescendants(row)]) {
+      if (s.host && !s.host.self) deviceCounts[s.host.name] = (deviceCounts[s.host.name] ?? 0) + 1;
+    }
+  }
   const listRows = searching ? visible : active;
   const doneRows = searching ? [] : doneOrder(done, (row) => row.session);
   const shownDone = doneShowAll ? doneRows : doneRows.slice(0, DONE_PREVIEW);
@@ -564,6 +573,7 @@ export function SessionRail({
     onJump: jumpTo,
     labelContext,
     routerClient,
+    spotDevice,
     showDelegates,
     delegateFadeMs,
     selectedDelegate,
@@ -643,7 +653,7 @@ export function SessionRail({
           </button>
         ))}
       </div>
-      <DeviceScopeBar />
+      <DeviceScopeBar counts={deviceCounts} onSpot={setSpotDevice} />
       <div className={styles.list} data-rail-list="active">
         {listRows.map((row) =>
           canReorder ? (
@@ -781,6 +791,8 @@ interface RailRowContext {
   onJump: (id: string) => void;
   labelContext: RailLabelContext;
   routerClient: RouterClient;
+  /** The device picked out from the device key, or none (SessionRow's spotDevice). */
+  spotDevice?: string;
   showDelegates: boolean;
   delegateFadeMs?: number;
   selectedDelegate?: SelectedDelegate;
@@ -882,6 +894,7 @@ function RailRowGroup({
     <>
       <SessionRow
         session={row.session}
+        spotDevice={ctx.spotDevice}
         openTaskBreakdown={ctx.openTaskCounts[row.session.id] ?? EMPTY_OPEN_TASK_BREAKDOWN}
         agentState={ctx.agentStates[row.session.id] ?? EMPTY_AGENT_STATE}
         shell={ctx.shellBySession.get(row.session.id)}
@@ -953,6 +966,7 @@ function NestedSessionRow({ row, ctx }: { row: RailRow; ctx: RailRowContext }) {
   return (
     <SessionRow
       session={sub}
+      spotDevice={ctx.spotDevice}
       openTaskBreakdown={ctx.openTaskCounts[sub.id] ?? EMPTY_OPEN_TASK_BREAKDOWN}
       agentState={ctx.agentStates[sub.id] ?? EMPTY_AGENT_STATE}
       shell={ctx.shellBySession.get(sub.id)}
@@ -1074,8 +1088,14 @@ function SessionRow({
   onPickForLinks,
   onOpenLinks,
   labelContext = EMPTY_LABEL_CONTEXT,
+  spotDevice: spot,
 }: {
   session: Session;
+  /**
+   * The device picked out from the device key (hover or focus), or none:
+   * while it's set, a card not on it dims, this device's included.
+   */
+  spotDevice?: string;
   openTaskBreakdown: OpenTaskBreakdown;
   agentState: SessionAgentState;
   /** This session's live dock shell, hidden or visible; absent on a plain card. */
@@ -1310,6 +1330,7 @@ function SessionRow({
         linkEdit?.blocked ? styles.linkBlocked : "",
         grip?.dragging ? styles.dragging : "",
         session.host && !session.host.reachable ? styles.hostUnreachable : "",
+        spot !== undefined && (session.host?.self !== false || session.host.name !== spot) ? styles.spotDim : "",
       ]
         .filter(Boolean)
         .join(" ")}

@@ -640,7 +640,8 @@ test.describe("mesh mode", () => {
       // barrier) loads, with a note that nothing live will follow.
       await expect(page.getByText("you said hello-from-peer")).toBeVisible();
       await expect(page.locator('[data-live-updates="unavailable"]')).toContainText("Live updates unavailable from peerbox");
-      await expect(page.locator("[data-devices-down]")).toHaveText("peerbox needs update", { timeout: 15_000 });
+      // On All devices the trouble is on the device's key entry (a warning dot, the state in its label).
+      await expect(page.locator('[data-device-key="peerbox"]')).toHaveAttribute("data-devices-down", "peerbox needs update", { timeout: 15_000 });
       await expect(page.getByText("Restart mads (scripts/app.sh --restart)")).toHaveCount(0);
       // This device's bus still delivers: a session created here shows up.
       const here = await createSession(viewer.routerURL, { name: `still live ${Date.now()}`, provider: "fake" });
