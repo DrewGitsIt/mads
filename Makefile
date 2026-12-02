@@ -11,7 +11,7 @@ endif
 GO_LDFLAGS   := -X github.com/drewkidwell/mads/pkg/buildinfo.version=$(MADS_VERSION)
 
 .PHONY: build test lint check tidy ui-deps app e2e-smoke ui-smoke ui-perf perf-tools-test release-gate check-migrations
-.PHONY: release-dry-run
+.PHONY: release-dry-run app-linux
 .PHONY: services ui mads data router session pipeline mesh install-local
 
 build: ui-deps
@@ -214,6 +214,17 @@ release-dry-run:
 	if go run ./tools/release verify -keys "$$d/pub.pem" "$$d/tampered.json" "$$d/out/manifest.json.sig"; then \
 		echo "release-dry-run: a tampered manifest VERIFIED" >&2; exit 1; \
 	else echo "release-dry-run: tampered manifest correctly rejected"; fi
+
+# The Linux AppImage and deb for this machine's arch (R2b), around a services
+# tarball built here. Packages land in dist/app-out. Needs ui/node_modules
+# (make ui-deps), a clean tree (the version is stamped from git) and a C++
+# toolchain for node-pty. The gate is skipped, as in release-dry-run.
+app-linux:
+	@set -eu; \
+	d="$$(mktemp -d)"; trap 'rm -rf "$$d"' EXIT; \
+	MADS_RELEASE_ALLOW_UNTAGGED=1 sh scripts/build-release.sh --skip-gate -o "$$d"; \
+	arch="$$(go env GOARCH)"; \
+	sh scripts/build-app.sh -s "$$(ls "$$d"/mads-services_*_linux_"$$arch".tar.gz)"
 
 # Data-store migrations must number above latest main's and never share a
 # version — see scripts/check-migrations.sh.

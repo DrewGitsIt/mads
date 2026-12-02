@@ -1,0 +1,68 @@
+#!/bin/sh
+# build-app.sh packages the Electron app for Linux (docs/RELEASES-DESIGN.md,
+# R2b): an AppImage and a deb around one services tarball.
+#
+#   sh scripts/build-app.sh -s mads-services_<v>_linux_<arch>.tar.gz [-o OUTDIR]
+#
+# The tarball (from scripts/build-release.sh) is extracted to
+# dist/app-services, which electron-builder copies into the app's resources
+# as services/. The packages are written to OUTDIR (default dist/app-out) as
+# mads-app_<v>_linux_<arch>.{AppImage,deb}, where tools/release manifest
+# finds them.
+#
+# Builds natively only: node-pty is rebuilt for Electron's ABI on this
+# machine, so the tarball's arch must be this machine's. Needs
+# ui/node_modules (npm --prefix ui ci) and a C++ toolchain for node-pty.
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+cd "$ROOT"
+
+log() { printf 'build-app: %s\n' "$*" >&2; }
+die() { log "$*"; exit 1; }
+
+OUT="$ROOT/dist/app-out"
+TARBALL=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -s) [ $# -ge 2 ] || die "-s needs a file"; TARBALL="$2"; shift 2 ;;
+        -o) [ $# -ge 2 ] || die "-o needs a directory"; OUT="$2"; shift 2 ;;
+        *) die "usage: build-app.sh -s SERVICES.tar.gz [-o OUTDIR]" ;;
+    esac
+done
+[ -f "$TARBALL" ] || die "need -s mads-services_<v>_linux_<arch>.tar.gz"
+
+base="$(basename "$TARBALL")"
+case "$base" in
+    mads-services_*_linux_amd64.tar.gz) arch=amd64; flag=--x64; host=x86_64 ;;
+    mads-services_*_linux_arm64.tar.gz) arch=arm64; flag=--arm64; host=aarch64 ;;
+    *) die "$base is not a linux services tarball (amd64 or arm64)" ;;
+esac
+case "$(uname -m)" in "$host") ;; *) false ;; esac \
+    || die "$base is for $arch but this machine is $(uname -m); the app builds natively"
+[ -d ui/node_modules ] || die "ui/node_modules missing (npm --prefix ui ci)"
+
+version="${base#mads-services_}"
+version="${version%_linux_"$arch".tar.gz}"
+
+mkdir -p "$OUT"
+OUT="$(CDPATH= cd -- "$OUT" && pwd)"
+
+STAGE="$ROOT/dist/app-services"
+rm -rf "$STAGE" "$ROOT/dist/app"
+mkdir -p "$STAGE"
+tar -xzf "$TARBALL" -C "$STAGE"
+[ -x "$STAGE/bin/mads" ] && [ -f "$STAGE/VERSION.json" ] || die "$base does not hold bin/mads and VERSION.json"
+
+log "packaging $version ($arch)"
+# The tag's v goes: electron-builder wants plain semver for the package version.
+MADS_APP_ARCH="$arch" npm --prefix ui run dist:linux -- "$flag" "-c.extraMetadata.version=${version#v}"
+
+rm -f "$OUT"/mads-app_*
+for ext in AppImage deb; do
+    f="$ROOT/dist/app/mads-app_${version#v}_linux_${arch}.$ext"
+    [ -f "$f" ] || die "electron-builder did not write $f"
+    cp "$f" "$OUT/mads-app_${version}_linux_${arch}.$ext"
+done
+log "wrote $OUT"
+ls -l "$OUT" >&2

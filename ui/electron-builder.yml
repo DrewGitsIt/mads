@@ -1,0 +1,75 @@
+# electron-builder config for the mads app (docs/RELEASES-DESIGN.md, R2b).
+# Run through scripts/build-app.sh, which stages the services, sets the
+# version and the arch name below, and calls `npm run dist:linux`.
+appId: com.drewgitsit.mads
+productName: mads
+copyright: mads
+
+directories:
+  output: ../dist/app
+
+# The renderer is not packaged: the window loads the UI from the Router, and
+# the Router serves the copy in services/ui. Main imports nothing from
+# node_modules but node-pty (the shell host), so every other runtime
+# dependency of the renderer stays out of app.asar.
+files:
+  - package.json
+  - dist-electron/**
+  - assets/icon/mads.png
+  - "!node_modules/**"
+  - node_modules/node-pty/**
+  - "!node_modules/node-pty/{src,deps,third_party,node-addon-api,scripts,typings}/**"
+  - "!node_modules/node-pty/build/{Release/obj,Release/obj.target,Release/.deps,Release/.forge-meta,deps,node_gyp_bins}/**"
+  - "!node_modules/node-pty/build/{Makefile,*.mk,config.gypi,binding.Makefile}"
+  # Linux builds node-pty from source (build/Release); the other platforms'
+  # prebuilds and its own compiled tests are dead weight here.
+  - "!node_modules/node-pty/prebuilds/**"
+  - "!node_modules/node-pty/lib/**/*.test.js"
+  - "!**/*.{map,md,ts}"
+  - "!**/*.d.ts"
+
+# node-pty is native. electron-builder rebuilds it against Electron's ABI
+# (npmRebuild, on by default) on the machine that packages, which is why each
+# arch is built natively. The addon and spawn-helper must live outside the
+# asar: they are dlopen'd and exec'd by path.
+npmRebuild: true
+asar: true
+asarUnpack:
+  - node_modules/node-pty/**
+
+# The services tree the shell installs into ~/.mads/versions on first launch:
+# an extracted mads-services_<v>_linux_<arch>.tar.gz (bin/, ui/,
+# VERSION.json), staged by scripts/build-app.sh.
+extraResources:
+  - from: ../dist/app-services
+    to: services
+
+# One name scheme for both packages, with the arch spelled the way the
+# services tarballs spell it (amd64, arm64); electron-builder would call it
+# x64 in the AppImage and amd64 in the deb. scripts/build-app.sh sets
+# MADS_APP_ARCH.
+artifactName: mads-app_${version}_linux_${env.MADS_APP_ARCH}.${ext}
+
+linux:
+  target:
+    - AppImage
+    - deb
+  category: Development
+  icon: assets/icon/mads.png
+  synopsis: Multi-agent development station
+  description: mads runs coding agents side by side, with a router, shells and a UI that you drive from one window.
+  maintainer: mads <noreply@github.com>
+  executableName: mads
+
+# An AppImage needs FUSE 2 on the host (libfuse2, or libfuse2t64 on Ubuntu
+# 24.04); without it the user can run it with --appimage-extract-and-run.
+appImage: {}
+
+# Depends are electron-builder's defaults for this Electron (gtk3, nss, ...).
+# Its postinst sets chrome-sandbox setuid root, or installs an AppArmor
+# profile where unprivileged user namespaces are restricted.
+deb:
+  # The package.json name is mads-ui, which keeps the user-data directory
+  # where it has always been (main.ts); the package is just "mads".
+  packageName: mads
+  packageCategory: devel

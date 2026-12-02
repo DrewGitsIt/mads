@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -195,8 +196,13 @@ func pack(args []string) error {
 
 var servicesName = regexp.MustCompile(`^mads-services_(.+)_([a-z0-9]+)_([a-z0-9]+)\.tar\.gz$`)
 
+// appName matches the Electron packages (ui/electron-builder.yml's
+// artifactName): mads-app_<v>_linux_<arch>.AppImage or .deb.
+var appName = regexp.MustCompile(`^mads-app_(.+)_([a-z0-9]+)_([a-z0-9]+)\.(?:AppImage|deb)$`)
+
 // manifest builds manifest.json and SHA256SUMS from the services tarballs
-// in -dir.
+// and app packages in -dir. At least one services tarball must be there; the
+// app packages are optional, so a services-only build still works.
 func manifest(args []string) error {
 	f := newFlags("manifest")
 	dir := f.String("dir", "", "release output directory (required)")
@@ -218,29 +224,38 @@ func manifest(args []string) error {
 		}
 		m.Notes = strings.TrimSpace(string(b))
 	}
-	names, err := filepath.Glob(filepath.Join(*dir, "mads-services_*.tar.gz"))
-	if err != nil {
-		return err
-	}
-	sort.Strings(names)
 	var sums strings.Builder
-	for _, p := range names {
-		name := filepath.Base(p)
-		sm := servicesName.FindStringSubmatch(name)
-		if sm == nil || sm[1] != *version {
-			return fmt.Errorf("%s is not a services tarball of %s", name, *version)
-		}
-		sum, size, err := hashFile(p)
+	for _, kind := range []struct {
+		glob string
+		re   *regexp.Regexp
+		kind string
+	}{
+		{"mads-services_*.tar.gz", servicesName, update.KindServices},
+		{"mads-app_*", appName, update.KindApp},
+	} {
+		names, err := filepath.Glob(filepath.Join(*dir, kind.glob))
 		if err != nil {
 			return err
 		}
-		m.Artifacts = append(m.Artifacts, update.Artifact{
-			Kind: update.KindServices, OS: sm[2], Arch: sm[3], Name: name,
-			URL: downloadBase + "/" + *version + "/" + name, SHA256: sum, Size: size,
-		})
-		fmt.Fprintf(&sums, "%s  %s\n", sum, name)
+		sort.Strings(names)
+		for _, p := range names {
+			name := filepath.Base(p)
+			sm := kind.re.FindStringSubmatch(name)
+			if sm == nil || sm[1] != *version {
+				return fmt.Errorf("%s is not a %s file of %s", name, kind.kind, *version)
+			}
+			sum, size, err := hashFile(p)
+			if err != nil {
+				return err
+			}
+			m.Artifacts = append(m.Artifacts, update.Artifact{
+				Kind: kind.kind, OS: sm[2], Arch: sm[3], Name: name,
+				URL: downloadBase + "/" + *version + "/" + name, SHA256: sum, Size: size,
+			})
+			fmt.Fprintf(&sums, "%s  %s\n", sum, name)
+		}
 	}
-	if len(m.Artifacts) == 0 {
+	if !slices.ContainsFunc(m.Artifacts, func(a update.Artifact) bool { return a.Kind == update.KindServices }) {
 		return fmt.Errorf("no mads-services_*.tar.gz in %s", *dir)
 	}
 	b, err := json.MarshalIndent(m, "", "  ")

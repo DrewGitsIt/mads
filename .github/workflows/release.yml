@@ -1,8 +1,10 @@
-# Release pipeline (docs/RELEASES-DESIGN.md, R2a): a v* tag builds the
-# services tarballs and the manifest unsigned, then a second job in the
-# protected `release` environment signs it, attests provenance and opens a
-# draft GitHub Release. Run by hand (workflow_dispatch) it is a dry run: it
-# signs with a throwaway key, skips the attestation and publishes nothing.
+# Release pipeline (docs/RELEASES-DESIGN.md, R2a and R2b): a v* tag builds
+# the services tarballs, packages the Linux app around each (natively, one
+# runner per arch), writes the manifest over all of them unsigned, then a job
+# in the protected `release` environment signs it, attests provenance and
+# opens a draft GitHub Release. Run by hand (workflow_dispatch) it is a dry
+# run: it signs with a throwaway key, skips the attestation and publishes
+# nothing.
 name: release
 
 on:
@@ -40,12 +42,44 @@ jobs:
           path: ${{ runner.temp }}/release/
           if-no-files-found: error
 
-  # A manual run proves the signing path with a key made here and thrown
-  # away. It runs outside the `release` environment, so it needs no approval
-  # and never sees the real key.
-  dry-run:
-    if: github.event_name == 'workflow_dispatch'
+  # The Electron app is native-built per arch (node-pty is rebuilt for
+  # Electron's ABI), around the services tarball of the same arch.
+  app-linux:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: services
+      - run: npm --prefix ui ci
+      - name: Package the app
+        run: |
+          set -eu
+          tarball="$(ls services/mads-services_*_linux_${{ matrix.arch }}.tar.gz)"
+          sh scripts/build-app.sh -s "$tarball" -o "$RUNNER_TEMP/app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/app/
+          if-no-files-found: error
+
+  # The manifest is written here, after every file it lists exists. It stays
+  # unsigned until sign-publish (or the dry run).
+  manifest:
+    needs: [build, app-linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -56,6 +90,42 @@ jobs:
         with:
           name: release
           path: out
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: app-linux-*
+          merge-multiple: true
+          path: out
+      - name: Manifest over the services tarballs and app packages
+        run: |
+          set -eu
+          # build's services-only manifest carries what this one must keep.
+          version="$(jq -r .version out/manifest.json)"
+          mesh_api="$(jq -r .mesh_api out/manifest.json)"
+          jq -r .notes out/manifest.json > "$RUNNER_TEMP/notes.md"
+          go run ./tools/release manifest -dir out -version "$version" -mesh-api "$mesh_api" -notes-file "$RUNNER_TEMP/notes.md"
+          cat out/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-final
+          path: out/
+          if-no-files-found: error
+
+  # A manual run proves the signing path with a key made here and thrown
+  # away. It runs outside the `release` environment, so it needs no approval
+  # and never sees the real key.
+  dry-run:
+    if: github.event_name == 'workflow_dispatch'
+    needs: manifest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-final
+          path: out
       - name: Sign and verify with a throwaway key
         run: |
           openssl genpkey -algorithm ed25519 -out "$RUNNER_TEMP/dry.key"
@@ -65,7 +135,7 @@ jobs:
 
   sign-publish:
     if: github.event_name == 'push'
-    needs: build
+    needs: manifest
     runs-on: ubuntu-latest
     # The signing key is a secret of this environment, which can require
     # approval before the job starts.
@@ -81,7 +151,7 @@ jobs:
           go-version-file: go.mod
       - uses: actions/download-artifact@v4
         with:
-          name: release
+          name: release-final
           path: out
 
       - name: Sign
@@ -94,6 +164,7 @@ jobs:
         with:
           subject-path: |
             out/mads-services_*.tar.gz
+            out/mads-app_*
             out/manifest.json
             out/manifest.json.sig
             out/SHA256SUMS
@@ -110,4 +181,4 @@ jobs:
           pre=""
           case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
           gh release create "$GITHUB_REF_NAME" --draft $pre --verify-tag --title "$GITHUB_REF_NAME" --generate-notes \
-            out/mads-services_*.tar.gz out/manifest.json out/manifest.json.sig out/SHA256SUMS
+            out/mads-services_*.tar.gz out/mads-app_* out/manifest.json out/manifest.json.sig out/SHA256SUMS

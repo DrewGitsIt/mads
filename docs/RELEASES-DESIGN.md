@@ -1,8 +1,10 @@
 # Releases, version stamping, self-update and version checks across the mesh
 
 **Status:** R0 (CI green, 891f4da3), R1 (version stamping and reporting),
-R2a (the Go release pipeline: tarballs, manifest, signing, workflow) and R3a
-(install layout) built; the rest is the agreed design.
+R2a (the Go release pipeline: tarballs, manifest, signing, workflow), R2b
+(Linux AppImage and deb, shell bootstrap) and R3a (install layout) built; the
+rest is the agreed design. R2b's pieces have each been checked, but the
+packaged app has not been launched yet (see its "Not verified").
 **Date:** 2026-12-01.
 **Driver:** Drew.
 **Builds on:** `docs/REBUILD-SPEC.md` §14 (installation and updates),
@@ -406,6 +408,92 @@ and notarization (R2c), the signing key itself.
   dispatch exists.
 - **`make release-dry-run`** does the build, signs with a throwaway key,
   verifies, and shows that a manifest with a changed byte is rejected.
+
+#### As built (R2b)
+
+Linux only: AppImage and deb for amd64 and arm64. Not built: macOS (R2c),
+update checks in the app (R4), the signed `latest-linux.yml` (below).
+
+- **`ui/electron-builder.yml`**, `npm --prefix ui run dist:linux`, driven by
+  **`scripts/build-app.sh -s mads-services_<v>_linux_<arch>.tar.gz [-o OUT]`**.
+  The script extracts the tarball to `dist/app-services/`, which
+  `extraResources` copies to `resources/services/` (bin/, ui/, VERSION.json,
+  executable bits kept), sets the package version from the tarball's, and
+  writes `OUT/mads-app_<v>_linux_<arch>.{AppImage,deb}` (arch spelled amd64 /
+  arm64 like the tarballs; electron-builder would say x64 in one and amd64 in
+  the other). It builds natively only: node-pty is rebuilt for Electron's ABI
+  on the packaging machine, and the script refuses a tarball of another arch.
+  `make app-linux` builds the services tarball for this machine, then the
+  packages, into `dist/app-out/`.
+- **What is in the app:** `dist-electron/`, the icon, and node-pty (its
+  `build/Release/pty.node` is unpacked from the asar, as is the rest of the
+  package). Main imports nothing else from `node_modules`, so the renderer's
+  dependencies are left out; the window loads the UI from the Router, which
+  serves `services/ui`. First local build, amd64, 2026-12-02: AppImage 160 MB,
+  deb 129 MB; `resources/services` is 80 MB of that.
+- **deb:** package name `mads` (the npm name `mads-ui` stays, since it
+  pins the user-data directory), installs to `/opt/mads`, depends on
+  electron-builder's defaults for Electron 44 (gtk3, nss, libnotify4, ...).
+  Its postinst does the chrome-sandbox fix itself: setuid root where user
+  namespaces are unavailable, plain 0755 otherwise, plus an AppArmor profile
+  on Ubuntu 24+.
+- **AppImage needs FUSE 2 on the host** (`libfuse2`, `libfuse2t64` on Ubuntu
+  24.04). Not solved here: without it, `--appimage-extract-and-run` works. Its
+  AppRun adds `--no-sandbox` by itself when unprivileged user namespaces are
+  unavailable.
+- **Shell bootstrap, `ui/electron/services.ts`** (packaged only;
+  `MADS_APP_NO_SERVICES=1` skips it, dev is untouched). On launch:
+  1. read `resources/services/VERSION.json`;
+  2. `mads versions list --json`, decide, then `mads versions install
+     <resources>/services [--switch]` with the bundled `mads`. It switches
+     only when there is no `current`, or `current` is a clean release older
+     (semver, prereleases ordered) than the bundled one. A dirty, dev-named or
+     unreadable `current` is never switched away from (decision 7), and an app
+     never downgrades;
+  3. spawn `$MADS_HOME/current/bin/mads up --exit-on-stdin-close` with stdin
+     kept open, wait up to 60 s for `mads up: ready <url>`, and use that URL
+     as the Router base (window, bearer injector, link opener);
+  4. on failure, a plain window names the reason (including the child's
+     stderr) and `$MADS_HOME/logs`;
+  5. on quit, after the QuitGuard flow: close the child's stdin, SIGTERM after
+     5 s, give up 2 s later.
+  Both `mads` calls get a cleaned environment: `APPDIR`, `APPIMAGE`,
+  `ARGV0`, `OWD`, `ELECTRON_RUN_AS_NODE`, `ELECTRON_NO_ATTACH_CONSOLE`,
+  `CHROME_DESKTOP` and `GDK_BACKEND` are dropped, and entries under the
+  AppImage mount or `resources/` are removed from `PATH`, `LD_LIBRARY_PATH`,
+  `LD_PRELOAD`, `XDG_DATA_DIRS` and `GSETTINGS_SCHEMA_DIR`, because `mads up`
+  hands its environment on to every agent CLI.
+- **Workflow:** `build` (tarballs) -> `app-linux` (matrix `ubuntu-latest` /
+  `ubuntu-24.04-arm`: `build-app.sh` on the matching tarball) -> `manifest`
+  (`tools/release manifest` over tarballs and app packages, so `manifest.json`
+  and `SHA256SUMS` list Kind `app` entries) -> `dry-run` or `sign-publish`,
+  which now read the `release-final` artifact and attest and upload the app
+  packages too. `tools/release manifest` takes `mads-app_<v>_<os>_<arch>.AppImage|deb`
+  and rejects any other `mads-app_*` file, or one of another version.
+  `build-release.sh` is still services-only.
+- **Signing `latest-linux.yml`:** not needed until R4, and not possible with
+  the pinned electron-builder. Signed update manifests
+  (`ELECTRON_BUILDER_UPDATE_SIGN_KEY`, `electron-builder sign-update-manifest`)
+  exist only in v27, which is at 27.0.0-alpha.15; 26.18.0 contains none of it
+  (checked in `node_modules`). In v27 the signature is an Ed25519 value inside
+  the yml, and `sign-update-manifest latest-linux.yml` re-signs a finished
+  manifest in a later job, with the key from env or config only, from a
+  project directory (or a documented standalone script on
+  `builder-util-runtime`). So `sign-publish` could do it, with the key base64
+  as already stored (the same PKCS#8 Ed25519 PEM). Recommendation: do not
+  adopt `electron-updater` manifests at all. R4 already checks our own signed
+  `manifest.json`, which lists the app packages with hashes, and the
+  services layer updates on its own; the app shell itself updating is the
+  rarer case. If R4 wants electron-updater anyway, wait for v27 and sign in
+  `sign-publish`.
+
+Not verified: the packaged app has not been started (no display in the
+build environment), so the shell bootstrap against a real `mads up`, the
+shell host forking from inside `app.asar`, node-pty's load from
+`app.asar.unpacked`, and the AppImage on a host without FUSE 2 are untested.
+Not built for arm64 locally; the CI matrix does it. The deb was inspected, not
+installed. The `desktopName` / WM_CLASS association electron-builder warns
+about is not set.
 
 ### R3: installer and dev-layout adoption
 

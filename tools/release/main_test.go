@@ -2,10 +2,12 @@ package main
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"io"
 	"os"
@@ -103,5 +105,63 @@ func TestManifestAndVerify(t *testing.T) {
 	_ = os.WriteFile(mf, mb, 0o644)
 	if err := verify([]string{"-keys", keyf, mf, sigf}); err == nil {
 		t.Fatal("tampered manifest verified")
+	}
+}
+
+func TestManifestListsAppPackages(t *testing.T) {
+	out := t.TempDir()
+	if err := pack([]string{"-o", filepath.Join(out, "mads-services_v1.0.0_linux_amd64.tar.gz"), stage(t)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"mads-app_v1.0.0_linux_amd64.AppImage", "mads-app_v1.0.0_linux_amd64.deb"} {
+		if err := os.WriteFile(filepath.Join(out, n), []byte(n), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := manifest([]string{"-dir", out, "-version", "v1.0.0", "-mesh-api", "2"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(out, "manifest.json"))
+	var m update.Manifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	var apps int
+	for _, a := range m.Artifacts {
+		if a.Kind == update.KindApp {
+			apps++
+			if a.OS != "linux" || a.Arch != "amd64" || a.Size == 0 || a.SHA256 == "" {
+				t.Errorf("bad app artifact %+v", a)
+			}
+		}
+	}
+	if apps != 2 || len(m.Artifacts) != 3 {
+		t.Fatalf("want 1 services + 2 app artifacts, got %+v", m.Artifacts)
+	}
+	sums, _ := os.ReadFile(filepath.Join(out, "SHA256SUMS"))
+	if n := bytes.Count(sums, []byte("\n")); n != 3 {
+		t.Errorf("SHA256SUMS has %d lines, want 3", n)
+	}
+}
+
+func TestManifestRejectsStrayAppFiles(t *testing.T) {
+	out := t.TempDir()
+	if err := pack([]string{"-o", filepath.Join(out, "mads-services_v1.0.0_linux_amd64.tar.gz"), stage(t)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"mads-app_v0.9.0_linux_amd64.deb", "mads-app_v1.0.0_linux_amd64.AppImage.blockmap"} {
+		_ = os.WriteFile(filepath.Join(out, n), []byte("x"), 0o644)
+		if err := manifest([]string{"-dir", out, "-version", "v1.0.0", "-mesh-api", "2"}); err == nil {
+			t.Errorf("%s: manifest accepted it", n)
+		}
+		_ = os.Remove(filepath.Join(out, n))
+	}
+}
+
+func TestManifestNeedsServices(t *testing.T) {
+	out := t.TempDir()
+	_ = os.WriteFile(filepath.Join(out, "mads-app_v1.0.0_linux_amd64.deb"), []byte("x"), 0o644)
+	if err := manifest([]string{"-dir", out, "-version", "v1.0.0", "-mesh-api", "2"}); err == nil {
+		t.Fatal("a manifest with only app packages was written")
 	}
 }

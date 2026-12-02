@@ -22,11 +22,13 @@ import { ShellRegistryCache } from "./pty/shellRegistryCache";
 import type { ShellActivity, ShellInfo } from "./pty/shellHostCore";
 import { HostRequests } from "./pty/hostRequests";
 import { describeBusyShells, INSPECT_TIMEOUT_MS, QuitGuard } from "./pty/quitGuard";
+import { bootstrapServices, errorPageHtml, madsHome, stopUp, type UpHandle } from "./services";
 
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
 // Same env var the renderer's own RouterClient reads (see ui/src/router/client.ts)
 // so a single override points both processes at a non-default Router.
-const ROUTER_BASE_URL = process.env.VITE_ROUTER_URL ?? "http://localhost:17373";
+// A packaged app replaces it with the URL `mads up` reports (startServices).
+let ROUTER_BASE_URL = process.env.VITE_ROUTER_URL ?? "http://localhost:17373";
 
 // The window/taskbar icon on Linux, and the macOS Dock icon when launched
 // through the stock Electron.app (`npm --prefix ui start`) rather than
@@ -313,6 +315,46 @@ function registerShellBroker(): void {
   app.on("before-quit", (event) => quitGuard.handleBeforeQuit(event));
 }
 
+// The packaged app's services (ui/electron/services.ts): installed from the
+// app's resources into $MADS_HOME/versions, then started with `mads up`,
+// which stops them when this process closes its stdin. A dev run (not
+// packaged) expects the services to be up already, as before;
+// MADS_APP_NO_SERVICES=1 does the same for a packaged app (tests).
+let servicesUp: UpHandle | undefined;
+let servicesStopping = false;
+
+async function startServices(): Promise<void> {
+  if (!app.isPackaged || process.env.MADS_APP_NO_SERVICES === "1") return;
+  try {
+    const servicesDir = join(process.resourcesPath, "services");
+    servicesUp = await bootstrapServices(servicesDir, process.env, (m) => console.log(`mads: ${m}`));
+    ROUTER_BASE_URL = servicesUp.url;
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e);
+    console.error(`mads: services did not start: ${reason}`);
+    showStartupError(reason);
+    throw e;
+  }
+}
+
+function showStartupError(reason: string): void {
+  // Plain window: no preload, no router access, nothing but the text.
+  const win = new BrowserWindow({ width: 720, height: 420, backgroundColor: "#1A1713", icon: ICON_PNG, autoHideMenuBar: true });
+  const html = errorPageHtml(reason, join(madsHome(), "logs"));
+  void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+}
+
+// After the QuitGuard flow has let the quit through: end `mads up`, which
+// stops the services it started, and wait for it briefly.
+function stopServicesOnQuit(): void {
+  app.on("will-quit", (event) => {
+    if (!servicesUp || servicesStopping) return;
+    event.preventDefault();
+    servicesStopping = true;
+    void stopUp(servicesUp.child).finally(() => app.quit());
+  });
+}
+
 function createWindow(): void {
   const win = new BrowserWindow({
     width: 1280,
@@ -366,8 +408,19 @@ function createWindow(): void {
   void win.loadURL(appUrl);
 }
 
-app.whenReady().then(() => {
+let started = false;
+
+app.whenReady().then(async () => {
   if (process.execPath.includes("/Electron.app/")) app.dock?.setIcon(ICON_PNG);
+  stopServicesOnQuit();
+  // Before anything reads ROUTER_BASE_URL. On failure the error window is
+  // already up and the app stays open on it.
+  try {
+    await startServices();
+  } catch {
+    return;
+  }
+  started = true;
   registerAppHandlers();
   loadToken();
   followTokenRotation();
@@ -382,7 +435,7 @@ app.on("window-all-closed", () => {
 });
 
 app.on("activate", () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
+  if (started && BrowserWindow.getAllWindows().length === 0) {
     createWindow();
   }
 });
