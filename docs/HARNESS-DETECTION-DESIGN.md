@@ -383,9 +383,15 @@ The inventory provides what those need:
      runs see one stand-in per harness.
    - Shell alias display (D3 step 5) is still not built: a nice-to-have,
      left for later.
-7. Mesh summary field (coordinate with the releases session).
-5. **The "proven version" windows don't gate anything.** mads runs goose
-   fine outside its window, and keeping `compat.go` current is a chore. The
-   windows don't influence selection, and the mesh summary doesn't carry
-   them. Whether to keep them as an informational row or drop them is
-   left to the versions increment.
+7. Mesh: **needs a decision with the releases workstream** (not built).
+   What already works: a paired device can read another's inventory via
+   the existing peer forward (`/peers/{peer}/harnesses`; authz Control).
+   Pin changes over the mesh are Deny. Proposal:
+   - **(a)** The remote device view fetches `/peers/{peer}/harnesses` on
+     demand. No change to `/mesh/hello`.
+   - **(b)** Only if the device list itself should show harness versions:
+     a compact `harnesses: [{id, version, channel, signed_in}]` on hello,
+     next to `mads_version`.
+   - **(c)** Remote pin and remote harness updates ride the releases R6
+     admin host-runner, not a second mechanism. That belongs with the
+     remote-update increment.
