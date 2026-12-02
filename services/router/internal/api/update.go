@@ -256,16 +256,17 @@ func (s *server) busy(ctx context.Context) (upctl.Busy, error) {
 	if s.sup == nil {
 		return b, nil
 	}
-	live := s.sup.SessionAddrs()
-	if len(live) > 0 {
-		sessions, err := s.data.Sessions(ctx, "active")
+	// Every session this Router has a live child for, read one by one: not
+	// a list of "active" sessions, because a record can say inactive while
+	// its child runs (another Router's boot sweep on a shared database,
+	// 2026-12-02), and missing a working agent here would switch under it.
+	for id := range s.sup.SessionAddrs() {
+		sess, err := s.data.Session(ctx, id)
 		if err != nil {
 			return b, err
 		}
-		for _, sess := range sessions {
-			if _, ok := live[sess.ID]; ok && sess.AgentState != nil && sess.AgentState.State == "working" {
-				b.Turns++
-			}
+		if sess.AgentState != nil && sess.AgentState.State == "working" {
+			b.Turns++
 		}
 	}
 	for _, c := range s.sup.Children() {

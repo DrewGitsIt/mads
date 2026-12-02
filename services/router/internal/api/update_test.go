@@ -378,6 +378,19 @@ func TestUpdateBusy(t *testing.T) {
 	if b := e.status(t).Busy; b.Turns != 1 || b.PipelineTasks != 0 || b.Idle() {
 		t.Fatalf("working session: %+v, want 1 turn", b)
 	}
+	// A record that says inactive while its child runs (another Router's
+	// boot sweep on a shared database) still counts: the agent is working.
+	sess, err := data.Session(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.Activity = contracts.SessionInactive
+	if err := data.UpdateSession(ctx, &sess); err != nil {
+		t.Fatal(err)
+	}
+	if b := e.status(t).Busy; b.Turns != 1 {
+		t.Fatalf("working session recorded inactive: %+v, want 1 turn", b)
+	}
 	set(contracts.AgentIdle)
 	if b := e.status(t).Busy; !b.Idle() {
 		t.Fatalf("after the turn ended: %+v", b)
