@@ -85,64 +85,6 @@ one connection per open remote conversation. Moving it onto a lane (a
 per-lane `session_id`, or the lane's types widened with client-side
 session filtering) is a possible later step.
 
-## Device identity: which device a session is on, at a glance (2026-12-01)
-
-Reading a "tower" chip on each of ten cards to find which are on which
-device was slow. Each other device now gets a **sigil**: a small symmetric
-mark, its pattern from the device's key, its colour from the device's own
-palette. Mockup: `docs/mockups/device-identity.html`.
-
-**The sigil.** A 5×5 grid, left three columns filled from a hash of the
-device's pinned key fingerprint and mirrored. Every viewer derives the same
-mark with nothing stored or set up. Drawn 14px as a solid tile: the
-palette's accent with the cells in its accent-ink. The algorithm is fixed
-(the phone draws the same marks) and pinned by test vectors in the UI.
-
-**The colour** is the palette chosen in that device's own Settings, drawn
-in the viewer's light or dark variant of it. Two devices on one palette
-share a colour; their patterns still differ. A device on the viewer's own
-palette is drawn in the viewer's accent.
-
-- The Mesh Service re-reads `Config.Palette` every 30 s (unset is the
-  default palette, as the UI draws it; `paletteEvery`,
-  kept out of the paired-device follower, which decides who may connect)
-  and reports it in `/mesh/hello` as `palette`, only when it is one this
-  build registers.
-- The viewing Router keeps it in `remote.palette` with the hello's other
-  facts (`contracts.PeerRemote`; shape-checked, `ValidRemotePalette`, so a
-  newer build's palette passes): live on `GET /peers` at once, written to
-  the row (so `peer.updated` reaches the UI) at most once a minute like a
-  new platform. Stored, so an unreachable device keeps its colour. A hello
-  without one (an older host) keeps the last.
-- A palette the viewer doesn't know, or none, draws the sigil in neutral
-  grey.
-
-**Where it shows.**
-
-- **Card:** the agent mark then the sigil end the status line ("claude code
-  on tower"); the title row is the name and the time. This device's
-  sessions carry no sigil: no mark means here. The agent mark moves there
-  for every card, mesh or not.
-- **Key:** in "All devices", the device row after the dropdown lists the
-  other devices with cards in the list (most cards first): sigil and count,
-  a warning dot when unreachable. As many as fit; the rest behind "+N",
-  which opens the dropdown. Hover or focus dims every other device's cards;
-  click scopes to that device. The dropdown shows each device's sigil,
-  state and count, and hovering an entry there dims the others' cards too.
-- **Frame:** a session open from another device sits in a 2px frame in that
-  device's colour, its name on a tab under the header (`useDeviceFrame`;
-  drawn over the panes, below the dock's menus). Local sessions are
-  unframed. The mockup also tinted the composer's border; the real composer
-  is an edge-to-edge band the frame already runs down both sides of, so it
-  isn't tinted.
-
-**Built (2026-12-01):** the palette in the hello and on the row;
-`DeviceSigil` (`ui/src/components/DeviceSigil/sigil.ts` is the pattern
-spec, with test vectors); the card's agent mark and `HostMark`; the key in
-`DeviceScopeBar` (the fit is measured from an unseen copy of the whole key,
-`useFit`); the frame. The phone app hasn't drawn sigils yet: it should use
-`sigil.ts`'s algorithm and vectors as they are.
-
 ## Context
 
 mads is single-machine by construction.

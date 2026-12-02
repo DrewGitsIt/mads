@@ -1,14 +1,13 @@
 import styles from "./SessionRail.module.css";
 
 /**
- * The agent harness a session runs on, as a 14px mark at the end of the
- * status line, before another device's sigil: "claude code on tower"
- * (docs/MESH-MODE-DESIGN.md, "Device identity").
+ * The agent harness a session runs on, as a 14px mark on the title row.
  *
  * Why a mark and not a word: a 280px card has no room for "claude-code" beside
- * the status, and the provider is an *identity* fact, read with where the
- * session runs. The status line already reserves its height, so the mark
- * costs no vertical space.
+ * a name and a timestamp, and the provider is an *identity* fact — it belongs
+ * with the name, not on the context line with the branch and the directory.
+ * Riding the title row costs no vertical space at all, because that row
+ * already reserves its height for the stamp.
  *
  * Why monochrome: every colour in this rail already means a STATE (accent is
  * working, warn is needs-you, bad is crashed, ok is done — see railGroups).

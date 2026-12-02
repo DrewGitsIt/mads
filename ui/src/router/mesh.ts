@@ -63,11 +63,6 @@ export function clientForHost(host: SessionHost | undefined): RouterClient {
   return client;
 }
 
-/** The peer a session's host names, by id when it has one, else by name. */
-export function peerOfHost(peers: readonly PeerStatus[], host: SessionHost): PeerStatus | undefined {
-  return peers.find((p) => (host.peer_id ? p.id === host.peer_id : p.name === host.name));
-}
-
 /** Cache key for per-host in-flight reads: "" for this device. */
 export function hostKey(host: SessionHost | undefined): string {
   return !host || host.self ? "" : host.name;

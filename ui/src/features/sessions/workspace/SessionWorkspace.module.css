@@ -19,44 +19,6 @@
   border-bottom: 1px solid var(--line-soft);
 }
 
-/* A session from another device sits in a 2px frame in that device's colour
-   (docs/MESH-MODE-DESIGN.md, "Device identity"), its name on a tab under the
-   bar. Drawn over the content, since an inset shadow would sit under every
-   pane's own background; below the dock's menus (--z-dock-menu). The tab is
-   a label, not a control: under the bar's own menu, and clicks pass through. */
-.deviceFramed {
-  position: relative;
-}
-
-.deviceFramed::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border: 2px solid var(--device-frame);
-  pointer-events: none;
-  z-index: calc(var(--z-dock-menu) - 1);
-}
-
-.deviceFramed .bar {
-  position: relative;
-}
-
-.frameTab {
-  position: absolute;
-  right: var(--space-5);
-  bottom: -1px;
-  transform: translateY(100%);
-  /* Under .menu (10), which opens from the bar over the same corner. */
-  z-index: 9;
-  pointer-events: none;
-  padding: 1px 9px 2px;
-  border-radius: 0 0 6px 6px;
-  background: var(--device-frame);
-  color: var(--device-frame-ink);
-  font: 700 var(--fs-chip) var(--sans);
-  white-space: nowrap;
-}
-
 .name {
   display: flex;
   align-items: center;

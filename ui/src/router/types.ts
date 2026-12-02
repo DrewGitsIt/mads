@@ -3,7 +3,6 @@
 // no camelCase translation layer for this first pass.
 
 import type { PaletteName } from "../tokens/palettes";
-import type { PeerRemote } from "./devices";
 
 export type SessionActivity = "active" | "inactive";
 // Picker order, most to least permissive (pkg/contracts SessionTrusts).
@@ -2447,10 +2446,6 @@ export type PeerReachability = "unknown" | "connected" | "unreachable" | "denied
 export interface PeerStatus {
   id: string;
   name: string;
-  /** Its pinned device key (absent on a row from before pairing): its sigil's pattern. */
-  fingerprint?: string;
-  /** What it reports about itself, as its hello last said. */
-  remote?: PeerRemote;
   dns_name?: string;
   mesh_url: string;
   hidden?: boolean;

@@ -563,9 +563,6 @@ type Hello struct {
 	Addresses []contracts.NetAddress `json:"addresses,omitempty"`
 	// TailscaleKeyExpiry is the host's Tailscale key expiry, when on.
 	TailscaleKeyExpiry *time.Time `json:"tailscale_key_expiry,omitempty"`
-	// Palette is the host's colour palette (its Config.Palette). Absent
-	// from an older host's.
-	Palette string `json:"palette,omitempty"`
 }
 
 // Probe is one /mesh/hello result, classified.
