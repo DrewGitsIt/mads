@@ -39,7 +39,7 @@ type remoteSeen struct {
 }
 
 // remoteWriteEvery is how often a device's row is written for a change
-// that grants this node more there (or a new platform): at most once a
+// that grants this node more there (or a new platform or palette): at most once a
 // minute, so a flapping device can't churn peer.updated. A change to less
 // (lower, or none) is written at once.
 const remoteWriteEvery = time.Minute
@@ -79,6 +79,9 @@ func remoteFromProbe(p Probe) (contracts.PeerRemote, bool) {
 		}
 		if contracts.ValidPlatform(p.Hello.Platform) {
 			r.Platform = p.Hello.Platform
+		}
+		if contracts.ValidRemotePalette(p.Hello.Palette) {
+			r.Palette = p.Hello.Palette
 		}
 		return r, true
 	case p.Status == 403:
@@ -122,7 +125,7 @@ func sameRemote(a, b *contracts.PeerRemote) bool {
 	sameHosts := (a.HostsSessions == nil) == (b.HostsSessions == nil) && (a.HostsSessions == nil || *a.HostsSessions == *b.HostsSessions)
 	sameExpiry := (a.TailscaleKeyExpiry == nil) == (b.TailscaleKeyExpiry == nil) && (a.TailscaleKeyExpiry == nil || a.TailscaleKeyExpiry.Equal(*b.TailscaleKeyExpiry))
 	sameThere := (a.PairedThereAt == nil) == (b.PairedThereAt == nil) && (a.PairedThereAt == nil || a.PairedThereAt.Equal(*b.PairedThereAt))
-	return a.Level == b.Level && a.Platform == b.Platform && sameHosts && (a.AsOf == nil) == (b.AsOf == nil) &&
+	return a.Level == b.Level && a.Platform == b.Platform && a.Palette == b.Palette && sameHosts && (a.AsOf == nil) == (b.AsOf == nil) &&
 		a.Granted == b.Granted && a.TailnetCapped == b.TailnetCapped && sameExpiry && sameThere
 }
 
@@ -147,6 +150,11 @@ func (m *Manager) noteRemote(ctx context.Context, p contracts.Peer, probe Probe)
 	if probe.Status == 200 {
 		// Absent from a hello is "off" (or not on Tailscale), not unknown.
 		merged.TailscaleKeyExpiry = r.TailscaleKeyExpiry
+		// Absent is an older host, or one whose palette isn't read yet: a
+		// remembered palette stands rather than going grey.
+		if r.Palette != "" {
+			merged.Palette = r.Palette
+		}
 	}
 	if probe.Status == 200 && p.IsPaired() {
 		// It has this node paired: once per pairing (F6 R4's precondition).

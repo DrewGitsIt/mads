@@ -998,6 +998,9 @@ device activity. The Settings UI (A7) is built on it separately.
 - The Mesh Service's hello reports `platform` (`runtime.GOOS`, `-platform`
   overrides for a future phone app) and `hosts_sessions`
   (`-hosts-sessions`, default true), beside the caller's levels as before.
+  It also reports `palette`, this host's `Config.Palette`, kept on the row
+  as `remote.palette` the same way (docs/MESH-MODE-DESIGN.md, "Device
+  identity").
 - The viewer probes every row it views, and every paired row it doesn't view
   but can dial (a mesh address, and not known to host no sessions). The
   hello's highest level, platform and hosts_sessions are kept in memory with

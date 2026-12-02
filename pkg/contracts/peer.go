@@ -249,10 +249,23 @@ type PeerRemote struct {
 	// pairing whose joiner hasn't confirmed its check code yet, or a
 	// re-pairing since) is never undone (docs/MESH-NETWORK-DESIGN.md F6).
 	PairedThereAt *time.Time `json:"paired_there_at,omitempty"`
+	// Palette is the colour palette chosen in the device's own Settings
+	// (Config.Palette, e.g. "clay"), as its hello last said. Viewers draw
+	// the device's sigil in that palette's accent (docs/MESH-MODE-DESIGN.md,
+	// "Device identity"); empty, or a name the viewer doesn't know (a newer
+	// build's), is drawn neutral.
+	Palette string `json:"palette,omitempty"`
 }
 
 // MaxPlatformLen bounds a reported platform.
 const MaxPlatformLen = 32
+
+// ValidRemotePalette reports whether p is a palette name another device may
+// report: the same shape as a platform (lower-case letters, digits, '_' and
+// '-', at most MaxPlatformLen). Not ValidPalette: whether it names a palette
+// this build knows is the UI's question, so a newer build's palette is
+// passed on, not dropped.
+func ValidRemotePalette(p string) bool { return ValidPlatform(p) }
 
 // ValidPlatform reports whether p is a platform name a device may report:
 // lower-case letters, digits, '_' and '-', at most MaxPlatformLen.

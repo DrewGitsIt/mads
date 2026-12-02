@@ -30,6 +30,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -148,6 +149,7 @@ func main() {
 	// first load every device is refused).
 	data := dataclient.New(*dataURL, "mesh", dataclient.WithTokenSource(tokens))
 	devices := paired.New(data)
+	palette := &paletteSource{data: data}
 	var loop *netloop.Loop
 	gate := server.New(server.Options{
 		TailnetSelf:        func() (tailscale.Self, error) { return loop.TailscaleSelf() },
@@ -165,6 +167,7 @@ func main() {
 		Device:             id.Fingerprint(),
 		Platform:           *platform,
 		HostsSessions:      *hostsSessions,
+		Palette:            palette.get,
 		Pairing:            data,
 		Name:               *meshName,
 		AddressPolicy:      &meshnet.DialPolicy{AllowLoopback: *allowLoopback},
@@ -183,6 +186,7 @@ func main() {
 	defer stopRun()
 	reports := newReporter(data)
 	go reports.run(runCtx)
+	go palette.run(runCtx, paletteEvery)
 	// One connection budget per network (S1), kept across a listener's
 	// moves.
 	var budgetsMu sync.Mutex
@@ -282,6 +286,42 @@ func inTailnet(n meshnet.Network) bool {
 		}
 	}
 	return false
+}
+
+// paletteEvery is how often this host's palette is re-read for
+// /mesh/hello. It only colours this device's sigil on other screens, so a
+// change taking this long (plus the viewers' row-write debounce) is fine,
+// and it keeps the paired-device follower, who may connect, free of it.
+const paletteEvery = 30 * time.Second
+
+// paletteSource is this host's colour palette (Config.Palette) as last
+// read from the Data Service. A failed read keeps the last one.
+type paletteSource struct {
+	data *dataclient.Client
+	v    atomic.Value // string
+}
+
+func (p *paletteSource) get() string {
+	s, _ := p.v.Load().(string)
+	return s
+}
+
+func (p *paletteSource) run(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		cfg, err := p.data.Config(rctx)
+		cancel()
+		if err == nil {
+			p.v.Store(cfg.Palette)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }
 
 // reporter appends mesh.listening, newest report first: one being retried

@@ -698,6 +698,9 @@ func validatePeer(p *contracts.Peer) *contracts.ValidationError {
 		if !contracts.ValidPlatform(r.Platform) {
 			v.Add("remote.platform", fmt.Sprintf("must be lower-case letters, digits, '_' or '-', at most %d; got %q", contracts.MaxPlatformLen, r.Platform))
 		}
+		if !contracts.ValidRemotePalette(r.Palette) {
+			v.Add("remote.palette", fmt.Sprintf("must be lower-case letters, digits, '_' or '-', at most %d; got %q", contracts.MaxPlatformLen, r.Palette))
+		}
 		if r.Level != contracts.GrantNone && !r.Level.Valid() {
 			v.Add("remote.level", fmt.Sprintf("must be view, chat, control, admin or empty; got %q", r.Level))
 		}

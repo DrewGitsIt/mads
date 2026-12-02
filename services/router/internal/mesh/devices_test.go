@@ -423,6 +423,64 @@ func TestRemoteWritesAreDebounced(t *testing.T) {
 	}
 }
 
+// A device's palette, from its hello, is kept on its row (so an
+// unreachable device keeps its colour) and shown at once on its status. A
+// hello without one (an older build) keeps the last; a malformed one is
+// dropped without holding up the rest of the answer.
+func TestRemotePaletteFromHello(t *testing.T) {
+	h := newHarness(t)
+	p := newFakePeer(t, "tower")
+	if err := h.data.CreatePeer(context.Background(), &contracts.Peer{Name: "tower", MeshURL: p.meshURL(), Fingerprint: p.fp,
+		Grant: &contracts.PeerGrant{Level: contracts.GrantView}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = h.mgr.Reload(context.Background())
+	stored := func() (string, contracts.GrantLevel) {
+		row, _ := h.data.Peer(context.Background(), "tower")
+		if row.Remote == nil {
+			return "unset", ""
+		}
+		return row.Remote.Palette, row.Remote.Level
+	}
+	live := func() string {
+		if st, ok := h.mgr.Status("tower"); ok && st.Remote != nil {
+			return st.Remote.Palette
+		}
+		return "unset"
+	}
+	set := func(palette string, access ...string) {
+		p.mu.Lock()
+		p.hello.Palette, p.hello.Access = palette, access
+		p.mu.Unlock()
+		_ = h.mgr.Reload(context.Background())
+		h.mgr.ProbeAll(context.Background())
+	}
+	set("synthwave", "view")
+	if got, _ := stored(); got != "synthwave" {
+		t.Fatalf("first hello: stored %q", got)
+	}
+	h.clk.Add(10 * time.Second)
+	set("lagoon", "view")
+	if got, _ := stored(); got != "synthwave" || live() != "lagoon" {
+		t.Fatalf("a change within the minute: stored %q, live %q", got, live())
+	}
+	h.clk.Add(time.Minute)
+	set("lagoon", "view")
+	if got, _ := stored(); got != "lagoon" {
+		t.Fatalf("a change after the minute: stored %q", got)
+	}
+	h.clk.Add(time.Minute)
+	set("", "view")
+	if got, _ := stored(); got != "lagoon" || live() != "lagoon" {
+		t.Fatalf("a hello without a palette: stored %q, live %q", got, live())
+	}
+	h.clk.Add(time.Minute)
+	set("Bad Palette!", "view", "chat")
+	if got, level := stored(); got != "lagoon" || level != contracts.GrantChat {
+		t.Fatalf("a malformed palette: stored %q at %s", got, level)
+	}
+}
+
 // A Data Service error reaches the caller as its own code and
 // message: never the internal request line, the Data Service's address
 // or its raw JSON.
