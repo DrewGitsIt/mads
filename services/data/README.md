@@ -24,8 +24,8 @@ curl localhost:17374/health
 mads api --data GET /sessions      # every other route needs the install token
 ```
 
-Data lives in `~/.mads/mads.db` by default; override with `-data-dir` or
-`MADS_DATA_DIR`. Migrations apply automatically at startup. The install token
+Data lives in `$MADS_HOME/mads.db` (default `~/.mads/mads.db`), next to
+everything else in the mads home; `-data-dir` overrides just the database. Migrations apply automatically at startup. The install token
 lives in `$MADS_HOME/local.token` (`-mads-home`, default `~/.mads`); the
 service creates it on first start if neither it nor the Router has
 (docs/LOCAL-FRONT-DOOR-DESIGN.md).

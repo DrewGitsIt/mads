@@ -43,7 +43,7 @@ func TestUninstallDeclineKeepsDataDir(t *testing.T) {
 	bin := filepath.Join(dir, "mads")
 	dataDir := filepath.Join(dir, "data")
 	withFakeBinary(t, bin)
-	t.Setenv("MADS_DATA_DIR", dataDir)
+	t.Setenv("MADS_HOME", dataDir)
 	shadowRoot := isolateShadowRoot(t, dir)
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -72,7 +72,7 @@ func TestUninstallConfirmRemovesDataDir(t *testing.T) {
 	bin := filepath.Join(dir, "mads")
 	dataDir := filepath.Join(dir, "data")
 	withFakeBinary(t, bin)
-	t.Setenv("MADS_DATA_DIR", dataDir)
+	t.Setenv("MADS_HOME", dataDir)
 	shadowRoot := isolateShadowRoot(t, dir)
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -101,7 +101,7 @@ func TestUninstallKeepDataFlagSkipsPrompt(t *testing.T) {
 	bin := filepath.Join(dir, "mads")
 	dataDir := filepath.Join(dir, "data")
 	withFakeBinary(t, bin)
-	t.Setenv("MADS_DATA_DIR", dataDir)
+	t.Setenv("MADS_HOME", dataDir)
 	shadowRoot := isolateShadowRoot(t, dir)
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestUninstallYesFlagSkipsPrompt(t *testing.T) {
 	bin := filepath.Join(dir, "mads")
 	dataDir := filepath.Join(dir, "data")
 	withFakeBinary(t, bin)
-	t.Setenv("MADS_DATA_DIR", dataDir)
+	t.Setenv("MADS_HOME", dataDir)
 	shadowRoot := isolateShadowRoot(t, dir)
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -154,7 +154,7 @@ func TestUninstallPrintsExactPathsBeforeDeleting(t *testing.T) {
 	bin := filepath.Join(dir, "mads")
 	dataDir := filepath.Join(dir, "data")
 	withFakeBinary(t, bin)
-	t.Setenv("MADS_DATA_DIR", dataDir)
+	t.Setenv("MADS_HOME", dataDir)
 	shadowRoot := isolateShadowRoot(t, dir)
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		t.Fatal(err)

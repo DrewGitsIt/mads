@@ -46,9 +46,9 @@ const shutdownGrace = 4 * time.Second
 // /output viewers to be sent their last frames (Runner.DrainStreams).
 const diedDrain = 250 * time.Millisecond
 
-// defaultMadsHome mirrors services/data/main.go's defaultDataDir — same env
-// var family, same default — since credentials and the MCP registry are
-// local state, not shared with the Data Service's own data dir.
+// defaultMadsHome is the mads home ($MADS_HOME, else ~/.mads) — the same
+// root the Data Service keeps mads.db in, holding this process's local
+// state: credentials and the MCP registry.
 func defaultMadsHome() string {
 	if dir := os.Getenv("MADS_HOME"); dir != "" {
 		return dir

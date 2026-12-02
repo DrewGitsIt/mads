@@ -23,16 +23,12 @@ import (
 	"github.com/drewkidwell/mads/services/data/internal/store"
 )
 
-func defaultDataDir() string {
-	if dir := os.Getenv("MADS_DATA_DIR"); dir != "" {
-		return dir
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ".mads"
-	}
-	return filepath.Join(home, ".mads")
-}
+// defaultDataDir is where mads.db lives unless -data-dir says otherwise:
+// the mads home ($MADS_HOME, else ~/.mads), with everything else mads keeps
+// there. There is deliberately no separate env var for it — a scratch
+// $MADS_HOME has to take the database with it, or a test install opens the
+// user's live one.
+func defaultDataDir() string { return localauth.DefaultHome() }
 
 // newHandler is the Data Service's whole HTTP stack: localguard (browser
 // pages), then the local front door (the install token on every route but
@@ -62,7 +58,7 @@ func main() {
 	// today, but the rule is cheaper to hold everywhere).
 	localauth.TakeChildEnv()
 	addr := flag.String("addr", "localhost:17374", "listen address")
-	dataDir := flag.String("data-dir", defaultDataDir(), "mads data directory (env MADS_DATA_DIR)")
+	dataDir := flag.String("data-dir", defaultDataDir(), "directory holding mads.db (default: the mads home, $MADS_HOME or ~/.mads)")
 	madsHome := flag.String("mads-home", localauth.DefaultHome(), "local state root holding the install token, local.token (env MADS_HOME)")
 	insecureNoAuth := flag.Bool("insecure-no-auth", false, "serve without the install token; refused unless this is a go test build")
 	flag.Parse()

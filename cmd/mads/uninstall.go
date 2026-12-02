@@ -9,22 +9,14 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/drewkidwell/mads/pkg/localauth"
 	"github.com/drewkidwell/mads/services/session/shadow"
 )
 
-// defaultDataDir mirrors services/data/main.go's resolution (MADS_DATA_DIR,
-// else ~/.mads) so uninstall deletes exactly what a freshly-started Data
-// Service would have created.
-func defaultDataDir() string {
-	if dir := os.Getenv("MADS_DATA_DIR"); dir != "" {
-		return dir
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ".mads"
-	}
-	return filepath.Join(home, ".mads")
-}
+// defaultDataDir mirrors services/data/main.go's resolution (the mads home:
+// $MADS_HOME, else ~/.mads) so uninstall deletes exactly what a
+// freshly-started Data Service would have created.
+func defaultDataDir() string { return localauth.DefaultHome() }
 
 // defaultShadowRoot is the Session service's default shadow-store base
 // ($XDG_DATA_HOME/mads/shadow, else ~/.local/share/mads/shadow). It lives
