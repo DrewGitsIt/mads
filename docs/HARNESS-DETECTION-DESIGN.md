@@ -383,15 +383,13 @@ The inventory provides what those need:
      runs see one stand-in per harness.
    - Shell alias display (D3 step 5) is still not built: a nice-to-have,
      left for later.
-7. Mesh: **needs a decision with the releases workstream** (not built).
-   What already works: a paired device can read another's inventory via
-   the existing peer forward (`/peers/{peer}/harnesses`; authz Control).
-   Pin changes over the mesh are Deny. Proposal:
-   - **(a)** The remote device view fetches `/peers/{peer}/harnesses` on
-     demand. No change to `/mesh/hello`.
-   - **(b)** Only if the device list itself should show harness versions:
-     a compact `harnesses: [{id, version, channel, signed_in}]` on hello,
-     next to `mads_version`.
-   - **(c)** Remote pin and remote harness updates ride the releases R6
-     admin host-runner, not a second mechanism. That belongs with the
-     remote-update increment.
+7. ✅ Mesh: **decided (Drew, 2026-12-02): option (c).**
+   - Nothing harness-related goes on `/mesh/hello`: checking and updating
+     harness versions on a paired device is on demand.
+   - A device reads another's inventory through the existing peer
+     forward, `/peers/{peer}/harnesses` (authz Control).
+   - Remote pin changes and harness updates will reuse the releases R6
+     admin host-runner, designed with the remote-update increment. Until
+     then, pin routes are Deny over the mesh.
+   - Recorded for the releases workstream in `docs/RELEASES-DESIGN.md`
+     ("Note from the harness workstream").
