@@ -2,9 +2,11 @@
 
 **Status:** R0 (CI green, 891f4da3), R1 (version stamping and reporting),
 R2a (the Go release pipeline: tarballs, manifest, signing, workflow), R2b
-(Linux AppImage and deb, shell bootstrap) and R3a (install layout) built; the
-rest is the agreed design. The packaged AppImage was launched end to end on
-2026-12-02 (see R2b's "Launch test").
+(Linux AppImage and deb, shell bootstrap), R3a (install layout) and R4 (self-
+update of the services layer) built; the rest is the agreed design. The
+packaged AppImage was launched end to end on 2026-12-02 (see R2b's "Launch
+test"), and R4 updated v0.1.0-rc.2 to rc.3 from published releases (see
+R4's "Release test").
 **Date:** 2026-12-01.
 **Driver:** Drew.
 **Builds on:** `docs/REBUILD-SPEC.md` §14 (installation and updates),
@@ -663,6 +665,28 @@ update".
   release served by httptest, with a real stamped binary); `TestUpdateSmoke`
   runs the real `mads update` CLI against a real Router and is the W7.5 gate
   in `scripts/release-gate.sh`.
+
+#### Release test (2026-12-02)
+
+`v0.1.0-rc.2` (main with the device-identity merge 4643b2ba reverted, on the
+tag only) and `v0.1.0-rc.3` (main, 704c3fed) were built, signed after
+approval and published as prereleases (`latest` untouched).
+
+- **Isolated** (rc.2 AppImage, fresh `HOME`/`MADS_HOME`, Router and Data on
+  27473/27474, driven through the Router API the Settings buttons call):
+  signature and sha256 verified; manifest URL pointed at rc.3's; check found
+  rc.3 with notes and the app notice; stage installed `versions/v0.1.0-rc.3`
+  with `current` unchanged. With rc.3's `data` replaced by a script that
+  exits 1, *Restart now* rolled back to rc.2 in the same `mads up` process,
+  recording the reason and the backup path; a when-idle retry of rc.3 was
+  refused until *Restart now*. With `data` restored, *Restart now* switched:
+  `current` rc.3, `previous` rc.2, second backup, the same window served by
+  rc.3, and closing it stopped every rc.3 service.
+- **By eye on Drew's own install** (real `~/.mads` and paired devices): the
+  Settings flow updated rc.2 to rc.3 and the device-identity UI appeared.
+- Not covered: the isolated run went through the API, not the Settings UI
+  (a fresh home sat on the first-run wizard even after `onboarding_complete`
+  was set; not yet understood).
 
 ### R5: version checks across the mesh
 
