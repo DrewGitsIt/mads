@@ -40,7 +40,31 @@ jobs:
           path: ${{ runner.temp }}/release/
           if-no-files-found: error
 
+  # A manual run proves the signing path with a key made here and thrown
+  # away. It runs outside the `release` environment, so it needs no approval
+  # and never sees the real key.
+  dry-run:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: out
+      - name: Sign and verify with a throwaway key
+        run: |
+          openssl genpkey -algorithm ed25519 -out "$RUNNER_TEMP/dry.key"
+          openssl pkey -in "$RUNNER_TEMP/dry.key" -pubout -out "$RUNNER_TEMP/dry.pub"
+          MADS_RELEASE_SIGNING_KEY_FILE="$RUNNER_TEMP/dry.key" MADS_RELEASE_PUBLIC_KEYS="$RUNNER_TEMP/dry.pub" sh scripts/sign-release.sh out
+          rm -f "$RUNNER_TEMP/dry.key"
+
   sign-publish:
+    if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
     # The signing key is a secret of this environment, which can require
@@ -61,22 +85,11 @@ jobs:
           path: out
 
       - name: Sign
-        if: github.event_name != 'workflow_dispatch'
         env:
           MADS_RELEASE_SIGNING_KEY: ${{ secrets.MADS_RELEASE_SIGNING_KEY }}
         run: sh scripts/sign-release.sh out
 
-      # Dry run: prove the signing path with a key made here and thrown away.
-      - name: Sign with a throwaway key (dry run)
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          openssl genpkey -algorithm ed25519 -out "$RUNNER_TEMP/dry.key"
-          openssl pkey -in "$RUNNER_TEMP/dry.key" -pubout -out "$RUNNER_TEMP/dry.pub"
-          MADS_RELEASE_SIGNING_KEY_FILE="$RUNNER_TEMP/dry.key" MADS_RELEASE_PUBLIC_KEYS="$RUNNER_TEMP/dry.pub" sh scripts/sign-release.sh out
-          rm -f "$RUNNER_TEMP/dry.key"
-
       - name: Attest build provenance
-        if: github.event_name != 'workflow_dispatch'
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
@@ -88,7 +101,6 @@ jobs:
       # A draft until someone has looked at it; --verify-tag refuses a tag
       # that isn't on the remote.
       - name: Draft the release
-        if: github.event_name != 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -74,7 +74,10 @@ go build -o "$WORK/release" ./tools/release
 # No -trimpath: it makes Go leave -ldflags out of the binary's build info,
 # and installdir reads each program's version from there (a stamp it can't
 # find reads as "unstamped"). versionjson -expect below catches that.
-LDFLAGS="-X github.com/drewkidwell/mads/pkg/buildinfo.version=$VERSION"
+# -s -w drops the symbol table and DWARF: about half the download, while
+# panics still print full stack traces and the build info (with the stamp)
+# stays readable.
+LDFLAGS="-s -w -X github.com/drewkidwell/mads/pkg/buildinfo.version=$VERSION"
 # Same bytes every time for the same commit: tar entries carry the commit time.
 MTIME="$(git log -1 --format=%ct)"
 

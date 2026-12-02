@@ -364,6 +364,13 @@ and notarization (R2c), the signing key itself.
   info, and `installdir` reads each program's version from there, so every
   program would read as `unstamped`. `versionjson -expect` fails the build if
   any program's version isn't the release's.
+- **Stripped (`-s -w`):** no symbol table or DWARF. That halves each gzipped
+  binary (router: 14.2 MB to 7.3 MB on 2026-12-02); panics still print full
+  stack traces, and the build info with the stamp survives.
+- **Dry runs never enter the `release` environment.** A manual
+  (`workflow_dispatch`) run signs with a throwaway key in its own job, so it
+  needs no approval and never sees the real key; only a tag push reaches
+  the signing job.
 - **`tools/release`** (dev-only tree, never linked by a release program):
   `versionjson` (`installdir.Describe`, without `installed_at`), `pack`,
   `manifest` and `verify`. `mesh_api` in the manifest is read from the mesh
