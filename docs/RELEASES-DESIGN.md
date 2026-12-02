@@ -113,6 +113,23 @@ version to send as `clientInfo` (see R1).
       (`release`) that waits for Drew's approval, so pushing a tag alone
       can't produce a signed release. The private key is a secret of that
       environment only.
+15. **Update checks: when Settings opens, and on the button (R4,
+    2026-12-02).** Spec §14.3's "user-initiated only" now includes opening
+    Settings, as the harness workstream's agent update check already does.
+    Nothing checks on a timer; a daily background check could be an opt-in
+    setting later. Downloading and switching start only from a click.
+16. **Idle means no agent mid-turn and no pipeline task running.** Open
+    sessions don't count: they resume after a restart. Until idle, the UI
+    shows "mads vX ready, restarts when idle (N working)" with *Restart
+    now* and *Later*.
+17. **Stable releases only; prereleases by URL.** The check reads
+    `releases/latest/download/manifest.json` (which never serves a
+    prerelease). To try a release candidate, point the manifest URL setting
+    at that release's own `manifest.json`.
+18. **R4 updates the services layer only.** The Electron app (R4b, later)
+    shows a "new app version" notice linking to the release when the
+    manifest lists a newer app package. AppImage self-replacement and the
+    deb's `pkexec apt` path come with R4b.
 
 ## The problem today
 
@@ -583,6 +600,26 @@ about is not set.
 **Idle-aware UI:** a "mads 0.4.0 ready, restarts when idle (2 live sessions)"
 badge, with *Restart now* and *Later*, the same as Chrome's "relaunch to
 update".
+
+#### R4 build plan (2026-12-02)
+
+- **Staging (built, `fb76db35`):** `update.FetchManifest`, `PickServices`
+  and `Stage` download, verify and install a release into `versions/`
+  without switching, keeping the signed manifest beside it.
+- **The Router/`mads up` contract (`pkg/upctl`):** the Router can't restart
+  itself, so it only writes `$MADS_HOME/run/update-request.json` (`name`,
+  `mode`: `when_idle` or `now`). `mads up` writes `run/up.json` (its pid,
+  install, version, and the switch phase: `waiting_idle` with the busy
+  counts, `switching`, `done`, `rolled_back`, `failed`). With no live
+  `mads up` (a dev run through `scripts/app.sh`), the UI says the switch
+  needs a manual restart.
+- **Router:** `GET /update/status`, `POST /update/check`, `POST
+  /update/stage`, `POST /update/apply`; it counts busy turns and pipeline
+  tasks for decision 16.
+- **`mads up`:** polls for a request; when idle (or "now") stops the
+  services, backs up the data directory, switches `current`, and execs the
+  new version's `mads up` (keeping the app's stdin pipe), which rolls back
+  to `previous` if the new services don't come up healthy.
 
 ### R5: version checks across the mesh
 

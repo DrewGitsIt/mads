@@ -1,0 +1,188 @@
+// Package upctl is the contract between the Router and `mads up` for
+// switching to a staged release (docs/RELEASES-DESIGN.md, R4).
+//
+// The Router can't restart itself, so it never switches versions. It writes
+// a Request; `mads up`, which supervises the services, picks the request up,
+// waits until the device is idle (no agent mid-turn, no pipeline task
+// running; decision 16) unless told "now", stops the services, switches
+// `current`, and starts the new version, rolling back if it doesn't come up.
+// `mads up` reports what it is doing in a State file, which the Router reads
+// to tell the UI. Both files live in $MADS_HOME/run/ and are written
+// atomically (temp file + rename), mode 0600.
+package upctl
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+)
+
+// Switch modes.
+const (
+	ModeWhenIdle = "when_idle" // wait until nothing is working
+	ModeNow      = "now"       // the user clicked "Restart now"
+)
+
+// Switch phases, as `mads up` reports them in State.Switch.Phase.
+const (
+	PhaseWaitingIdle = "waiting_idle" // a request is pending; Busy says why
+	PhaseSwitching   = "switching"    // services stopped, starting the new version
+	PhaseDone        = "done"         // running To; From is the previous version
+	PhaseRolledBack  = "rolled_back"  // To didn't come up; running From again; Detail says why
+	PhaseFailed      = "failed"       // couldn't switch (e.g. To isn't installed); still on From
+)
+
+// Request asks `mads up` to switch to an installed version. The Router
+// writes it; `mads up` deletes it once it has acted on it.
+type Request struct {
+	Name        string    `json:"name"` // a directory under versions/
+	Mode        string    `json:"mode"` // ModeWhenIdle or ModeNow
+	RequestedAt time.Time `json:"requested_at"`
+}
+
+// Busy is what keeps a when-idle switch waiting.
+type Busy struct {
+	Turns         int `json:"turns"`          // sessions with an agent mid-turn
+	PipelineTasks int `json:"pipeline_tasks"` // pipeline tasks running
+}
+
+// Idle reports whether nothing is working.
+func (b Busy) Idle() bool { return b.Turns == 0 && b.PipelineTasks == 0 }
+
+// SwitchState is the latest switch `mads up` worked on.
+type SwitchState struct {
+	Phase  string    `json:"phase"`
+	To     string    `json:"to"`
+	From   string    `json:"from,omitempty"`
+	Mode   string    `json:"mode,omitempty"`
+	Busy   *Busy     `json:"busy,omitempty"` // while waiting_idle
+	Detail string    `json:"detail,omitempty"`
+	At     time.Time `json:"at"`
+}
+
+// State is written by the running `mads up` when its services are ready,
+// and updated while it handles a Request.
+type State struct {
+	PID        int          `json:"pid"`
+	Install    string       `json:"install"` // the resolved versions/<name> dir it runs from
+	Version    string       `json:"version"`
+	RouterAddr string       `json:"router_addr"`
+	StartedAt  time.Time    `json:"started_at"`
+	Switch     *SwitchState `json:"switch,omitempty"`
+}
+
+// Alive reports whether the process that wrote s is still running. A
+// State left behind by a crash (or by `mads up` not running at all) means
+// nothing will act on a Request.
+func (s *State) Alive() bool {
+	if s == nil || s.PID <= 0 {
+		return false
+	}
+	err := syscall.Kill(s.PID, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+const (
+	requestFile = "update-request.json"
+	stateFile   = "up.json"
+)
+
+func runDir(home string) string { return filepath.Join(home, "run") }
+
+// WriteRequest replaces any pending request.
+func WriteRequest(home string, r Request) error {
+	if r.Name == "" || (r.Mode != ModeWhenIdle && r.Mode != ModeNow) {
+		return fmt.Errorf("upctl: bad request %+v", r)
+	}
+	if r.RequestedAt.IsZero() {
+		r.RequestedAt = time.Now().UTC()
+	}
+	return writeJSON(home, requestFile, r)
+}
+
+// ReadRequest returns the pending request, or nil if there is none.
+func ReadRequest(home string) (*Request, error) {
+	var r Request
+	if ok, err := readJSON(home, requestFile, &r); !ok || err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// ClearRequest removes the pending request; no request is not an error.
+func ClearRequest(home string) error {
+	err := os.Remove(filepath.Join(runDir(home), requestFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// WriteState records what `mads up` is doing.
+func WriteState(home string, s State) error { return writeJSON(home, stateFile, s) }
+
+// ReadState returns the last State written, or nil if there is none.
+// Check Alive before trusting it.
+func ReadState(home string) (*State, error) {
+	var s State
+	if ok, err := readJSON(home, stateFile, &s); !ok || err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+// ClearState removes the state file (a clean `mads up` exit).
+func ClearState(home string) error {
+	err := os.Remove(filepath.Join(runDir(home), stateFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func writeJSON(home, name string, v any) error {
+	dir := runDir(home)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "."+name+".*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }() // a no-op after the rename
+	if _, err := tmp.Write(append(b, '\n')); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), filepath.Join(dir, name))
+}
+
+func readJSON(home, name string, v any) (bool, error) {
+	b, err := os.ReadFile(filepath.Join(runDir(home), name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		return false, fmt.Errorf("upctl: %s: %w", name, err)
+	}
+	return true, nil
+}
