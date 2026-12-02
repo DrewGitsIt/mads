@@ -47,6 +47,11 @@ export function parseSemver(v: string): Semver | null {
   return { core: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ? m[4].split(".") : [] };
 }
 
+/** `git describe` past a tag: v0.1.0-5-gabc1234 (scripts/version.sh). */
+export function isDescribeBuild(v: string): boolean {
+  return /-\d+-g[0-9a-f]{7,}(-dirty)?$/.test(v.trim());
+}
+
 /** Semver precedence: negative when a < b. Unparseable input throws. */
 export function compareSemver(a: string, b: string): number {
   const x = parseSemver(a);
@@ -135,7 +140,13 @@ export function decideSwitch(bundled: BundledVersion, versions: ListedVersion[])
   if (cur.error || cur.info.dirty || !parseSemver(cur.info.version)) {
     return { switchToBundled: false, why: `current ${cur.name} is not a clean release; leaving it (active work)` };
   }
-  if (bundled.dirty || !parseSemver(bundled.version)) {
+  // A build past a tag (`git describe`: v0.1.0-5-gabc1234) is a dev build,
+  // newer than its tag, not a prerelease of it; semver would sort it before
+  // v0.1.0 and the app would replace a `make install-local` with itself.
+  if (isDescribeBuild(cur.info.version)) {
+    return { switchToBundled: false, why: `current ${cur.name} is a dev build; leaving it` };
+  }
+  if (bundled.dirty || !parseSemver(bundled.version) || isDescribeBuild(bundled.version)) {
     return { switchToBundled: false, why: `bundled ${bundled.version} is not a clean release; keeping ${cur.name}` };
   }
   const c = compareSemver(cur.info.version, bundled.version);

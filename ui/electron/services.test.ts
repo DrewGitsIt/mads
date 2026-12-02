@@ -58,6 +58,8 @@ describe("decideSwitch", () => {
     ["newer clean release", [cur("v0.3.0")], false],
     ["dirty current", [cur("v0.1.0-3-gabc1234", true)], false],
     ["dev-named current", [cur("dev-gabc1234")], false],
+    ["clean dev build past an older tag", [cur("v0.1.0-5-gabc1234")], false],
+    ["clean dev build before any tag", [cur("v0.0.0-1457-g58274514")], false],
     ["unreadable current", [cur("", false, { error: "no VERSION.json" })], false],
   ];
   for (const [name, versions, want] of cases) {
@@ -66,6 +68,7 @@ describe("decideSwitch", () => {
   it("never switches to a dirty or unstamped bundle over an existing current", () => {
     expect(decideSwitch({ version: "v0.2.0-1-gabc", dirty: true }, [cur("v0.1.0")]).switchToBundled).toBe(false);
     expect(decideSwitch({ version: "unstamped", dirty: false }, [cur("v0.1.0")]).switchToBundled).toBe(false);
+    expect(decideSwitch({ version: "v0.2.0-3-gabc1234", dirty: false }, [cur("v0.1.0")]).switchToBundled).toBe(false);
   });
   it("says why", () => {
     expect(decideSwitch(bundled, [cur("v0.1.0-3-gabc", true)]).why).toMatch(/active work/);
