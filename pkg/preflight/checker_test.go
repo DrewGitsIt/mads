@@ -37,6 +37,7 @@ func findCheck(t *testing.T, checks []Check, name string) Check {
 // doesn't know how to probe.
 func TestRun_BrokenPATH(t *testing.T) {
 	t.Setenv("PATH", t.TempDir()) // empty dir on PATH — git and claude both unresolvable
+	t.Setenv("HOME", t.TempDir()) // and no ~/.local/bin/claude for binlocate's known locations
 	c := New(Deps{
 		Data:      fakeData{},
 		Providers: fakeProviders{names: []string{"claude-code", "fake"}},

@@ -1,7 +1,9 @@
 package binlocate
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -145,5 +147,108 @@ func TestAgentBinDirUnsetBehavesAsBefore(t *testing.T) {
 	withLocations(t, "harness")
 	if got := Resolve("harness"); got != "harness" {
 		t.Errorf("Resolve = %q; want the bare name when nothing resolves", got)
+	}
+}
+
+// electronApp lays out a Linux Electron app (Goose Desktop's deb shape:
+// <dir>/Goose next to chrome-sandbox) and links PATH's "harness" to it.
+func electronApp(t *testing.T, pathDir string) (link string) {
+	t.Helper()
+	app := t.TempDir()
+	writeExe(t, filepath.Join(app, "Goose"))
+	writeExe(t, filepath.Join(app, "chrome-sandbox"))
+	link = filepath.Join(pathDir, "harness")
+	if err := os.Symlink(filepath.Join(app, "Goose"), link); err != nil {
+		t.Fatal(err)
+	}
+	return link
+}
+
+func TestFindSkipsDesktopAppOnPATH(t *testing.T) {
+	guiDir, cliDir := t.TempDir(), t.TempDir()
+	electronApp(t, guiDir)
+	writeExe(t, filepath.Join(cliDir, "harness"))
+	withLocations(t, "harness")
+	t.Setenv("PATH", guiDir+string(os.PathListSeparator)+cliDir)
+
+	got, err := Find("harness")
+	if err != nil || got != filepath.Join(cliDir, "harness") {
+		t.Errorf("Find = %q, %v; want the CLI later on PATH, not the desktop app first on it", got, err)
+	}
+}
+
+func TestFindFallsBackPastDesktopAppToBundledCLI(t *testing.T) {
+	guiDir := t.TempDir()
+	electronApp(t, guiDir)
+	bundled := filepath.Join(t.TempDir(), "resources", "bin", "harness")
+	writeExe(t, bundled)
+	withLocations(t, "harness", bundled)
+	t.Setenv("PATH", guiDir)
+
+	got, err := Find("harness")
+	if err != nil || got != bundled {
+		t.Errorf("Find = %q, %v; want the app's bundled CLI %q", got, err, bundled)
+	}
+}
+
+func TestDesktopAppOnlyIsNeverResolved(t *testing.T) {
+	guiDir := t.TempDir()
+	link := electronApp(t, guiDir)
+	withLocations(t, "harness")
+	t.Setenv("PATH", guiDir)
+
+	_, err := Find("harness")
+	var d *DesktopAppError
+	if !errors.As(err, &d) || d.Path != link {
+		t.Fatalf("Find err = %v; want a DesktopAppError for %q", err, link)
+	}
+	got := Resolve("harness")
+	if got == link || got == "harness" {
+		t.Fatalf("Resolve = %q; must be neither the app nor a bare name exec would find on PATH", got)
+	}
+	if _, err := exec.LookPath(got); err == nil {
+		t.Errorf("Resolve = %q is executable; it must fail to exec", got)
+	}
+}
+
+func TestMacElectronAppIsDesktopButNativeAppCLIIsNot(t *testing.T) {
+	root := t.TempDir()
+	gui := filepath.Join(root, "Goose.app", "Contents", "MacOS", "Goose")
+	writeExe(t, gui)
+	if err := os.MkdirAll(filepath.Join(root, "Goose.app", "Contents", "Frameworks", "Electron Framework.framework"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cli := filepath.Join(root, "CodexCLI.app", "Contents", "MacOS", "codex")
+	writeExe(t, cli)
+
+	if !isDesktopApp(gui) {
+		t.Errorf("isDesktopApp(%q) = false; want true for an Electron app", gui)
+	}
+	if isDesktopApp(cli) {
+		t.Errorf("isDesktopApp(%q) = true; a native CLI packaged as an .app must stay eligible", cli)
+	}
+}
+
+func TestCodexHomeLocationHonoursEnv(t *testing.T) {
+	home, codexHome := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir())
+	loc := "{CODEX_HOME}/packages/standalone/current/bin/harness"
+	withLocations(t, "harness", loc)
+
+	inDefault := filepath.Join(home, ".codex", "packages", "standalone", "current", "bin", "harness")
+	writeExe(t, inDefault)
+	if got, err := Find("harness"); err != nil || got != inDefault {
+		t.Errorf("unset CODEX_HOME: Find = %q, %v; want %q", got, err, inDefault)
+	}
+
+	t.Setenv("CODEX_HOME", codexHome)
+	if got, err := Find("harness"); err == nil {
+		t.Errorf("CODEX_HOME set to an empty home: Find = %q; must not fall back to ~/.codex", got)
+	}
+	inRelocated := filepath.Join(codexHome, "packages", "standalone", "current", "bin", "harness")
+	writeExe(t, inRelocated)
+	if got, err := Find("harness"); err != nil || got != inRelocated {
+		t.Errorf("CODEX_HOME set: Find = %q, %v; want %q", got, err, inRelocated)
 	}
 }
