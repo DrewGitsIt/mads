@@ -420,6 +420,13 @@ func main() {
 	// pipeline children inherit this environment
 	// (docs/HARNESS-DETECTION-DESIGN.md D1). Skipped under
 	// $MADS_AGENT_BIN_DIR, so hermetic runs never execute a real shell.
+	// Children (session, pipeline) and every in-process lookup read
+	// $MADS_HOME: binlocate's harness pins (pkg/harnesspin) among them.
+	// Export the root this router runs with so they agree with it, even
+	// when it came from -mads-home rather than the environment.
+	if err := os.Setenv("MADS_HOME", *madsHome); err != nil {
+		log.Printf("router: export MADS_HOME: %v", err)
+	}
 	shellEnv := shellenv.Apply(context.Background(), shellenv.Options{MadsHome: *madsHome})
 	log.Printf("router: %s", shellEnv.Summary())
 

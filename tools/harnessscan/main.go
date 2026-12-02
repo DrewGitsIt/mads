@@ -37,6 +37,7 @@ import (
 
 	"github.com/drewkidwell/mads/pkg/binlocate"
 	"github.com/drewkidwell/mads/pkg/harnesscatalog"
+	"github.com/drewkidwell/mads/pkg/harnessinv"
 	"github.com/drewkidwell/mads/pkg/shellenv"
 )
 
@@ -72,6 +73,7 @@ type result struct {
 func main() {
 	asJSON := flag.Bool("json", false, "emit JSON")
 	applyShellEnv := flag.Bool("shellenv", false, "first apply pkg/shellenv as the router does at start (cache under a temp MADS_HOME), so 'mads drives' shows post-D1 behaviour")
+	inventory := flag.Bool("inventory", false, "print pkg/harnessinv's inventory (what the product reports) instead of the spike's comparison")
 	flag.Parse()
 	ctx := context.Background()
 	if *applyShellEnv {
@@ -79,6 +81,10 @@ func main() {
 		defer os.RemoveAll(home)
 		r := shellenv.Apply(ctx, shellenv.Options{MadsHome: home})
 		fmt.Fprintln(os.Stderr, "shellenv:", r.Summary())
+	}
+	if *inventory {
+		printInventory(ctx, *asJSON)
+		return
 	}
 
 	shell := loginShell()
@@ -540,4 +546,57 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return s[:n-1] + "…"
+}
+
+func printInventory(ctx context.Context, asJSON bool) {
+	home, _ := os.MkdirTemp("", "harnessinv")
+	defer os.RemoveAll(home)
+	start := time.Now()
+	inv := harnessinv.NewScanner(harnessinv.Options{MadsHome: home}).Scan(ctx)
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(inv)
+		return
+	}
+	for _, h := range inv.Harnesses {
+		kind := "detect-only"
+		if h.Adapter != "" {
+			kind = "adapter " + h.Adapter
+		}
+		fmt.Printf("== %s [%s]\n", h.DisplayName, kind)
+		for _, c := range h.Copies {
+			mark := "  "
+			if c.Chosen {
+				mark = "->"
+			}
+			v := c.Version
+			if c.DesktopApp {
+				v = "(desktop app)"
+			} else if v == "" {
+				v = "? " + c.VersionError
+			}
+			role := string(c.Source)
+			if c.Role != "" {
+				role += ":" + c.Role
+			}
+			fmt.Printf("  %s %-62s %-14s %-18s %s\n", mark, c.Path, truncate(v, 14), c.Channel, role)
+		}
+		if h.ChosenBy != "" {
+			fmt.Printf("     chosen by %s\n", h.ChosenBy)
+		}
+		if h.ConfigHome != "" {
+			var found []string
+			for _, a := range h.Auth {
+				if a.Found {
+					found = append(found, a.File+" ("+a.Means+")")
+				}
+			}
+			fmt.Printf("     config %s exists=%v auth=%v\n", h.ConfigHome, h.ConfigFound, found)
+		}
+		for _, n := range h.Notices {
+			fmt.Printf("     ! [%s] %s\n", n.Code, n.Text)
+		}
+	}
+	fmt.Printf("scanned in %s\n", time.Since(start).Round(time.Millisecond))
 }

@@ -151,3 +151,25 @@ func TestChannelOf(t *testing.T) {
 		}
 	}
 }
+
+func TestParseVersion(t *testing.T) {
+	semver := Version{Parse: "semverish"}
+	for out, want := range map[string]string{
+		"2.1.322 (Claude Code)":                            "2.1.322",
+		"codex-cli 0.171.0-alpha.13":                       "0.171.0",
+		" 1.57.1\n":                                        "1.57.1",
+		"crush version v0.104.0":                           "0.104.0",
+		"GitHub Copilot CLI 1.0.88.\nRun 'copilot update'": "1.0.88",
+	} {
+		if got, ok := semver.ParseVersion(out); !ok || got != want {
+			t.Errorf("semverish(%q) = %q, %v; want %q", out, got, ok, want)
+		}
+	}
+	if _, ok := semver.ParseVersion("grok"); ok {
+		t.Error("semverish parsed a non-version")
+	}
+	raw := Version{Parse: "raw"}
+	if got, ok := raw.ParseVersion("\n2026.11.30-ab12cd\n"); !ok || got != "2026.11.30-ab12cd" {
+		t.Errorf("raw = %q, %v", got, ok)
+	}
+}

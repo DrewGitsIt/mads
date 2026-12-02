@@ -232,7 +232,7 @@ is informational at most and never affects the choice (decision 5).
   providers work makes that possible.
 - **API:** `GET /harnesses` (the inventory, which needs no new data store:
   in memory plus a cache file) and `POST /harnesses/rescan`. Pins are
-  stored per device in the Data Service, keyed by device id + harness id.
+  stored per device in `$MADS_HOME/harness-pins.json` (task 4).
 - **Mesh:** each device's inventory summary (id, version, channel,
   signed-in) is what remote views and remote updates need.
   The proposal is a `harnesses` field on `/mesh/hello`, or a separate
@@ -318,9 +318,33 @@ The inventory provides what those need:
    - `tools/harnessscan` reads the catalog too.
    - `registry_id` is left empty everywhere: the research didn't record
      the ACP registry's ids, and guessed ones would be wrong data.
-4. `pkg/harnessinv`: collect, classify, fingerprint, version, auth, the
-   choice and pins (graduating `tools/harnessscan`); `binlocate.Find`
-   reads it.
+4. ✅ `pkg/harnessinv` + `pkg/harnesspin`. As built:
+   - **One choice algorithm.** The chosen copy is `binlocate.Find`'s
+     answer, reported rather than recomputed. Find gained the pin step
+     (pin, then PATH, then catalog locations); a pin to a removed copy or
+     to a desktop app is skipped.
+   - **Pins live in `$MADS_HOME/harness-pins.json`, not the Data Service**
+     (a change from D4). binlocate reads them in every process that
+     spawns a harness, and some run without a Data Service. The router
+     now exports its `-mads-home` as `MADS_HOME`, so children agree.
+   - **Versions are probed only when a fingerprint changes** (realpath,
+     size, mtime), at most 4 at a time, and cached in
+     `$MADS_HOME/harness-versions.json`. A rescan of this machine takes
+     ~150 ms.
+   - **Notices:** `versions_differ` (candidates only; reported copies and
+     desktop apps don't count), `pin_missing`, `only_desktop_app`,
+     `config_without_binary`.
+   - Harnesses with an adapter are always listed; detect-only ones only
+     when something was found.
+   - **Catalog change:** codex's app-server daemon copy moved from
+     locations to copies (`codex-daemon`). It updates itself hourly,
+     ahead of the user's CLI, so as a candidate it raised a permanent
+     "different versions" notice.
+   - Version parsing (`Version.ParseVersion`) and hermes's readiness gate
+     (`harnessinv.ReadyChecks`) each have one home; preflight uses both.
+   - `tools/harnessscan -inventory` prints the inventory.
+   - Shell alias/function detection (D3 step 5) is deferred to the UI
+     task, which is where it's shown.
 5. Router `GET /harnesses`, `POST /harnesses/rescan`, pin storage; preflight
    rows generated from the inventory.
 6. UI: Settings → Providers copies/pin/notice, the "Detected on this device"

@@ -19,11 +19,14 @@ locations:
   - ~/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex
   - /Applications/ChatGPT.app/Contents/Resources/codex
   - ~/Applications/ChatGPT.app/Contents/Resources/codex
-  # The app-server daemon's own copy: last resort, same sign-in.
-  - ${CODEX_HOME:-~/.codex}/packages/app-server-daemon/current/bin/codex
   - /opt/homebrew/bin/codex                                    # brew cask codex
   - /usr/local/bin/codex
 copies:
+  # The app-server daemon's private copy. It updates itself hourly, ahead
+  # of the user's CLI, so it's reported rather than chosen: as a candidate
+  # it would flag "different versions" on every machine running the daemon.
+  - glob: ${CODEX_HOME:-~/.codex}/packages/app-server-daemon/current/bin/codex
+    role: codex-daemon
   - glob: ~/.vscode/extensions/openai.chatgpt-*/bin/*/codex
     role: vscode-extension
 version:

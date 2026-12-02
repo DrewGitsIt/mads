@@ -26,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/drewkidwell/mads/pkg/harnesscatalog"
+	"github.com/drewkidwell/mads/pkg/harnesspin"
 )
 
 // knownLocations is the fallback list for binaries that aren't agent
@@ -95,9 +96,11 @@ func agentBinDir(name string) string {
 	return os.Getenv(EnvAgentBinDir)
 }
 
-// Find returns an absolute path to name: the first PATH entry holding an
-// executable that isn't a desktop app, else the first known location
-// holding one. When neither resolves it returns an error naming why — an
+// Find returns an absolute path to name: the copy the user pinned for this
+// harness (pkg/harnesspin) if it still holds an executable that isn't a
+// desktop app, else the first PATH entry holding one, else the first
+// known location holding one. pkg/harnessinv reports this answer as the
+// harness's chosen copy; there is no second choice algorithm. When neither resolves it returns an error naming why — an
 // *exec.Error like exec.LookPath's, so callers' "not found on PATH"
 // reporting is unchanged, and when the only PATH hit was a desktop app
 // (Goose Desktop's deb installs /usr/bin/goose as its Electron binary) an
@@ -110,6 +113,9 @@ func Find(name string) (string, error) {
 			return p, nil
 		}
 		return "", &exec.Error{Name: name, Err: fmt.Errorf("not in $%s (%s)", EnvAgentBinDir, dir)}
+	}
+	if pin := pinFor(name); pin != "" {
+		return pin, nil
 	}
 	path, desktop, lookErr := lookPath(name)
 	if lookErr == nil {
@@ -161,6 +167,24 @@ func lookPath(name string) (path, desktop string, err error) {
 	}
 	return "", desktop, &exec.Error{Name: name, Err: exec.ErrNotFound}
 }
+
+// pinFor returns the pinned path for the harness whose binary is name,
+// when the pin still holds a usable executable; "" otherwise.
+func pinFor(name string) string {
+	h, ok := harnesscatalog.ByBin(name)
+	if !ok {
+		return ""
+	}
+	pin := harnesspin.Lookup(harnesspin.Home(), h.ID)
+	if pin == "" || !isExecutable(pin) || isDesktopApp(pin) {
+		return ""
+	}
+	return pin
+}
+
+// IsDesktopApp reports whether path is a desktop GUI app's executable
+// rather than a CLI (see isDesktopApp). Never exec one as a harness.
+func IsDesktopApp(path string) bool { return isDesktopApp(path) }
 
 // isDesktopApp reports whether path (after symlinks) is an Electron
 // desktop app's executable rather than a CLI: on Linux the app's directory

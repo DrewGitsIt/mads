@@ -2,12 +2,10 @@ package preflight
 
 import (
 	"context"
-	"os"
-	"strings"
 
 	"github.com/drewkidwell/mads/pkg/binlocate"
 	"github.com/drewkidwell/mads/pkg/harnesscatalog"
-	"github.com/drewkidwell/mads/pkg/hermesinstall"
+	"github.com/drewkidwell/mads/pkg/harnessinv"
 )
 
 // providerBinary describes how to detect and version-probe one provider's
@@ -42,19 +40,9 @@ type providerBinary struct {
 // express stays here: readyChecks.
 var knownProviderBinaries = fromCatalog()
 
-// readyChecks are the Go-side Ready hooks, by adapter name. hermes:
-// running hermes-acp under a home with no dependency install starts a
-// ~600 MB one (pkg/hermesinstall). Even `--version`, which hermes exempts
-// from that today (venv_sync.py:363), isn't relied on.
-var readyChecks = map[string]func(path string) error{
-	"hermes": func(path string) error { return hermesinstall.Check(path, os.Environ()) },
-}
-
-// versionParsers maps a catalog version.parse value to its parser.
-var versionParsers = map[string]func(string) (string, bool){
-	"semverish": parseSemverish,
-	"raw":       parseRaw,
-}
+// readyChecks are the Go-side Ready hooks, by adapter name: the same ones
+// pkg/harnessinv runs before probing (hermes's dependency-install guard).
+var readyChecks = harnessinv.ReadyChecks
 
 func fromCatalog() map[string]providerBinary {
 	out := map[string]providerBinary{}
@@ -65,7 +53,7 @@ func fromCatalog() map[string]providerBinary {
 		out[h.Adapter] = providerBinary{
 			Bin:            h.Bin,
 			VersionArgs:    h.Version.Args,
-			ParseVersion:   versionParsers[h.Version.Parse],
+			ParseVersion:   h.Version.ParseVersion,
 			InstallHint:    h.Install.Hint,
 			InstallURL:     h.Install.URL,
 			InstallCommand: h.Install.Command,
@@ -73,17 +61,6 @@ func fromCatalog() map[string]providerBinary {
 		}
 	}
 	return out
-}
-
-// parseRaw takes the first non-empty line as it is, for versions that
-// aren't semver (Cursor's date-based ones).
-func parseRaw(output string) (string, bool) {
-	for _, line := range strings.Split(output, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			return line, true
-		}
-	}
-	return "", false
 }
 
 func checkProviderBinary(ctx context.Context, name string, spec providerBinary) Check {

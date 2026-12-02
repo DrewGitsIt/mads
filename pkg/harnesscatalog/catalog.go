@@ -138,6 +138,47 @@ func All() []Harness {
 	return all
 }
 
+// SetForTesting replaces the catalog All, ByID, ByAdapter and ByBin
+// answer from until restore is called, so tests in packages that read the
+// catalog (binlocate, harnessinv) can keep a scan off the host's real
+// install paths. Not for production use.
+func SetForTesting(hs []Harness) (restore func()) {
+	All() // settle the real catalog first so restore has it
+	saved := all
+	all = hs
+	return func() { all = saved }
+}
+
+// Hermetic returns a copy of the catalog keeping only home-relative
+// paths ("~/…", "${VAR…}"): the real entries' data, minus the absolute
+// install paths (/usr/lib/…, /Applications/…, /opt/homebrew/…) a test
+// can't control on the host it runs on.
+func Hermetic(hs []Harness) []Harness {
+	out := make([]Harness, len(hs))
+	for i, h := range hs {
+		h.Locations = slicesFilter(h.Locations, func(p string) bool { return !strings.HasPrefix(p, "/") })
+		var copies []Copy
+		for _, c := range h.Copies {
+			if !strings.HasPrefix(c.Glob, "/") {
+				copies = append(copies, c)
+			}
+		}
+		h.Copies = copies
+		out[i] = h
+	}
+	return out
+}
+
+func slicesFilter(xs []string, keep func(string) bool) []string {
+	var out []string
+	for _, x := range xs {
+		if keep(x) {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
 // ByID returns the entry with id.
 func ByID(id string) (Harness, bool) {
 	for _, h := range All() {
@@ -393,4 +434,24 @@ func (h Harness) ChannelOf(realpath string) string {
 		}
 	}
 	return ""
+}
+
+var semverishRe = regexp.MustCompile(`\d+(?:\.\d+){1,2}`)
+
+// ParseVersion reads a version from the output of v.Args. "semverish"
+// takes the first N.N or N.N.N, tolerating prefixes ("codex-cli "), a
+// leading v, suffixes ("-alpha.13", " (Claude Code)") and a trailing
+// period; it's the same rule pkg/preflight has always used. "raw" takes
+// the first non-empty line as it is.
+func (v Version) ParseVersion(output string) (string, bool) {
+	if v.Parse == "raw" {
+		for _, line := range strings.Split(output, "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				return line, true
+			}
+		}
+		return "", false
+	}
+	m := semverishRe.FindString(output)
+	return m, m != ""
 }

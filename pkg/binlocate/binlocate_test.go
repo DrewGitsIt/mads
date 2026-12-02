@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/drewkidwell/mads/pkg/harnesspin"
 )
 
 func writeExe(t *testing.T, path string) {
@@ -259,6 +261,7 @@ func TestCodexHomeLocationHonoursEnv(t *testing.T) {
 func TestFindUsesCatalogLocations(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("MADS_HOME", t.TempDir())
 	t.Setenv("PATH", t.TempDir())
 	claude := filepath.Join(home, ".local", "bin", "claude")
 	writeExe(t, claude)
@@ -272,5 +275,54 @@ func TestFindUsesCatalogLocations(t *testing.T) {
 	writeExe(t, codex)
 	if got, err := Find("codex"); err != nil || got != codex {
 		t.Errorf("Find(codex) = %q, %v; want %q under $CODEX_HOME", got, err, codex)
+	}
+}
+
+// A pin wins over PATH while it holds a usable executable; a pin to a
+// removed copy, or to a desktop app, falls back to the normal choice.
+func TestFindHonoursPin(t *testing.T) {
+	home, madsHome, pathDir := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MADS_HOME", madsHome)
+	t.Setenv("PATH", pathDir)
+	onPath := filepath.Join(pathDir, "goose")
+	writeExe(t, onPath)
+	pinned := filepath.Join(t.TempDir(), "resources", "bin", "goose")
+	writeExe(t, pinned)
+
+	if err := harnesspin.Set(madsHome, "goose", pinned); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Find("goose"); err != nil || got != pinned {
+		t.Errorf("pinned: Find = %q, %v; want %q", got, err, pinned)
+	}
+
+	if err := os.Remove(pinned); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Find("goose"); err != nil || got != onPath {
+		t.Errorf("pinned copy removed: Find = %q, %v; want the PATH copy %q", got, err, onPath)
+	}
+
+	gui := electronApp(t, t.TempDir())
+	if err := harnesspin.Set(madsHome, "goose", gui); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := Find("goose"); got == gui {
+		t.Error("a pin to a desktop app was honoured")
+	}
+}
+
+func TestPinIgnoredUnderAgentBinDir(t *testing.T) {
+	madsHome, binDir := t.TempDir(), t.TempDir()
+	t.Setenv("MADS_HOME", madsHome)
+	t.Setenv(EnvAgentBinDir, binDir)
+	pinned := filepath.Join(t.TempDir(), "goose")
+	writeExe(t, pinned)
+	if err := harnesspin.Set(madsHome, "goose", pinned); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Find("goose"); err == nil {
+		t.Errorf("hermetic run: Find = %q; a pin must not reach past $MADS_AGENT_BIN_DIR", got)
 	}
 }
