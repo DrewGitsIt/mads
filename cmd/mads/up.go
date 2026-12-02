@@ -461,6 +461,13 @@ func (u *upRun) start(name, bin string, args ...string) (*upService, error) {
 	cmd := exec.Command(bin, args...)
 	cmd.Stdout, cmd.Stderr = lf, lf
 	cmd.Env = append(os.Environ(), "MADS_HOME="+u.home)
+	// The services run from the user's home, not from wherever mads up was
+	// started: the Router makes its own cwd the default directory for new
+	// sessions, and the app may start mads up from "/" or from an AppImage's
+	// per-launch mount, which is gone after the app quits.
+	if h, err := os.UserHomeDir(); err == nil {
+		cmd.Dir = h
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		_ = lf.Close()
