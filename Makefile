@@ -11,7 +11,7 @@ endif
 GO_LDFLAGS   := -X github.com/drewkidwell/mads/pkg/buildinfo.version=$(MADS_VERSION)
 
 .PHONY: build test lint check tidy ui-deps app e2e-smoke ui-smoke ui-perf perf-tools-test release-gate check-migrations
-.PHONY: services ui mads data router session pipeline mesh
+.PHONY: services ui mads data router session pipeline mesh install-local
 
 build: ui-deps
 	go build ./...
@@ -22,6 +22,24 @@ build: ui-deps
 	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/pipeline ./services/pipeline
 	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/mesh ./services/mesh
 	npm --prefix ui run build
+
+# Build all six programs and the UI into dist/local, then install that as a
+# new version under $MADS_HOME/versions/ and make it current (mads versions;
+# docs/RELEASES-DESIGN.md R3). Nothing running is touched: restart with
+# `scripts/app.sh --installed --restart`. Needs ui/node_modules (make ui-deps).
+LOCAL_DIST := $(CURDIR)/dist/local
+install-local:
+	rm -rf $(LOCAL_DIST)
+	mkdir -p $(LOCAL_DIST)/bin
+	go build -ldflags "$(GO_LDFLAGS)" -o $(LOCAL_DIST)/bin/mads ./cmd/mads
+	go build -ldflags "$(GO_LDFLAGS)" -o $(LOCAL_DIST)/bin/data ./services/data
+	go build -ldflags "$(GO_LDFLAGS)" -o $(LOCAL_DIST)/bin/router ./services/router
+	go build -ldflags "$(GO_LDFLAGS)" -o $(LOCAL_DIST)/bin/session ./services/session
+	go build -ldflags "$(GO_LDFLAGS)" -o $(LOCAL_DIST)/bin/pipeline ./services/pipeline
+	go build -ldflags "$(GO_LDFLAGS)" -o $(LOCAL_DIST)/bin/mesh ./services/mesh
+	npm --prefix ui run build
+	cp -R ui/dist $(LOCAL_DIST)/ui
+	$(LOCAL_DIST)/bin/mads versions install $(LOCAL_DIST) --switch
 
 test: ui-deps
 	go test -race ./...

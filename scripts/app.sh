@@ -14,7 +14,7 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/app.sh [--restart]
+Usage: scripts/app.sh [--installed] [--restart]
 
 Start the Data Service, Router and Mesh Service (built from this checkout)
 if they aren't running, then launch the Electron app. When the app exits
@@ -34,6 +34,18 @@ refused. The Mesh Service has no local port: it's found by the pid in
 $MADS_HOME/run/mesh.lock, and reused only if it runs from this checkout.
 
 Options:
+  --installed Run the services from the install under $MADS_HOME/current
+              (make install-local; mads versions) instead of building them
+              from this checkout. They run from the resolved
+              $MADS_HOME/versions/<name>/bin, so a later `mads versions
+              switch` can't mix versions into them; the Router serves that
+              install's ui/ and starts its session and pipeline children
+              from the same directory. Nothing is built. A running Data
+              Service or Router is reused only if its /health version is the
+              current install's (and, for a dirty build, it runs from that
+              directory); the Mesh Service only if it runs from the current
+              install's directory. Otherwise it's refused, as above: use
+              --installed --restart. Errors if nothing is installed.
   --restart   First stop whatever is running (any checkout, any build): the
               Mesh Service, the Router, every session and pipeline child,
               including ones a dead Router left behind, then the Data
@@ -53,9 +65,10 @@ Environment:
 USAGE
 }
 
-restart=0
+restart=0 installed=0
 for arg in "$@"; do
   case "$arg" in
+    --installed) installed=1 ;;
     --restart) restart=1 ;;
     -h | --help) usage; exit 0 ;;
     *)
@@ -95,8 +108,32 @@ fi
 # read it for our own /health calls. `mads token ensure` refuses a token file
 # other users can read.
 MADS_HOME_DIR="${MADS_HOME:-$HOME/.mads}"
-go build -ldflags "$GO_LDFLAGS" -o bin/mads ./cmd/mads
-MADS_HOME="$MADS_HOME_DIR" ./bin/mads token ensure >/dev/null
+
+# --installed: run from the directory current points at, RESOLVED now, so the
+# processes' executable paths are the real versions/<name>/bin (a process
+# starts its own children from its executable's directory; resolving here
+# keeps the whole tree on this version even if current is switched later).
+# The cwd stays the checkout: it's what sessions fall back to and what
+# /health reports, so everything the install needs is passed as an absolute path.
+INSTALL_DIR=""
+if [ "$installed" = 1 ]; then
+  if [ ! -L "$MADS_HOME_DIR/current" ] || ! INSTALL_DIR="$(cd "$MADS_HOME_DIR/current" 2>/dev/null && pwd -P)"; then
+    echo "app.sh: --installed needs an install at $MADS_HOME_DIR/current, and there is none." >&2
+    echo "Run make install-local (or mads versions install DIR --switch) first." >&2
+    exit 1
+  fi
+  for f in bin/mads bin/data bin/router bin/session bin/mesh bin/pipeline ui/index.html VERSION.json; do
+    if [ ! -e "$INSTALL_DIR/$f" ]; then
+      echo "app.sh: the install at $INSTALL_DIR is incomplete: $f is missing." >&2
+      exit 1
+    fi
+  done
+  MADS_BIN="$INSTALL_DIR/bin/mads"
+else
+  go build -ldflags "$GO_LDFLAGS" -o bin/mads ./cmd/mads
+  MADS_BIN="./bin/mads"
+fi
+MADS_HOME="$MADS_HOME_DIR" "$MADS_BIN" token ensure >/dev/null
 TOKEN=""
 IFS= read -r TOKEN < "$MADS_HOME_DIR/local.token" || true
 
@@ -212,6 +249,81 @@ check_reuse() { # <addr> <display name> <extra stop note>
   exit 1
 }
 
+# A pid's executable path, for --installed's reuse rule — best effort.
+pid_exe() { # <pid>
+  local exe
+  [ -n "$1" ] || return 0
+  if [ -e "/proc/$1/exe" ]; then
+    exe="$(readlink "/proc/$1/exe" 2>/dev/null || true)"
+  else
+    exe="$(ps -o comm= -p "$1" 2>/dev/null || true)" # full path on macOS
+  fi
+  exe="${exe% (deleted)}"
+  case "$exe" in /*) printf '%s\n' "$exe" ;; esac
+}
+
+# The current install's own version of one program, from its VERSION.json.
+install_service_version() { # <program>
+  sed -n 's/^ *"'"$1"'": *"\([^"]*\)".*/\1/p' "$INSTALL_DIR/VERSION.json" | head -n 1
+}
+
+# --installed: a service already answers on addr. Reuse it only if it is the
+# install's own version of <program>. Two dirty builds of one commit carry
+# the same version string, so a dirty one must also be running from the
+# current install's directory; a clean version is the same build wherever it
+# runs from (decision 7).
+check_reuse_installed() { # <addr> <display name> <program> <extra stop note>
+  local addr="$1" name="$2" prog="$3" note="$4" body ver want started pid exe ok=0
+  body="$(authed_curl -sf "http://$addr/health" 2>/dev/null || true)"
+  ver="$(health_field "$body" version)"
+  started="$(health_field "$body" started_at)"
+  want="$(install_service_version "$prog")"
+  pid="$(listener_pid "$addr")"
+  exe="$(pid_exe "$pid")"
+  if [ -n "$ver" ] && [ "$ver" = "$want" ]; then
+    if [ -n "$exe" ] && [ "${exe#"$INSTALL_DIR"/}" != "$exe" ]; then
+      ok=1
+    elif [ "${ver%-dirty}" = "$ver" ]; then
+      ok=1
+    fi
+  fi
+  if [ "$ok" = 1 ] || [ "${MADS_REUSE_SERVICES:-}" = 1 ]; then
+    echo "app.sh: reusing the $name already running on $addr (version ${ver:-unknown}${started:+, started $started})"
+    return 0
+  fi
+  {
+    if [ -n "$ver" ]; then
+      echo "app.sh: a $name of version $ver is already running on $addr${started:+ (started $started)}${exe:+ from $exe}."
+    else
+      echo "app.sh: a $name is already running on $addr, but it is an older build that doesn't report its version."
+    fi
+    echo "The current install ($INSTALL_DIR) has ${prog} ${want:-unknown}${ver:+, and a dirty build only matches when it runs from that directory}."
+    echo "Run scripts/app.sh --installed --restart to stop it and start the current install's services${note}, or quit the app and stop that $name${pid:+ (pid $pid)} yourself, or set MADS_REUSE_SERVICES=1 to use it anyway."
+  } >&2
+  exit 1
+}
+
+# --installed: a Mesh Service is already running; reuse it only if it runs
+# from the current install's directory.
+check_mesh_reuse_installed() { # <pid>
+  local pid="$1" exe
+  exe="$(pid_exe "$pid")"
+  if [ -n "$exe" ] && [ "${exe#"$INSTALL_DIR"/}" != "$exe" ]; then
+    echo "app.sh: reusing the Mesh Service already running (pid $pid) from $exe"
+    return 0
+  fi
+  if [ "${MADS_REUSE_SERVICES:-}" = 1 ]; then
+    echo "app.sh: reusing the Mesh Service already running (pid $pid)${exe:+ from $exe}"
+    return 0
+  fi
+  {
+    echo "app.sh: a Mesh Service is already running (pid $pid)${exe:+ from $exe}."
+    echo "The current install is $INSTALL_DIR, so other devices would reach another version's code."
+    echo "Run scripts/app.sh --installed --restart to stop it and start the current install's, or stop pid $pid yourself, or set MADS_REUSE_SERVICES=1 to use it anyway."
+  } >&2
+  exit 1
+}
+
 # The Mesh Service: one per mads home, holding $MADS_HOME/run/mesh.lock
 # with its pid (it has no local port to find it by, and may listen nowhere).
 MESH_LOCK="$MADS_HOME_DIR/run/mesh.lock"
@@ -295,7 +407,7 @@ sweep_children() {
   local pids=() pid pgid i alive
   while read -r pid; do
     [[ "$pid" =~ ^[0-9]+$ ]] && pids+=("$pid")
-  done < <(MADS_HOME="$MADS_HOME_DIR" ./bin/mads ps -router "http://$ROUTER_ADDR" 2>/dev/null | awk 'NR > 1 { print $3 }')
+  done < <(MADS_HOME="$MADS_HOME_DIR" "$MADS_BIN" ps -router "http://$ROUTER_ADDR" 2>/dev/null | awk 'NR > 1 { print $3 }')
   [ "${#pids[@]}" -gt 0 ] || return 0
   echo "app.sh: ${#pids[@]} session/pipeline child(ren) still running after the Router stopped: ${pids[*]}" >&2
   signal_children() { # <signal>
@@ -362,24 +474,37 @@ fi
 data_running=0 router_running=0 mesh_running=0
 if up "http://$DATA_ADDR/health"; then
   data_running=1
-  check_reuse "$DATA_ADDR" "Data Service" ""
+  if [ "$installed" = 1 ]; then
+    check_reuse_installed "$DATA_ADDR" "Data Service" data ""
+  else
+    check_reuse "$DATA_ADDR" "Data Service" ""
+  fi
 fi
 if up "http://$ROUTER_ADDR/health"; then
   router_running=1
-  check_reuse "$ROUTER_ADDR" "Router" " ($ROUTER_STOP_NOTE)"
+  if [ "$installed" = 1 ]; then
+    check_reuse_installed "$ROUTER_ADDR" "Router" router " ($ROUTER_STOP_NOTE)"
+  else
+    check_reuse "$ROUTER_ADDR" "Router" " ($ROUTER_STOP_NOTE)"
+  fi
 fi
 running_mesh="$(mesh_pid)"
 if [ -n "$running_mesh" ]; then
   mesh_running=1
-  check_mesh_reuse "$running_mesh"
+  if [ "$installed" = 1 ]; then
+    check_mesh_reuse_installed "$running_mesh"
+  else
+    check_mesh_reuse "$running_mesh"
+  fi
 fi
 
 if [ "$data_running" = 0 ]; then
-  go build -ldflags "$GO_LDFLAGS" -o bin/data ./services/data
+  data_cmd=./bin/data
+  if [ "$installed" = 1 ]; then data_cmd="$INSTALL_DIR/bin/data"; else go build -ldflags "$GO_LDFLAGS" -o bin/data ./services/data; fi
   # Its own process group (set -m): a Ctrl-C reaches this script and the
   # app, never the services directly, so cleanup decides the stop order.
   set -m
-  ./bin/data -addr "$DATA_ADDR" >> "$LOG_DIR/mads-data.log" 2>&1 &
+  "$data_cmd" -addr "$DATA_ADDR" >> "$LOG_DIR/mads-data.log" 2>&1 &
   started_data=$!
   set +m
   wait_up "http://$DATA_ADDR/health" "$started_data" "data service" "$LOG_DIR/mads-data.log"
@@ -387,10 +512,17 @@ if [ "$data_running" = 0 ]; then
 fi
 
 if [ "$router_running" = 0 ]; then
-  go build -ldflags "$GO_LDFLAGS" -o bin/router ./services/router
-  go build -ldflags "$GO_LDFLAGS" -o bin/session ./services/session
+  router_args=(-session-cmd ./bin/session)
+  router_cmd=./bin/router
+  if [ "$installed" = 1 ]; then
+    router_cmd="$INSTALL_DIR/bin/router"
+    router_args=(-session-cmd "$INSTALL_DIR/bin/session" -ui-dist "$INSTALL_DIR/ui")
+  else
+    go build -ldflags "$GO_LDFLAGS" -o bin/router ./services/router
+    go build -ldflags "$GO_LDFLAGS" -o bin/session ./services/session
+  fi
   set -m
-  ./bin/router -addr "$ROUTER_ADDR" -data-url "http://$DATA_ADDR" -session-cmd ./bin/session >> "$LOG_DIR/mads-router.log" 2>&1 &
+  "$router_cmd" -addr "$ROUTER_ADDR" -data-url "http://$DATA_ADDR" "${router_args[@]}" >> "$LOG_DIR/mads-router.log" 2>&1 &
   started_router=$!
   set +m
   wait_up "http://$ROUTER_ADDR/health" "$started_router" "router" "$LOG_DIR/mads-router.log"
@@ -398,9 +530,10 @@ if [ "$router_running" = 0 ]; then
 fi
 
 if [ "$mesh_running" = 0 ]; then
-  go build -ldflags "$GO_LDFLAGS" -o bin/mesh ./services/mesh
+  mesh_cmd=./bin/mesh
+  if [ "$installed" = 1 ]; then mesh_cmd="$INSTALL_DIR/bin/mesh"; else go build -ldflags "$GO_LDFLAGS" -o bin/mesh ./services/mesh; fi
   set -m
-  ./bin/mesh -router-url "http://$ROUTER_ADDR" -data-url "http://$DATA_ADDR" >> "$LOG_DIR/mads-mesh.log" 2>&1 &
+  "$mesh_cmd" -router-url "http://$ROUTER_ADDR" -data-url "http://$DATA_ADDR" >> "$LOG_DIR/mads-mesh.log" 2>&1 &
   started_mesh=$!
   set +m
   # No local port to wait on: it's up once it holds the lock (it then

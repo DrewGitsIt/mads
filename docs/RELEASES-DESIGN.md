@@ -324,6 +324,46 @@ Either way, electron-builder is a separate step, and one tag drives both.
   Syncing one of your devices then becomes `git fetch && git checkout <sha>
   && make install-local`; the remote version of that is R6.
 
+#### As built (R3a)
+
+- **`pkg/installdir`** owns the layout: `versions/<name>/{bin,ui,VERSION.json}`
+  plus relative `current` and `previous` symlinks. `VERSION.json` holds
+  `version`, `dirty`, `commit`, `installed_at` and a per-program `services`
+  map, each read from the binary's own `-ldflags` stamp with
+  `debug/buildinfo` (nothing is executed). The top-level version is
+  `mads`'s own.
+- **Names:** a clean version is its own name and installing it again is a
+  no-op (`--force` replaces it). A dirty, unstamped or composed version
+  (some program's version differs from `mads`'s, decision 8) gets `+` and
+  the first 8 hex characters of a sha256 over the installed `bin/`, so two
+  dirty builds of one commit are two directories and identical bytes are
+  "already installed".
+- **Composition:** programs or `ui/` missing from the source are
+  hard-linked (else copied) from `current`; no `current` is an error.
+  Install stages in `versions/.staging-*` and renames into place.
+- **`mads versions list [--json] | current | install DIR [--switch]
+  [--force] | switch NAME | gc [--keep N]`.** `gc` keeps `current`,
+  `previous`, the N newest by `installed_at` (default 3) and any version a
+  running process executes from (`/proc/*/exe` on Linux, `ps -axo pid=,comm=` on
+  macOS; the `mads` process asking is left out); if it can't list
+  processes it deletes nothing. Directories
+  without a readable `VERSION.json` are never deleted.
+- **`make install-local`** builds all six programs and the UI into
+  `dist/local`, then runs `dist/local/bin/mads versions install dist/local
+  --switch` against `$MADS_HOME`. It names the version by the stamp, not
+  `dev-<describe>`.
+- **`scripts/app.sh --installed`** runs data, router and mesh from the
+  *resolved* `current` directory (so their executable paths are the real
+  `versions/<name>/bin`), passing `-session-cmd` and `-ui-dist` as absolute
+  paths and leaving the cwd at the checkout. A running service is reused
+  only if its `/health` version is the install's (a dirty one must also run
+  from that directory); the mesh service only if it runs from it.
+  Switching `current` never touches running services: restart with
+  `scripts/app.sh --installed --restart`.
+- **Not built (R3b/R4):** `mads up`, and switching only when idle. The
+  Electron app still launches from the checkout, and the shell doesn't yet
+  install bundled services.
+
 ### R4: self-update
 
 1. **Check** (the user starts it; spec §14.3): fetch the manifest, verify

@@ -9,6 +9,7 @@
 //	mads run         -session ses_x -workspace ~/repo/mads [flags]
 //	mads uninstall   [-keep-data] [-yes]
 //	mads update      check | apply [-feed-url URL] [-router URL] [-yes]
+//	mads versions    list [--json] | current | install DIR [--switch] [--force] | switch NAME | gc [--keep N]
 //	mads orchestrate subjects | summary | send [-session ID] [-router URL]
 //	mads api [--data] METHOD PATH [-d BODY]
 //	mads token rotate | ensure
@@ -53,6 +54,8 @@ func main() {
 		err = cmdUninstall(os.Args[2:], os.Stdin, os.Stdout)
 	case "update":
 		err = cmdUpdate(os.Args[2:], os.Stdin, os.Stdout)
+	case "versions":
+		err = cmdVersions(os.Args[2:], os.Stdout)
 	case "orchestrate":
 		err = cmdOrchestrate(os.Args[2:], os.Stdout)
 	case "api":
@@ -106,6 +109,8 @@ func usage() {
   mads uninstall   [-keep-data] [-yes]
   mads update check [-router URL]
   mads update apply [-feed-url URL] [-router URL] [-yes]
+  mads versions list [--json] | current | install DIR [--switch] [--force] | switch NAME | gc [--keep N]
+      the versioned install under $MADS_HOME/versions (current/previous pointers); mads versions help
   mads orchestrate subjects [-session ID] [-router URL]
   mads orchestrate summary  -subject ID [-session ID] [-router URL]
   mads orchestrate send     -subject ID -text TEXT [-wait 30s] [-session ID] [-router URL]
