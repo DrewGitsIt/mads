@@ -510,7 +510,36 @@
 /* ── the status line (mockup §1) ─────────────────────────────────────────
    One row, one clause, ellipsis-truncated — never wraps, so the card's height
    is the same in every state and the rail can't reflow as states change. */
+/* The status line, then who runs the session and where: the agent mark,
+   then another device's sigil ("claude code on tower"). The status gives way
+   (it ellipsizes); the marks keep their width, so the agent mark ends every
+   card at the same place. */
+.statusRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ident {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* On the status line, not the title row: centred, no baseline nudge. */
+.ident .harness {
+  margin-top: 0;
+}
+
+.hostMark {
+  display: inline-flex;
+  line-height: 0;
+}
+
 .status {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1231,24 +1260,6 @@
 
 /* Mesh mode (docs/MESH-MODE-DESIGN.md D5). The host chip sits in the top
    row beside the harness mark, so it never adds a line to the card. */
-.hostChip {
-  flex: none;
-  max-width: 9ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: 600 var(--fs-chip) var(--sans);
-  color: var(--text2);
-  border: 1px solid var(--line-soft);
-  border-radius: 999px;
-  padding: 0 6px;
-}
-
-.hostStale {
-  color: var(--text3);
-  border-style: dashed;
-}
-
 .hostUnreachable {
   opacity: 0.6;
 }

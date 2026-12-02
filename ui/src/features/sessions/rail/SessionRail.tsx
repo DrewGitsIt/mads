@@ -8,6 +8,7 @@ import type { ShellInfo } from "../../../conversation/TerminalRenderer/ptyBridge
 import { SessionDeleteConfirmDialog } from "../actions/SessionDeleteConfirmDialog";
 import { DeviceScopeBar } from "./DeviceScopeBar";
 import { HarnessMark } from "./HarnessMark";
+import { HostMark } from "./HostMark";
 import { LinkConnector } from "./LinkConnector";
 import { linkBlockedTag } from "../links/linkDraft";
 import { StatusMark } from "./StatusMark";
@@ -1403,37 +1404,30 @@ function SessionRow({
         {linkEdit?.blocked && <span className={styles.linkBlockedTag}>{linkBlockedTag(linkEdit.blocked)}</span>}
         {/* The tint is colour alone; this is the same fact for a screen reader. */}
         {unseen && <span className={styles.srOnly}>New session</span>}
-        {/* Mesh mode: where a session from another device lives. */}
-        {session.host && !session.host.self && (
-          <span
-            className={[styles.hostChip, session.host.reachable ? "" : styles.hostStale].filter(Boolean).join(" ")}
-            title={
-              session.host.reachable
-                ? `Runs on ${session.host.name}`
-                : `${session.host.name} isn't answering — this is its last-known state`
-            }
-            data-rail-host={session.host.name}
-          >
-            {session.host.name}
-          </span>
-        )}
-        <HarnessMark provider={session.provider} />
         <span className={styles.when} title={stampTitle}>
           {stamp}
         </span>
       </div>
       {/* Always rendered, one clause, never wrapped: the card's height must be
           identical in every state so a state change repaints and never reflows. */}
-      <div className={[styles.status, styles[`status-${status.tone}`]].join(" ")} role="status">
-        <StatusMark kind={status.kind} />
-        <span className={styles.statusLabel}>{status.label}</span>
-        {status.since && <StatusElapsed since={status.since} />}
-        {/* Only while resting: a live state's clause is the thing to read. */}
-        {work && RESTING.has(status.kind) && (
-          <span className={styles.workNote} data-work-note={work.kind}>
-            · {workNote(work)}
-          </span>
-        )}
+      <div className={styles.statusRow}>
+        <div className={[styles.status, styles[`status-${status.tone}`]].join(" ")} role="status">
+          <StatusMark kind={status.kind} />
+          <span className={styles.statusLabel}>{status.label}</span>
+          {status.since && <StatusElapsed since={status.since} />}
+          {/* Only while resting: a live state's clause is the thing to read. */}
+          {work && RESTING.has(status.kind) && (
+            <span className={styles.workNote} data-work-note={work.kind}>
+              · {workNote(work)}
+            </span>
+          )}
+        </div>
+        {/* Who runs it, then where: "claude code on tower". Beside the live
+            region, not in it, so a state change doesn't re-announce them. */}
+        <span className={styles.ident}>
+          <HarnessMark provider={session.provider} />
+          {session.host && !session.host.self && <HostMark host={session.host} />}
+        </span>
       </div>
       {/* One reason, never an inventory: workspace beats branch beats dir. */}
       {reason && (
