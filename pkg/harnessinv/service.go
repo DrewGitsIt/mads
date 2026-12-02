@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/harnesscatalog"
 	"github.com/drewkidwell/mads/pkg/harnesspin"
 )
@@ -23,22 +24,33 @@ type Service struct {
 	// re-reads the user's shell environment there (pkg/shellenv), so a
 	// harness installed into a new PATH directory is found.
 	BeforeRescan func(ctx context.Context)
+	// OnChange, when set, receives what changed since the last scan: the
+	// copy mads runs for a harness was installed, removed, updated or
+	// switched. The router appends each as a harness.changed event.
+	OnChange func(ctx context.Context, changes []contracts.HarnessChangedPayload)
 
-	mu sync.Mutex
+	mu      sync.Mutex
+	tracker *changeTracker
 }
 
 // NewService returns a Service whose pins and version cache live under
 // madsHome.
 func NewService(madsHome string, opts Options) *Service {
 	opts.MadsHome = madsHome
-	return &Service{scanner: NewScanner(opts), madsHome: madsHome}
+	return &Service{scanner: NewScanner(opts), madsHome: madsHome, tracker: newChangeTracker(madsHome)}
 }
 
-// Inventory scans the device now.
+// Inventory scans the device now, and reports what changed since the last
+// scan to OnChange.
 func (s *Service) Inventory(ctx context.Context) Inventory {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.scanner.Scan(ctx)
+	inv := s.scanner.Scan(ctx)
+	changes := s.tracker.diff(inv)
+	s.mu.Unlock()
+	if len(changes) > 0 && s.OnChange != nil {
+		s.OnChange(ctx, changes)
+	}
+	return inv
 }
 
 // Rescan runs BeforeRescan (the shell environment), then scans.

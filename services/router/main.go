@@ -504,7 +504,19 @@ func main() {
 		shellEnv.set(r)
 		log.Printf("router: rescan: %s", r.Summary())
 	}
-	go harnesses.Inventory(context.Background())
+	// Version tracking: each scan's changes to the copy mads runs
+	// (installed, removed, updated, switched) go on the event log, and a
+	// local check every few minutes catches self-updaters (codex's daemon
+	// hourly; claude, goose and others on their own schedules) while
+	// nobody has Settings open. Local stats only: no network, so not an
+	// update check (spec §14.3).
+	harnesses.OnChange = appendHarnessChanges(data)
+	go func() {
+		harnesses.Inventory(context.Background())
+		for range time.Tick(harnessCheckInterval) {
+			harnesses.Inventory(context.Background())
+		}
+	}()
 	pf := preflight.New(preflight.Deps{Data: data, Providers: providers, MadsHome: *madsHome, ShellEnv: shellEnv.get, Harnesses: harnesses.Inventory})
 
 	extraOrigins, err := localguard.ParseOrigins(*allowedOrigins)
@@ -737,6 +749,10 @@ func defaultMeshName() string {
 	return h
 }
 
+// harnessCheckInterval is how often the router re-checks installed
+// harnesses for changes: a stat per copy, a probe only for a changed one.
+const harnessCheckInterval = 5 * time.Minute
+
 // shellEnvState is the latest shellenv result: set at start and by each
 // harness rescan, read by preflight's shell_env row.
 type shellEnvState struct {
@@ -757,4 +773,23 @@ func (s *shellEnvState) get() *shellenv.Result {
 	defer s.mu.Unlock()
 	r := s.r
 	return &r
+}
+
+// appendHarnessChanges returns the inventory's OnChange: each change to the
+// copy of a harness mads runs goes on the event log as a system-level
+// harness.changed, for the UI (a session whose harness changed under it)
+// and for history. Best effort: a failed append is logged, not retried.
+func appendHarnessChanges(data *dataclient.Client) func(context.Context, []contracts.HarnessChangedPayload) {
+	return func(ctx context.Context, changes []contracts.HarnessChangedPayload) {
+		for _, c := range changes {
+			log.Printf("router: harness %s %s: %s %s -> %s %s", c.Harness, c.Change, c.PrevPath, c.PrevVersion, c.Path, c.Version)
+			raw, err := json.Marshal(c)
+			if err != nil {
+				continue
+			}
+			if err := data.Append(ctx, &contracts.Envelope{Type: contracts.HarnessChanged, Actor: "router", Payload: raw}); err != nil {
+				log.Printf("router: append harness.changed: %v", err)
+			}
+		}
+	}
 }

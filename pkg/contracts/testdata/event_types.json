@@ -114,6 +114,7 @@
   "config.updated",
   "attachment.added",
   "account.auth_changed",
+  "harness.changed",
   "merge.attempted",
   "merge.conflicted",
   "merge.completed",

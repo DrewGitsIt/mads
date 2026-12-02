@@ -1348,6 +1348,25 @@ export interface SessionProvisioningPayload {
   mode?: "in_place" | "worktree"; // "worktree" step only
   skipped?: boolean; // "hook" step only: no commit hook was installed
   provider?: string; // "provider_ready" step only
+  /** "provider_ready" only, for a harness in the catalog: the binary this session's agent runs. */
+  harness_path?: string;
+  harness_version?: string;
+}
+
+/**
+ * Payload of the global "harness.changed" event (pkg/contracts/harness.go):
+ * the copy of a harness mads runs on this device was installed, removed,
+ * updated in place, or switched to another copy.
+ */
+export interface HarnessChangedPayload {
+  harness: string;
+  adapter?: string;
+  change: "installed" | "removed" | "updated" | "switched";
+  path?: string;
+  version?: string;
+  channel?: string;
+  prev_path?: string;
+  prev_version?: string;
 }
 
 // mirrors pkg/contracts/session.go Commit

@@ -393,3 +393,56 @@ The inventory provides what those need:
      then, pin routes are Deny over the mesh.
    - Recorded for the releases workstream in `docs/RELEASES-DESIGN.md`
      ("Note from the harness workstream").
+
+## Increment 2: version tracking (built 2026-12-02)
+
+Goal: mads knows which version of each harness it runs, notices when that
+changes (most harnesses update themselves), and tells a session whose
+harness changed under it. Built on the inventory's fingerprints. Local only:
+nothing here makes a network call, so it isn't an update check (spec §14.3).
+
+- **V1: what each session runs.** When a session's harness is ready, the
+  runner records the binary's path and version on the `provider_ready`
+  provisioning event (`harness_path`, `harness_version`).
+  `harnessinv.Scanner.Identify` reads the version from the probe cache
+  by fingerprint, so it normally doesn't exec anything. Providers outside
+  the catalog (fake) record nothing.
+- **V2: change history.** The inventory service compares each scan's
+  chosen copy, for harnesses mads drives, with the last seen state. That
+  state is kept in `$MADS_HOME/harness-state.json`, so a change made while
+  mads was stopped is still reported. The first scan ever is a silent
+  baseline. Each change becomes a system-level `harness.changed` event:
+  `installed`, `removed`, `updated` (same path, new version or resolved
+  binary) or `switched` (another path: a pin, a PATH change). The router
+  re-checks every 5 minutes (a stat per copy) to catch self-updaters while
+  nobody has Settings open.
+- **V3: a session told its harness changed.** The session workspace shows
+  a banner when a `harness.changed` for its provider was logged after its
+  latest `provider_ready`: "Codex (ChatGPT) was updated to 0.173.0 · This
+  session started on … 0.172.0 and keeps running it until the agent
+  restarts · Restart agent". Restart reuses the existing bounce. It's built
+  from events only (history, then live), with no scan on open, and is off
+  for sessions on another device. A removal is worded without a restart,
+  since a restart would fail.
+- Verified: Go tests (runner stamping, change kinds, restart persistence,
+  the Data Service accepting the event); vitest (drift logic);
+  `ui/e2e/harness-drift.spec.ts` (banner, then cleared by Restart agent);
+  and a scratch stack on this device (baseline, then `switched` events
+  from a real pin and unpin).
+
+### Open decisions for the next steps
+
+- **Compatibility (spec §14.9).** The spec wants a mads-version ↔
+  harness-version mapping with a warning *before* use. Decision 5 says
+  the hand-kept windows in `compat.go` aren't worth maintaining.
+  Candidates:
+  - drop the windows and show versions only;
+  - record evidence: each session start's (harness, version, outcome),
+    then warn when the chosen version has never had a successful session
+    on this device but an earlier one has;
+  - keep windows but make them catalog YAML.
+- **Latest available versions** (needed for the local update experience).
+  Sources differ by install channel: npm registry, GitHub releases,
+  Homebrew, codex's own update cache, the ACP registry for adapters. Spec
+  §14.3 makes checks user-initiated. Open: does opening Settings count, or
+  only an explicit "Check for updates"?

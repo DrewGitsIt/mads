@@ -333,3 +333,39 @@ func TestEncodesEmptyListsAsArrays(t *testing.T) {
 		t.Errorf("null list in %s", data)
 	}
 }
+
+func TestIdentifyUsesTheCacheAndPrunesNothing(t *testing.T) {
+	d := newDevice(t)
+	codex := d.install(filepath.Join(d.path1, "codex"))
+	goose := d.install(filepath.Join(d.path1, "goose"))
+	p := newProbe(map[string]string{codex: "codex-cli 0.172.0", goose: " 1.45.0"})
+	ctx := context.Background()
+	NewScanner(Options{MadsHome: d.madsHome, Probe: p.probe}).Scan(ctx)
+	before := p.total()
+
+	id, ok := NewScanner(Options{MadsHome: d.madsHome, Probe: p.probe}).Identify(ctx, "codex")
+	if !ok || id.Harness != "codex" || id.Path != codex || id.Version != "0.172.0" {
+		t.Fatalf("Identify = %+v, %v", id, ok)
+	}
+	if p.total() != before {
+		t.Errorf("Identify probed a cached binary")
+	}
+	// goose's cache entry survives Identify's save.
+	NewScanner(Options{MadsHome: d.madsHome, Probe: p.probe}).Identify(ctx, "goose")
+	if p.total() != before {
+		t.Errorf("Identify pruned another harness's cache entry")
+	}
+	if _, ok := NewScanner(Options{Probe: p.probe}).Identify(ctx, "fake"); ok {
+		t.Error("Identify answered for a provider with no catalog entry")
+	}
+}
+
+func TestIdentifyProbesANewBinary(t *testing.T) {
+	d := newDevice(t)
+	codex := d.install(filepath.Join(d.path1, "codex"))
+	p := newProbe(map[string]string{codex: "codex-cli 0.173.0"})
+	id, ok := NewScanner(Options{MadsHome: d.madsHome, Probe: p.probe}).Identify(context.Background(), "codex")
+	if !ok || id.Version != "0.173.0" || p.total() != 1 {
+		t.Errorf("Identify = %+v, %v after %d probes", id, ok, p.total())
+	}
+}

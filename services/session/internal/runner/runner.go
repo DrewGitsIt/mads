@@ -27,6 +27,8 @@ import (
 	"github.com/drewkidwell/mads/pkg/dataclient"
 	"github.com/drewkidwell/mads/pkg/delegates"
 	"github.com/drewkidwell/mads/pkg/githook"
+	"github.com/drewkidwell/mads/pkg/harnessinv"
+	"github.com/drewkidwell/mads/pkg/harnesspin"
 	"github.com/drewkidwell/mads/pkg/inbound"
 	"github.com/drewkidwell/mads/pkg/linkwrap"
 	"github.com/drewkidwell/mads/pkg/sessionwt"
@@ -635,7 +637,14 @@ func (r *Runner) Start(ctx context.Context) error {
 		r.markOrchestrateLinks(ctx, status, "")
 	}
 
-	r.appendProvisioning(ctx, contracts.SessionProvisioningPayload{Step: "provider_ready", Provider: sess.Provider})
+	ready := contracts.SessionProvisioningPayload{Step: "provider_ready", Provider: sess.Provider}
+	// Which binary the agent runs, and its version: the copy binlocate
+	// resolved for this spawn, versioned from the inventory's probe cache
+	// (an exec only for a binary never seen before).
+	if id, ok := harnessinv.NewScanner(harnessinv.Options{MadsHome: harnesspin.Home()}).Identify(ctx, sess.Provider); ok {
+		ready.HarnessPath, ready.HarnessVersion = id.Path, id.Version
+	}
+	r.appendProvisioning(ctx, ready)
 	if err := r.data.Append(ctx, &contracts.Envelope{
 		Type:      contracts.SessionActivityChanged,
 		SessionID: r.sessionID,

@@ -439,13 +439,16 @@ func (s *Scanner) loadCache() {
 	}
 }
 
-// saveCache keeps only the fingerprints seen in this scan, so entries for
-// replaced binaries don't accumulate.
+// saveCache writes the cache. A full scan passes the fingerprints it saw,
+// so entries for replaced binaries don't accumulate; a partial lookup
+// (Identify) passes nil and prunes nothing.
 func (s *Scanner) saveCache(seen map[string]bool) {
 	s.mu.Lock()
-	for k := range s.cache {
-		if !seen[k] {
-			delete(s.cache, k)
+	if seen != nil {
+		for k := range s.cache {
+			if !seen[k] {
+				delete(s.cache, k)
+			}
 		}
 	}
 	data, err := json.MarshalIndent(s.cache, "", "  ")
@@ -499,4 +502,54 @@ func realpath(p string) string {
 		return r
 	}
 	return p
+}
+
+// Identity is the copy of a harness mads runs, as a session or a change
+// event records it.
+type Identity struct {
+	Harness  string `json:"harness"`
+	Path     string `json:"path"`
+	Realpath string `json:"realpath"`
+	Channel  string `json:"channel,omitempty"`
+	Version  string `json:"version,omitempty"`
+}
+
+// Identify reports the copy mads runs for the provider registered as
+// adapter (binlocate.Find's answer, the same one a spawn just used), with
+// its version from the cache when its fingerprint is known, else from one
+// probe. False for a provider with no catalog entry (fake) or no usable
+// copy. Cheaper than Scan: one stat, usually no exec.
+func (s *Scanner) Identify(ctx context.Context, adapter string) (Identity, bool) {
+	var entry harnesscatalog.Harness
+	found := false
+	for _, e := range s.opts.Catalog {
+		if e.Adapter != "" && e.Adapter == adapter {
+			entry, found = e, true
+		}
+	}
+	if !found {
+		return Identity{}, false
+	}
+	path, err := binlocate.Find(entry.Bin)
+	if err != nil {
+		return Identity{}, false
+	}
+	rp := realpath(path)
+	info, err := os.Stat(rp)
+	if err != nil {
+		return Identity{}, false
+	}
+	c := Copy{Realpath: rp, Size: info.Size(), ModTime: info.ModTime().UTC()}
+	key := fingerprint(c)
+	s.mu.Lock()
+	r, hit := s.cache[key]
+	s.mu.Unlock()
+	if !hit {
+		r = s.probe(ctx, adapter, entry, rp)
+		s.mu.Lock()
+		s.cache[key] = r
+		s.mu.Unlock()
+		s.saveCache(nil)
+	}
+	return Identity{Harness: entry.ID, Path: path, Realpath: rp, Channel: entry.ChannelOf(rp), Version: r.Version}, true
 }
