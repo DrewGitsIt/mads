@@ -280,16 +280,22 @@ var Routes = map[string]Class{
 	"POST /sign-in-forwards":      Deny,
 	"GET /imports/conversations":  Deny,
 	"POST /imports/conversations": Deny,
-	"POST /update/check":          Deny,
-	"GET /registry/index":         Deny,
-	"POST /registry/install":      Deny,
-	"POST /registry/update":       Deny,
-	"POST /registry/publish":      Deny,
-	"GET /metrics/cost":           Deny,
-	"GET /metrics/agents":         Deny,
-	"GET /metrics/tasks":          Deny,
-	"GET /metrics/capabilities":   Deny,
-	"GET /metrics/pipelines":      Deny,
+	// Updating mads is this device's user's alone; an admin device staging
+	// an update on a host is R6, and will get its own route and grant.
+	"POST /update/check":        Deny,
+	"GET /update/status":        Deny,
+	"POST /update/stage":        Deny,
+	"POST /update/apply":        Deny,
+	"DELETE /update/apply":      Deny,
+	"GET /registry/index":       Deny,
+	"POST /registry/install":    Deny,
+	"POST /registry/update":     Deny,
+	"POST /registry/publish":    Deny,
+	"GET /metrics/cost":         Deny,
+	"GET /metrics/agents":       Deny,
+	"GET /metrics/tasks":        Deny,
+	"GET /metrics/capabilities": Deny,
+	"GET /metrics/pipelines":    Deny,
 
 	// GET /repos/state?path= reads the branch facts of whatever checkout
 	// holds an arbitrary host path, not one of a session's repos: over the
