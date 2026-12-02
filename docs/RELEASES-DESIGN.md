@@ -82,6 +82,34 @@ version to send as `clientInfo` (see R1).
       packages aren't signed, so the update must be verified against the
       signed manifest.
     - **CLI services tarball:** for headless machines such as the Spark.
+14. **Release signing: plain Ed25519, plus attestations and an approval
+    step (2026-12-02).**
+    - **One key format for both layers.** electron-builder signs its own
+      `latest*.yml` update manifests with Ed25519 keys (PEM, PKCS#8), and
+      electron-updater rejects a manifest that doesn't verify against the
+      keys built into the app. mads's own `manifest.json` is signed with
+      the same kind of key, using `openssl pkeyutl -sign -rawin`, and
+      verified with Go's standard library (`crypto/x509` +
+      `crypto/ed25519`), so `pkg/update` adds no dependency. A local test
+      on 2026-12-02 confirmed an openssl signature verifies in Go and a
+      one-byte change fails.
+    - **Not minisign.** Minisign (Tauri, Zig) would be a second key format
+      next to electron-builder's, and verifying it in Go needs BLAKE2b
+      from outside the standard library.
+    - **Several trusted keys** are built in, so a key can be rotated: sign
+      with the new key while the old one is still trusted, then drop it.
+    - **Downgrade and freeze protection:** the signed manifest carries the
+      version and publish time. The updater refuses a manifest older than
+      the installed release unless the user is rolling back on purpose,
+      so an old, validly signed manifest can't be replayed.
+    - **Build provenance:** the release workflow also runs
+      `actions/attest-build-provenance`, so anyone can check an artifact
+      with `gh attestation verify`. The updater doesn't depend on it
+      (sigstore-go is heavy and needs Sigstore's trust root).
+    - **Approval:** the signing job runs in a protected GitHub environment
+      (`release`) that waits for Drew's approval, so pushing a tag alone
+      can't produce a signed release. The private key is a secret of that
+      environment only.
 
 ## The problem today
 
@@ -296,12 +324,16 @@ Pushing a `v*` tag runs one workflow:
    - macOS: dmg plus zip, built on a macOS runner.
    - On macOS, the Go binaries are signed with hardened runtime in
      `afterPack`, then the app is signed and notarized.
-6. `manifest.json` (version, notes, `shell_api`, `mesh_api`, and per platform
-   the URLs and sha256 of the services tarball and app), then
-   `manifest.json.minisig`, signed with a key kept in a CI secret. The
-   public key is built into `pkg/update`.
-7. Publish a GitHub Release. The manifest is at the stable
-   `releases/latest/download/manifest.json`.
+6. `manifest.json` (version, publish time, notes, `shell_api`, `mesh_api`,
+   and per platform the URLs, sha256 and size of the services tarball and
+   app), then `manifest.json.sig`, a raw Ed25519 signature (decision 14).
+   The signing key is a secret of the protected `release` environment; the
+   public keys are built into `pkg/update`. electron-builder signs its own
+   `latest*.yml` with the same kind of key.
+7. Attest build provenance for every artifact
+   (`actions/attest-build-provenance`).
+8. Publish a GitHub Release, as a draft until checked. The manifest is at
+   the stable `releases/latest/download/manifest.json`.
 
 **Settled (decision 12): scripts. The comparison as it stood:**
 
@@ -448,6 +480,11 @@ problems on Drew's own devices first.
 - ~~**O7**~~ – settled: decision 13.
 
 ## Not yet tested
+
+- **electron-builder's signed update manifests:** which electron-builder /
+  electron-updater versions first shipped them (one report says 6.8.2
+  didn't; current is 26.18.0 / 6.8.11). Confirm with a dry run that signs
+  `latest-linux.yml` and then tampers with it.
 
 - **macOS packaging:** signing nested Go binaries, notarization, and
   Gatekeeper with a curl-installed CLI.

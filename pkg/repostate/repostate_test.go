@@ -111,8 +111,9 @@ func TestCacheInvalidate(t *testing.T) {
 
 // reports counts onChange calls per git dir.
 type reports struct {
-	mu sync.Mutex
-	n  map[string]int
+	mu     sync.Mutex
+	n      map[string]int
+	settle time.Duration // how long waitFor watches for an overshoot; 300ms if unset
 }
 
 func (r *reports) add(gitDir string) {
@@ -135,7 +136,11 @@ func (r *reports) waitFor(t *testing.T, gitDir string, want int, what string) {
 	for r.get(gitDir) < want && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
-	time.Sleep(300 * time.Millisecond)
+	settle := r.settle
+	if settle == 0 {
+		settle = 300 * time.Millisecond
+	}
+	time.Sleep(settle)
 	if got := r.get(gitDir); got != want {
 		t.Fatalf("%s: %d reports, want %d", what, got, want)
 	}
@@ -148,8 +153,11 @@ func TestWatcher(t *testing.T) {
 	run(t, repo, "worktree", "add", "-q", "-b", "feature", wt)
 	wtGitDir := filepath.Join(gitDir, "worktrees", "wt")
 
-	r := &reports{n: map[string]int{}}
-	w := NewWatcher(r.add, Options{Quiet: 100 * time.Millisecond, MaxWait: time.Second, Poll: time.Hour, Safety: time.Hour})
+	// Quiet is wide enough that three back-to-back `git commit`s on a slow
+	// runner under -race (one can take over 100ms on macOS CI) still read
+	// as one burst; settle outlasts it so an extra report would be seen.
+	r := &reports{n: map[string]int{}, settle: 900 * time.Millisecond}
+	w := NewWatcher(r.add, Options{Quiet: 400 * time.Millisecond, MaxWait: 5 * time.Second, Poll: time.Hour, Safety: time.Hour})
 	t.Cleanup(w.Close)
 	w.Set([]Spec{{GitDir: gitDir, Worktrees: []string{wtGitDir}}})
 

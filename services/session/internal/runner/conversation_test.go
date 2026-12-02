@@ -248,10 +248,13 @@ func TestPermissionParkStatusFlow(t *testing.T) {
 		return len(changes) == 1 && changes[0].ToolUseID == "t1" && changes[0].Status == "pending"
 	})
 
-	reqs := r.PermissionRequests()
-	if len(reqs) != 1 {
-		t.Fatalf("pending permission requests = %d, want 1", len(reqs))
-	}
+	// RequestPermission writes the pending status before it registers the
+	// request, so the request can lag the event by a moment.
+	var reqs []provider.PermissionRequest
+	waitFor(t, "the parked request", func() bool {
+		reqs = r.PermissionRequests()
+		return len(reqs) == 1
+	})
 	if !r.ResolvePermission(reqs[0].ID, "allow") {
 		t.Fatal("ResolvePermission returned false")
 	}
