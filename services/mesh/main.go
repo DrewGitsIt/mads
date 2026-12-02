@@ -27,12 +27,12 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
-	"runtime/debug"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/drewkidwell/mads/pkg/buildinfo"
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/dataclient"
 	"github.com/drewkidwell/mads/pkg/devicekey"
@@ -159,6 +159,7 @@ func main() {
 		Audit:              data,
 		RouterURL:          target,
 		Commit:             commit(),
+		Version:            buildinfo.Version(),
 		FS:                 fsys,
 		WhoIsTTL:           *whoisTTL,
 		Token:              tokens,
@@ -397,25 +398,6 @@ func shortHostname() string {
 	return h
 }
 
-func commit() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return ""
-	}
-	rev, dirty := "", false
-	for _, s := range info.Settings {
-		switch s.Key {
-		case "vcs.revision":
-			rev = s.Value
-		case "vcs.modified":
-			dirty = s.Value == "true"
-		}
-	}
-	if len(rev) > 12 {
-		rev = rev[:12]
-	}
-	if dirty && rev != "" {
-		rev += "-dirty"
-	}
-	return rev
-}
+// commit is this build's short commit, "-dirty" when it was built with
+// uncommitted edits to tracked files (pkg/buildinfo, decision 7).
+func commit() string { return buildinfo.ShortCommit() }

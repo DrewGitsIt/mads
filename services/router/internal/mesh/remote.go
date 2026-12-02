@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/drewkidwell/mads/pkg/buildinfo"
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/dataclient"
 )
@@ -28,6 +29,7 @@ type pairedState struct {
 	reason    string
 	rtt       time.Duration
 	checkedAt time.Time
+	version   string // from its last hello (pkg/buildinfo)
 }
 
 // remoteSeen is a device's latest hello, and what this Router last wrote
@@ -240,6 +242,22 @@ func (m *Manager) observePaired(peerID string, p Probe) {
 	defer m.mu.Unlock()
 	if st, ok := m.paired[peerID]; ok {
 		st.reach, st.reason, st.rtt, st.checkedAt = p.State, p.Reason, p.RTT, m.opts.Now()
+		if p.State == contracts.PeerConnected {
+			st.version = p.Hello.MadsVersion
+		}
+	}
+}
+
+// localVersion is this device's own stamped version, what a peer's is
+// compared with. A var so tests can set it.
+var localVersion = buildinfo.Version()
+
+// setVersion puts a peer's version, as last heard, and how it compares
+// with this device's on s. Nothing until a hello was heard.
+func setVersion(s *contracts.PeerStatus, version string) {
+	s.MadsVersion = version
+	if version != "" || s.MadsCommit != "" {
+		s.VersionCompare = buildinfo.Compare(localVersion, version)
 	}
 }
 

@@ -71,6 +71,10 @@ done
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$REPO_ROOT"
 
+# Every binary is stamped with this checkout's version (pkg/buildinfo,
+# scripts/version.sh), the same as `make build`.
+GO_LDFLAGS="-X github.com/drewkidwell/mads/pkg/buildinfo.version=$(sh scripts/version.sh)"
+
 DATA_ADDR="${MADS_DATA_ADDR:-localhost:17374}"
 ROUTER_ADDR="${MADS_ROUTER_ADDR:-localhost:17373}"
 LOG_DIR="${MADS_APP_LOG_DIR:-/tmp}"
@@ -91,7 +95,7 @@ fi
 # read it for our own /health calls. `mads token ensure` refuses a token file
 # other users can read.
 MADS_HOME_DIR="${MADS_HOME:-$HOME/.mads}"
-go build -o bin/mads ./cmd/mads
+go build -ldflags "$GO_LDFLAGS" -o bin/mads ./cmd/mads
 MADS_HOME="$MADS_HOME_DIR" ./bin/mads token ensure >/dev/null
 TOKEN=""
 IFS= read -r TOKEN < "$MADS_HOME_DIR/local.token" || true
@@ -371,7 +375,7 @@ if [ -n "$running_mesh" ]; then
 fi
 
 if [ "$data_running" = 0 ]; then
-  go build -o bin/data ./services/data
+  go build -ldflags "$GO_LDFLAGS" -o bin/data ./services/data
   # Its own process group (set -m): a Ctrl-C reaches this script and the
   # app, never the services directly, so cleanup decides the stop order.
   set -m
@@ -383,8 +387,8 @@ if [ "$data_running" = 0 ]; then
 fi
 
 if [ "$router_running" = 0 ]; then
-  go build -o bin/router ./services/router
-  go build -o bin/session ./services/session
+  go build -ldflags "$GO_LDFLAGS" -o bin/router ./services/router
+  go build -ldflags "$GO_LDFLAGS" -o bin/session ./services/session
   set -m
   ./bin/router -addr "$ROUTER_ADDR" -data-url "http://$DATA_ADDR" -session-cmd ./bin/session >> "$LOG_DIR/mads-router.log" 2>&1 &
   started_router=$!
@@ -394,7 +398,7 @@ if [ "$router_running" = 0 ]; then
 fi
 
 if [ "$mesh_running" = 0 ]; then
-  go build -o bin/mesh ./services/mesh
+  go build -ldflags "$GO_LDFLAGS" -o bin/mesh ./services/mesh
   set -m
   ./bin/mesh -router-url "http://$ROUTER_ADDR" -data-url "http://$DATA_ADDR" >> "$LOG_DIR/mads-mesh.log" 2>&1 &
   started_mesh=$!

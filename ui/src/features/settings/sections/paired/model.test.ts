@@ -8,6 +8,9 @@ import {
   levelOf,
   needsConfirm,
   relTime,
+  selfVersion,
+  versionDetail,
+  versionNote,
   shortFingerprint,
   showSessionsWhy,
   statusCell,
@@ -170,5 +173,35 @@ describe("paired devices model", () => {
     expect(relTime("2026-11-19T11:55:00Z", now)).toBe("5 min ago");
     expect(relTime("2026-11-19T09:00:00Z", now)).toBe("3 h ago");
     expect(relTime("2026-11-17T09:00:00Z", now)).toMatch(/^Nov 1[67]$/);
+  });
+});
+
+describe("mads version (docs/RELEASES-DESIGN.md R1)", () => {
+  const at = (mads_version: string | undefined, version_compare: Parameters<typeof versionNote>[0]["version_compare"]) =>
+    row({ ...MAC, mads_version, version_compare });
+
+  it("warns only on a different version", () => {
+    expect(versionNote(at("v0.4.1", "different"), "computer")).toMatchObject({ text: "Different mads", tone: "warn" });
+    expect(versionNote(at("v0.4.0", "same"), "computer")).toBeNull();
+    expect(versionNote(at(undefined, "unknown"), "computer")).toBeNull();
+  });
+
+  it("shows a peer's active work without warning, and not this device's on every row", () => {
+    const note = versionNote(at("v0.4.0-2-gabc1234-dirty", "peer_active_work"), "computer");
+    expect(note).toMatchObject({ text: "Active work", tone: "muted" });
+    expect(note?.tip).toContain("v0.4.0-2-gabc1234-dirty");
+    expect(versionNote(at("v0.4.0", "local_active_work"), "computer")).toBeNull();
+  });
+
+  it("details say how the version compares, and nothing before a hello", () => {
+    expect(versionDetail(at("v0.4.0", "same"), "computer")).toEqual({ value: "v0.4.0", help: "The same as this computer." });
+    expect(versionDetail(at(undefined, "unknown"), "computer")).toEqual({ value: "Unknown", help: "Too old to report one." });
+    expect(versionDetail(at(undefined, undefined), "computer")).toBeNull();
+  });
+
+  it("this device's own version marks active work", () => {
+    expect(selfVersion("v0.4.0")).toEqual({ text: "mads v0.4.0", activeWork: false });
+    expect(selfVersion("v0.4.0-1-gabc1234-dirty")).toEqual({ text: "mads v0.4.0-1-gabc1234-dirty · active work", activeWork: true });
+    expect(selfVersion(undefined)).toBeNull();
   });
 });

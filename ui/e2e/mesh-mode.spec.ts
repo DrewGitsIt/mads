@@ -837,6 +837,10 @@ test.describe("mesh mode", () => {
     await expect(row.locator("[data-lets]")).toHaveText("control");
     await expect(row.locator("[data-status]")).toContainText("Connected");
     await expect(row.getByRole("switch", { name: "Show mads sessions from peerbox" })).toHaveAttribute("aria-checked", "true");
+    // The same mads version as this device (both e2e stacks are stamped alike): no version tag
+    // (docs/RELEASES-DESIGN.md R1). This device's own version heads the section.
+    await expect(page.locator("[data-self-version]")).toHaveText("mads v0.0.0-e2e");
+    await expect(row.locator("[data-version-tag]")).toHaveCount(0);
 
     const grant = (r: import("@playwright/test").Response) => r.request().method() === "PUT" && /\/devices\/[A-Z2-7]{52}\/grant$/.test(r.url());
     const [viewPut] = await Promise.all([
@@ -906,6 +910,8 @@ test.describe("mesh mode", () => {
       const row = page.locator('[data-device="sparkbox"]');
       await expect(row.getByRole("button", { name: /What sparkbox may do/ })).toHaveText("view");
       await expect(row.locator("[data-lets]")).toHaveText("control");
+      // sparkbox runs a different mads: a warning tag, never a block (docs/RELEASES-DESIGN.md R1).
+      await expect(row.locator("[data-version-tag]")).toHaveText("Different mads", { timeout: 15_000 });
     } finally {
       await apiFetch(`${viewer.routerURL}/devices/${spark.fingerprint}/remove-everywhere`, {
         method: "POST",

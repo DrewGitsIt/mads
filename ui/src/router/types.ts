@@ -2314,10 +2314,20 @@ export interface DiagnoseResult {
   suggestions: string[];
 }
 
-// mirrors services/router/internal/api/version.go VersionInfo
+// mirrors pkg/buildinfo Info (services/router/internal/api/version.go)
 export interface VersionInfo {
+  /** "v0.4.0", "v0.4.0-3-g561a23b", "…-dirty" (active work), or "unstamped". */
   version: string;
+  commit?: string;
+  commit_time?: string;
+  /** Built with uncommitted edits to tracked files (active work). */
+  dirty: boolean;
+  /** The version came from scripts/version.sh. */
+  stamped: boolean;
 }
+
+/** A device's mads version against this one's (pkg/buildinfo Compare). Only "different" warns. */
+export type VersionCompare = "same" | "different" | "peer_active_work" | "local_active_work" | "unknown";
 
 // mirrors pkg/update/check.go CheckResult (W7.5) — Detail carries a
 // human-readable reason when the feed couldn't be reached or isn't
@@ -2389,6 +2399,9 @@ export interface PeerStatus {
   reason?: string;
   rtt_ms?: number;
   mads_commit?: string;
+  /** The device's stamped mads version, from its last hello; absent from an older one. */
+  mads_version?: string;
+  version_compare?: VersionCompare;
   access?: string[];
   checked_at?: string;
 }

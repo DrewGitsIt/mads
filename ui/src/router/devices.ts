@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ROUTER_BASE } from "./client";
 import { eventsReady, subscribeToEvents } from "./events";
-import type { Envelope, PeerReachability } from "./types";
+import type { Envelope, PeerReachability, VersionCompare } from "./types";
 
 /**
  * Settings → Paired devices, renderer side (docs/MESH-AUTH-DESIGN.md D9 and
@@ -91,6 +91,9 @@ export interface DeviceRow {
   reachability?: PeerReachability | "";
   reason?: string;
   rtt_ms?: number;
+  /** The device's stamped mads version, from its last hello; absent from an older one. */
+  mads_version?: string;
+  version_compare?: VersionCompare;
   access?: string[];
   checked_at?: string;
   last_used_at?: string;
@@ -120,6 +123,8 @@ export interface SelfDevice {
   require_tailnet_locked?: boolean;
   /** This device's mesh network (absent from an older Router). */
   mesh?: SelfMesh;
+  /** This device's own stamped mads version (absent from an older Router). */
+  mads_version?: string;
 }
 
 /** One network this device is on (or a chosen one it isn't on now): GET /devices/self's mesh.networks. */

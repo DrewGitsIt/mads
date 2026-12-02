@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/drewkidwell/mads/pkg/agentenv"
+	"github.com/drewkidwell/mads/pkg/buildinfo"
 	"github.com/drewkidwell/mads/pkg/childsock"
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/dataclient"
@@ -47,7 +48,7 @@ func newMux(runID string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]string{"service": "pipeline", "status": "ok", "id": runID, "pid": strconv.Itoa(os.Getpid())}); err != nil {
+		if err := json.NewEncoder(w).Encode(map[string]string{"service": "pipeline", "status": "ok", "id": runID, "pid": strconv.Itoa(os.Getpid()), "version": buildinfo.Version()}); err != nil {
 			log.Printf("health: encode response: %v", err)
 		}
 	})

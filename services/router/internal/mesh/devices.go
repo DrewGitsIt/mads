@@ -330,6 +330,9 @@ func (m *Manager) deviceRows(ctx context.Context, relayed bool) ([]contracts.Dev
 		case m.paired[id] != nil:
 			st := m.paired[id]
 			s = contracts.PeerStatus{Peer: p, Reachability: st.reach, Reason: st.reason, RTTMillis: st.rtt.Milliseconds()}
+			if st.version != "" {
+				setVersion(&s, st.version)
+			}
 			if s.Reachability == "" {
 				s.Reachability = contracts.PeerUnknown
 			}

@@ -549,3 +549,64 @@ function signInWords(state?: string): string {
 function humanize(type: string): string {
   return type.replace(/[._]/g, " ");
 }
+
+/** The tag beside a device's name for its mads version (docs/RELEASES-DESIGN.md R1). */
+export interface VersionNote {
+  text: string;
+  tone: "warn" | "muted";
+  tip: string;
+}
+
+/**
+ * The version tag for a row, or null. Only a different version warns
+ * (decision 5). A build with uncommitted changes is active work: shown,
+ * never compared, never warned about (decision 7). This device's own active
+ * work isn't repeated on every row; the bar at the top says it.
+ */
+export function versionNote(row: DeviceRow, host: string): VersionNote | null {
+  const v = row.mads_version;
+  switch (row.version_compare) {
+    case "different":
+      return {
+        text: "Different mads",
+        tone: "warn",
+        tip: `${row.name} runs mads ${v}, not the version on this ${host}. Both still work together; update one so they match.`,
+      };
+    case "peer_active_work":
+      return {
+        text: "Active work",
+        tone: "muted",
+        tip: `${row.name} runs a mads build with uncommitted changes (${v}), so it isn't compared with this ${host}.`,
+      };
+    default:
+      return null;
+  }
+}
+
+/** The "mads version" line in a device's details, or null before a hello was heard. */
+export function versionDetail(row: DeviceRow, host: string): { value: string; help: string } | null {
+  if (!row.version_compare) return null;
+  const value = row.mads_version || "Unknown";
+  switch (row.version_compare) {
+    case "same":
+      return { value, help: `The same as this ${host}.` };
+    case "different":
+      return { value, help: `Not the same as this ${host}. Both still work together; update one so they match.` };
+    case "peer_active_work":
+      return { value, help: "Built with uncommitted changes, so it isn't compared with other devices." };
+    case "local_active_work":
+      return { value, help: `This ${host} runs a build with uncommitted changes, so it isn't compared.` };
+    default:
+      return {
+        value,
+        help: row.mads_version ? `This ${host}'s version isn't known, so it isn't compared.` : "Too old to report one.",
+      };
+  }
+}
+
+/** This device's version for the bar at the top, with whether it's active work. */
+export function selfVersion(version: string | undefined): { text: string; activeWork: boolean } | null {
+  if (!version) return null;
+  const activeWork = version.endsWith("-dirty");
+  return { text: activeWork ? `mads ${version} · active work` : `mads ${version}`, activeWork };
+}

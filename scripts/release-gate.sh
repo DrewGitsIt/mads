@@ -28,6 +28,8 @@ RELEASE_PKGS="cmd/mads services/data services/router services/session services/p
 # in scripts/releasegate/devtools_test.go.
 MODULE="$(go list -m)"
 DEV_ONLY_PKGS="^$MODULE/(tools(/|\$)|services/data/cmd/perfseed(/|\$)|ui/e2e(/|\$))"
+# Stamped like every other build (pkg/buildinfo, scripts/version.sh).
+GO_LDFLAGS="-X github.com/drewkidwell/mads/pkg/buildinfo.version=$(sh scripts/version.sh)"
 NATIVE_GOOS="$(go env GOOS)"
 NATIVE_GOARCH="$(go env GOARCH)"
 
@@ -47,7 +49,7 @@ build_matrix() {
             log "building native candidate ($os/$arch) -> $native"
             for pkg in $RELEASE_PKGS; do
                 name="$(basename "$pkg")"
-                CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -o "$native/$name" "./$pkg" \
+                CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -ldflags "$GO_LDFLAGS" -o "$native/$name" "./$pkg" \
                     || die "build $pkg for $os/$arch failed"
             done
         else

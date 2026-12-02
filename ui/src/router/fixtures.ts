@@ -2725,7 +2725,7 @@ export const fixturePreflightChecks: PreflightCheck[] = [
   },
 ];
 
-export const fixtureVersionInfo: VersionInfo = { version: "0.1.0-dev" };
+export const fixtureVersionInfo: VersionInfo = { version: "0.1.0-dev", dirty: false, stamped: true };
 
 export const fixtureUpdateCheckResult: UpdateCheckResult = {
   current_version: "0.1.0-dev",

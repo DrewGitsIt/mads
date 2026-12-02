@@ -488,8 +488,15 @@ type PeerStatus struct {
 	Reason       string           `json:"reason,omitempty"`
 	RTTMillis    int64            `json:"rtt_ms,omitempty"`
 	MadsCommit   string           `json:"mads_commit,omitempty"`
-	Access       []string         `json:"access,omitempty"`
-	CheckedAt    *time.Time       `json:"checked_at,omitempty"`
+	// MadsVersion is the device's stamped mads version from its last
+	// hello (pkg/buildinfo); empty from a device too old to send one.
+	MadsVersion string `json:"mads_version,omitempty"`
+	// VersionCompare is MadsVersion against this device's own
+	// (buildinfo.Compare): same, different (the warning), peer_active_work,
+	// local_active_work or unknown. Empty until a hello is heard.
+	VersionCompare string     `json:"version_compare,omitempty"`
+	Access         []string   `json:"access,omitempty"`
+	CheckedAt      *time.Time `json:"checked_at,omitempty"`
 	// Path is the address in use now (the Status tooltip: "Connected via
 	// Tailscale · 38 ms"). Nil when not connected.
 	Path *PathStatus `json:"path,omitempty"`

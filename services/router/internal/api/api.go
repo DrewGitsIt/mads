@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/drewkidwell/mads/pkg/buildinfo"
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/credstore"
 	"github.com/drewkidwell/mads/pkg/dataclient"
@@ -457,6 +458,7 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, body)
 		return
 	}
+	body["version"] = buildinfo.Version() // each service reports its own (docs/RELEASES-DESIGN.md decision 8)
 	if s.root != "" {
 		body["root"] = s.root
 	}

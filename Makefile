@@ -3,17 +3,24 @@
 GOBIN := $(CURDIR)/bin
 LINT  := $(GOBIN)/golangci-lint
 
+# Every program is stamped with this checkout's version (pkg/buildinfo,
+# scripts/version.sh): "-dirty" means uncommitted edits to tracked files.
+ifeq ($(origin MADS_VERSION),undefined)
+MADS_VERSION := $(shell sh scripts/version.sh)
+endif
+GO_LDFLAGS   := -X github.com/drewkidwell/mads/pkg/buildinfo.version=$(MADS_VERSION)
+
 .PHONY: build test lint check tidy ui-deps app e2e-smoke ui-smoke ui-perf perf-tools-test release-gate check-migrations
 .PHONY: services ui mads data router session pipeline mesh
 
 build: ui-deps
 	go build ./...
-	go build -o $(GOBIN)/mads ./cmd/mads
-	go build -o $(GOBIN)/data ./services/data
-	go build -o $(GOBIN)/router ./services/router
-	go build -o $(GOBIN)/session ./services/session
-	go build -o $(GOBIN)/pipeline ./services/pipeline
-	go build -o $(GOBIN)/mesh ./services/mesh
+	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/mads ./cmd/mads
+	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/data ./services/data
+	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/router ./services/router
+	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/session ./services/session
+	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/pipeline ./services/pipeline
+	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/mesh ./services/mesh
 	npm --prefix ui run build
 
 test: ui-deps
@@ -47,12 +54,12 @@ ui-deps:
 services: mads data router session pipeline mesh
 
 mads:
-	go build -o $(GOBIN)/mads ./cmd/mads
+	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/mads ./cmd/mads
 
 # Picked up by the *next* pipeline run — the Router execs -pipeline-cmd fresh
 # per spawn, so nothing needs restarting.
 pipeline:
-	go build -o $(GOBIN)/pipeline ./services/pipeline
+	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/pipeline ./services/pipeline
 
 # Picked up by the *next* session spawn (-session-cmd is exec'd fresh too).
 # To move an already-running session onto the new binary without disturbing
@@ -62,7 +69,7 @@ pipeline:
 # Children listen on Unix sockets, not ports: `mads ps` lists them (id, pid,
 # socket, state, uptime), `mads api --session <id> GET /status` pokes one.
 session:
-	go build -o $(GOBIN)/session ./services/session
+	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/session ./services/session
 
 # Needs a restart to take effect, and that restart is the disruptive one: the
 # Router's SIGTERM handler terminates every session and pipeline child it
@@ -73,19 +80,19 @@ session:
 #   kill "$$(cat ~/.mads/router.pid)"
 #   ./bin/router -addr localhost:17373 -session-cmd ./bin/session
 router:
-	go build -o $(GOBIN)/router ./services/router
+	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/router ./services/router
 
 # A new process, never a restart of anything else: the Mesh Service only
 # forwards to the Router over loopback (docs/MESH-MODE-DESIGN.md). Restart
 # it alone to pick up a rebuild.
 mesh:
-	go build -o $(GOBIN)/mesh ./services/mesh
+	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/mesh ./services/mesh
 
 # Needs a restart, but a survivable one: state lives in ~/.mads/mads.db and
 # the Router's watchers re-subscribe with backoff. In-flight SSE streams break
 # and resume from their last sequence number.
 data:
-	go build -o $(GOBIN)/data ./services/data
+	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/data ./services/data
 
 # No restart at all. The Router serves ui/dist off disk (it is not embedded in
 # the binary) and re-checks it per request, so this plus a window reload

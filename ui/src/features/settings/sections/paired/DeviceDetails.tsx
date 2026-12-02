@@ -7,7 +7,7 @@ import { InfoTip } from "../../../../components/Tooltip/Tooltip";
 import { SettingsCard } from "../../SettingsCard";
 import type { DeviceRow, PeerCeilings, SelfMesh } from "../../../../router/devices";
 import { ActivityList } from "./DeviceActivity";
-import { dateTime, hostsSessions, levelOf } from "./model";
+import { dateTime, hostsSessions, levelOf, versionDetail } from "./model";
 import { TroubleshootConnection } from "./TroubleshootConnection";
 import styles from "./PairedDevices.module.css";
 
@@ -61,6 +61,7 @@ export function DeviceDetails({ row, rows, onCeilings, onRemove, busy, mesh, hos
   const chatOn = level === "chat";
   const controlOn = level === "control" || level === "admin";
   const idp = `adv-${row.id}`;
+  const version = versionDetail(row, host);
   const c1 = ceilings.full_trust_chat === "refused" || ceilings.full_trust_chat === "held" ? "refused" : "allowed";
   return (
     <div className={styles.detail} id={`detail-${row.id}`}>
@@ -114,6 +115,11 @@ export function DeviceDetails({ row, rows, onCeilings, onRemove, busy, mesh, hos
                   disabled={!controlOn || busy}
                 />
               </OptRow>
+              {version && (
+                <OptRow label="mads version" help={version.help}>
+                  <span className={styles.versionValue}>{version.value}</span>
+                </OptRow>
+              )}
               <OptRow
                 stacked
                 label="Fingerprint"

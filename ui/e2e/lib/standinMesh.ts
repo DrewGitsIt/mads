@@ -63,6 +63,8 @@ export async function startStandIn(opts: { name: string; allow: string; access?:
           node: opts.name,
           dns_name: `${opts.name}.ts.net`,
           mads_commit: "e2e",
+          // Not the topology's own (E2E_MADS_VERSION): Paired devices shows it as different.
+          mads_version: "v0.0.1-standin",
           mesh_api: 2,
           access: s.access,
           device: device.fingerprint,

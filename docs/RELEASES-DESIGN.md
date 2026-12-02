@@ -1,0 +1,420 @@
+# Releases, version stamping, self-update and version checks across the mesh
+
+**Status:** R0 (CI green, 891f4da3) and R1 (version stamping and reporting)
+built; the rest is the agreed design.
+**Date:** 2026-12-01.
+**Driver:** Drew.
+**Builds on:** `docs/REBUILD-SPEC.md` §14 (installation and updates),
+`docs/MADS-WORK-ITEMS.md` W7.2 / W7.5 / W7.7, `docs/MACOS-PORT-DESIGN.md`,
+`docs/MESH-AUTH-DESIGN.md` (grants), `docs/SIGNIN-ANYWHERE-DESIGN.md` (the
+host-runner pattern R6 reuses).
+**Out of scope:** agent harness versions and updates. Those are a separate
+workstream with its own design. This doc gives it one thing: a real mads
+version to send as `clientInfo` (see R1).
+
+## Decisions so far (Drew, 2026-12-01)
+
+1. **Distribution:** a packaged Electron app (electron-builder) with the Go
+   services shipped inside it.
+2. **Hosting:** GitHub Releases on the public `DrewGitsIt/mads` repo.
+3. **Versions:** standard semver tags (`vMAJOR.MINOR.PATCH`).
+4. **Dev checkouts use the same versioned layout** as a release install, so
+   syncing your own devices uses the same machinery.
+5. **A version mismatch between peers only warns.** `mesh_api` stays the
+   hard compatibility gate.
+6. **Apple Developer ID:** leaning yes. One $99/yr Apple Developer Program
+   membership covers iOS App Store distribution and Developer ID signing plus
+   notarization for macOS. The certificates differ per platform; the
+   membership doesn't.
+7. **Uncommitted changes mean active work (O2, settled 2026-12-01).**
+   - A build with edits to tracked files is stamped `-dirty`, from
+     `git describe --tags --dirty`.
+   - It is never treated as matching a clean build, or another dirty build of
+     the same commit, because nothing says their code is the same.
+   - On the mesh it reads as a neutral "active work" state, separate from
+     the version-mismatch warning.
+   - It is never offered as an update target, used as a rollback target, or
+     switched automatically.
+   - Untracked files don't count: `git describe --dirty` ignores them, but
+     Go's `vcs.modified` doesn't, so Go's flag is not used for this. Every
+     binary on Drew's workstation is `vcs.modified=true` only because of
+     untracked mockups under `docs/`.
+   - This follows standard practice: GoReleaser refuses to release from a
+     tree with uncommitted changes, and semver ignores build metadata when
+     ordering versions, so `+dirty` doesn't make a build newer or older.
+
+8. **Services update independently by capability, together by convention
+   (O1, 2026-12-01).**
+   - Each service must stay backwards-compatible with its neighbours'
+     previous release, so updating one service or all of them is a
+     non-event.
+   - A debugging build of one service must not force any other service to
+     update.
+   - A release still ships and installs all services together.
+9. **Rollback across a schema migration is the operator's call (O4).**
+   mads warns that the database was migrated, and doesn't block. Some
+   migrations, such as new columns with no data in them yet, roll back
+   cleanly.
+10. **Remote updates install published releases only (O5).** No remote
+    builds from source, so every device runs something identifiable.
+11. **Apple Developer Program: individual membership (O6).** The signer
+    shown to users is Drew's own name.
+
+12. **Release tooling: shell scripts, not GoReleaser (O3).**
+    - `scripts/release-gate.sh` stays the gate.
+    - One or more new scripts build the release, with the gate as their
+      first step.
+    - An audit on 2026-12-01 found the gate mature as a check but
+      producing nothing a release needs: no version stamping, only native
+      builds of 5 of the 6 programs (others build `cmd/mads` to
+      `/dev/null`), no `mesh` or `ui/dist`, no archives, checksums,
+      signing, upload or Electron packaging.
+    - GoReleaser would have covered only that generic half. Electron
+      packaging, signing nested macOS binaries and `pkg/update`'s manifest
+      are custom either way.
+13. **Linux ships AppImage + .deb + a CLI services tarball (O7).**
+    - **AppImage:** for any distro. It needs `libfuse.so.2`: stock Ubuntu
+      24.04 users must `apt install libfuse2t64`, and it runs without the
+      window sandbox on Ubuntu 24.04. electron-updater replaces it in place.
+    - **.deb:** for Debian/Ubuntu/Pop. It declares its dependencies,
+      installs the sandbox fix and a menu entry, and electron-updater
+      updates it through `pkexec`/apt (needs the root password). Linux
+      packages aren't signed, so the update must be verified against the
+      signed manifest.
+    - **CLI services tarball:** for headless machines such as the Spark.
+
+## The problem today
+
+- **Every build reports `"dev"`** (`cmd/mads/version.go`). Two devices on
+  different commits can't be told apart. The commit is embedded (Go's
+  `vcs.revision`, and `/mesh/hello` sends it as `mads_commit`), but nothing
+  compares it.
+- **There are no releases.** No tags, no published files. The release gate
+  (`scripts/release-gate.sh`) builds the platform matrix, but its program
+  list leaves out `services/mesh`, `ui/dist` and Electron. CI on `main` has
+  been failing since 2026-11-25 (`test`, `lint`, `ui-smoke`, `macos`).
+- **An install is many files, but `pkg/update` swaps one.** A running mads
+  is six Go binaries (`mads data router session pipeline mesh`), `ui/dist`
+  (served by the Router from disk), and an Electron shell that loads the
+  Router's URL (`ui/electron/main.ts:338`). `pkg/update.Apply` replaces only
+  the `mads` binary and trusts a sha256 served next to it.
+- **Swapping binaries in place mixes versions.** The Router starts `session`
+  (and `madsbin` starts `mads`) by path, from the directory next to its own
+  binary. A test (below) showed that after an in-place swap, an old parent
+  starts new children. This already happens every time `make build` runs
+  while mads is up, and is a likely cause of some "stale process" bugs.
+
+## Evidence
+
+### E1. In-place swap vs a versioned directory (Linux, Go)
+
+The parent starts the binary next to it by path, the way the Router starts
+`session`.
+
+```
+### A: in-place rename over running binary (flat bin/ dir, like today)
+parent v1 tick 0 -> sibling .../A/svc:  child spawned: v2      ← mixed versions
+### B: versions/<v>/ + current symlink
+parent v1 up; os.Executable=.../B/versions/v1/svc
+  [flipped current -> v2 while parent running]
+parent v1 tick 0 -> sibling .../B/versions/v1/svc:  child spawned: v1   ← stays consistent
+### after restart via symlink:
+parent v2 up
+### writing into the running binary in place:
+cp: cannot create regular file 'A/svc': Text file busy
+```
+
+`os.Executable()` resolves the symlink, so a process keeps starting children
+from its own version's directory until it restarts. On macOS, writing over a
+running signed binary in place gets it killed by the kernel (the code
+signature check fails); a rename onto it is safe.
+
+### E2. Electron + Go packaged as an AppImage (electron-builder 26.18, Electron 44)
+
+The Go binary was shipped under `extraResources` → `resources/bin/`.
+
+```
+AppImage:  {"resourcesPath":"/tmp/.mount_madspon4cNG6/resources",
+            "spawn":"svc v0.1.0 at /tmp/.mount_madspon4cNG6/resources/bin/svc",
+            "binDir":"NOT writable: EROFS"}
+unpacked:  {"resourcesPath":".../out/linux-unpacked/resources", "binDir":"writable"}
+```
+
+A detached child started from the mount, with the app then quit:
+
+```
+app returned rc=0
+3893431  00:02 ./out/madspoc-0.1.0.AppImage --no-sandbox   ← runtime lingers
+3893475  00:02 sh -c sleep 12; ... /tmp/.mount_madspoWgxRzt/resources/bin/svc
+after quit: exists=yes
+```
+
+What this means:
+
+- Inside an AppImage, the service binaries live on a **read-only mount whose
+  path changes every launch.**
+- The AppImage runtime **keeps running for as long as any service started
+  from the mount is alive.**
+- So services can't be updated in place inside the app, their paths can't
+  be recorded across launches (pid files, `app.sh`-style "is this the same
+  install?" checks), and long-lived services would keep the app's runtime
+  pinned open.
+
+A macOS `.app` has a fixed, writable path, but changing anything inside it
+breaks its signature (see the self-update research below). Both platforms
+point the same way: **ship the services inside the app, but run them from
+outside it.**
+
+### E3. How comparable tools update themselves (web research, cited)
+
+- **Desktop apps** (Electron autoUpdater, Sparkle, VS Code) download in the
+  background, verify, stage, and apply on a restart the user chooses.
+- **CLIs and daemons** (Claude Code's `~/.local/share/claude/versions`,
+  Chrome's version folders, Codex's `packages/standalone/current`) install
+  into versioned directories and switch a pointer, keeping the old version
+  for rollback.
+- **Trust** comes from a public key built into the app (Ed25519/minisign;
+  Sparkle's `SUPublicEDKey`), not from a checksum served next to the
+  download. Check the signature before parsing the manifest, and refuse
+  downgrades.
+- **Electron on macOS:** the `zip` target is needed for updates, and the
+  update must be signed with the same Developer ID. Nested Go binaries each
+  need hardened runtime plus a timestamp, and electron-builder may not sign
+  `extraResources` on its own, so sign them in `afterPack`.
+- **Agent work doesn't survive a restart**, so socket handoff (tableflip,
+  systemd socket activation) doesn't help. The pattern that fits is Chrome's
+  "relaunch to update": stage now, switch when idle or when the user says.
+
+Sources: <https://goreleaser.com/customization/builds/go/>,
+<https://goreleaser.com/customization/sign/sign/>,
+<https://goreleaser.com/customization/sign/notarize/>,
+<https://www.electron.build/docs/notarization/>,
+<https://sparkle-project.org/documentation/>,
+<https://pkg.go.dev/github.com/minio/selfupdate>,
+<https://github.com/cloudflare/tableflip>,
+<https://chromium.googlesource.com/chromium/src/+/HEAD/docs/updater/design_doc.md>,
+<https://developer.apple.com/programs/>,
+<https://developer.apple.com/forums/thread/746992>.
+
+## Proposed design
+
+### Two layers that update separately
+
+| Layer | Contents | How often it changes | How it updates |
+|---|---|---|---|
+| **Shell** | Electron app: window, pty host (node-pty), token injection, link handling | Rarely | electron-updater: replace the whole app on restart (keeps the macOS signature valid) |
+| **Services** | Six Go binaries plus `ui/dist` | Every release | Versioned directories plus a `current` pointer, managed by mads itself |
+
+- The web UI updates with the services, because the Router serves it.
+- Every app release **bundles** the matching services, so a fresh install
+  works offline.
+- On launch, the shell installs its bundled services into
+  `~/.mads/versions/<v>/` if that version is missing, then starts
+  `~/.mads/current/bin/mads up`. It never runs services from inside the app.
+- **Shell–services contract:** a small integer `shell_api`, like
+  `mesh_api`. The Router reports it; the shell checks it and shows "update
+  the app" if it's too old.
+- **O1, settled (decision 8):** services can run ahead of the shell and of
+  each other. That puts two requirements on the layout:
+  - A `versions/<v>/` directory can be *composed*: a debugging build of one
+    service is a new directory holding that binary plus the other services
+    copied or hard-linked from `current`. Each directory stays consistent
+    with itself, and switching and rollback still work on whole
+    directories.
+  - Versions are reported **per service**, not one version per install.
+    `VERSION.json` lists each binary's own version, and the mesh shows the
+    services' versions when they differ.
+
+### Install layout
+
+```
+~/.mads/
+  versions/
+    0.3.1/       bin/{mads,data,router,session,pipeline,mesh}  ui/  VERSION.json
+    0.4.0/       ...
+    dev-0.4.0-12-g561a23b-dirty/   ...      ← make install-local
+  current -> versions/0.4.0                 ← switched only by `mads up` / the updater
+  previous -> versions/0.3.1                ← rollback target
+  staged/                                   ← downloads being verified
+```
+
+- `VERSION.json` records version, commit, dirty flag, build time, `mesh_api`,
+  `shell_api`, and the data schema version.
+- Garbage collection keeps `current`, `previous` and anything a running
+  process still uses (same rule as Claude Code).
+- **Windows:** symlinks need privileges, so `current` becomes a pointer file
+  read by a small launcher. Windows isn't a launch platform; the design just
+  avoids blocking it.
+
+### A supervisor: `mads up`
+
+- Today, `scripts/app.sh` starts data, router and mesh and decides whether to
+  reuse ones already running.
+- **Proposal:** move that logic into a `mads up` command, run from `current`.
+  It owns starting and stopping the services, checking their health, and
+  switching versions.
+- Both the Electron shell and `app.sh` would call it.
+- Why the switch belongs here, not in the Router: a process can't reliably
+  replace and restart itself, nor the mesh service through which a remote
+  request would arrive.
+
+### R1: version stamping (no releases needed)
+
+- **New `pkg/buildinfo`:**
+  - `Version` is set through ldflags from `git describe --tags --dirty`.
+    Before the first tag, use the form `v0.0.0-<n>-g<sha>[-dirty]`.
+  - `Commit` and `Time` come from `debug.ReadBuildInfo`. `Dirty` comes
+    from the `-dirty` suffix, not from Go's `vcs.modified` (decision 7).
+  - Every program, and the Makefile, use the same ldflags.
+- **Reported in:**
+  - `/version`: version, commit, commit time, dirty and stamped. As built,
+    there is no build time: builds carry none, so the same commit builds the
+    same binary. Each service's `/health` also reports its own version
+    (decision 8).
+  - `/mesh/hello`, which gains `mads_version` alongside the existing
+    `mads_commit`.
+  - The Paired devices view: each device's version. A different clean
+    version warns (decision 5); a dirty build reads as "active work" and
+    never matches anything (decision 7).
+  - `clientInfo.version` sent to harnesses. That change is in the harness
+    workstream's code; this doc only supplies the value.
+
+### R2: release pipeline
+
+Pushing a `v*` tag runs one workflow:
+
+1. Gate: the release gate (with `mesh` and the UI added to its lists).
+2. Build the Go binaries for linux/darwin × amd64/arm64, stamped from the tag.
+3. `vite build` → `ui/dist`.
+4. Per platform: the services tarball
+   `mads-services_<v>_<os>_<arch>.tar.gz` (the binaries, `ui/`,
+   `VERSION.json`).
+5. electron-builder per platform, with the matching services tarball in
+   `extraResources`:
+   - Linux: AppImage and deb (decision 13); the services tarball doubles as
+     the headless CLI install.
+   - macOS: dmg plus zip, built on a macOS runner.
+   - On macOS, the Go binaries are signed with hardened runtime in
+     `afterPack`, then the app is signed and notarized.
+6. `manifest.json` (version, notes, `shell_api`, `mesh_api`, and per platform
+   the URLs and sha256 of the services tarball and app), then
+   `manifest.json.minisig`, signed with a key kept in a CI secret. The
+   public key is built into `pkg/update`.
+7. Publish a GitHub Release. The manifest is at the stable
+   `releases/latest/download/manifest.json`.
+
+**Settled (decision 12): scripts. The comparison as it stood:**
+
+| | GoReleaser (OSS) | Extend `release-gate.sh` |
+|---|---|---|
+| Good | Multi-binary builds, archives, checksums, signing hooks and the GitHub upload out of the box. Can notarize bare Mach-O from Linux (quill). | No new tool; the gate already cross-builds. |
+| Bad | A second build definition alongside the Makefile. Taking in prebuilt binaries (`prebuilt`) needs Pro. Electron stays a separate step either way. | Reinvents archiving and uploading. |
+
+Either way, electron-builder is a separate step, and one tag drives both.
+
+### R3: installer and dev-layout adoption
+
+- **Release users:** the app package is the installer. On first launch it
+  sets up `~/.mads/versions/<v>/` and `current`. `scripts/install.sh`
+  becomes a CLI-only path (downloads the services tarball and verifies its
+  signature) for headless machines such as the Spark box.
+- **Dev checkouts (decision 4):** `make install-local` builds into
+  `~/.mads/versions/dev-<describe>/`, then asks `mads up` to switch over.
+  `make build` keeps writing `bin/` for tests but stops being what you run.
+  Syncing one of your devices then becomes `git fetch && git checkout <sha>
+  && make install-local`; the remote version of that is R6.
+
+### R4: self-update
+
+1. **Check** (the user starts it; spec §14.3): fetch the manifest, verify
+   the signature, compare versions, refuse downgrades.
+2. **Stage** in the background: download, verify sha256 against the signed
+   manifest, unpack to `versions/<v>/`. Live sessions are unaffected.
+3. **Switch over**, when `mads up` sees no live sessions or pipelines, or the
+   user clicks "Restart now":
+   - stop the services in the order `app.sh --restart` already uses
+     (mesh → router → children → data);
+   - switch `current` (and set `previous`);
+   - start the new version, run data migrations, then check health (Router
+     `/health`, mesh hello, one session started on the fake provider);
+   - on failure, switch back to `previous` and restart.
+   - Sessions resume afterwards (existing behaviour).
+4. **The shell layer:** electron-updater stages the app and applies it on the
+   next app restart. It's a separate prompt, and only when the manifest's
+   `shell_api` requires it, or as a "new app version" notice.
+5. **Data migrations only go forward.** Rollback is only safe before the new
+   version writes the database. Decision 9: rollback across a schema change is
+   allowed, with a warning that the database was migrated. Backing up the
+   data directory before migrating stays a good idea, so the operator has
+   something to roll back to.
+
+**Idle-aware UI:** a "mads 0.4.0 ready, restarts when idle (2 live sessions)"
+badge, with *Restart now* and *Later*, the same as Chrome's "relaunch to
+update".
+
+### R5: version checks across the mesh
+
+- The viewer already probes each peer's `/mesh/hello`. Add a comparison of
+  `mads_version`.
+  - A difference shows a warning badge on the device, plus "update
+    available" if the peer's version is behind the newest the viewer knows
+    of.
+  - A `mesh_api` mismatch still marks the peer `version_mismatch` and
+    disables it (unchanged).
+- Rolling back can break pairings made over a LAN (MESH-NETWORK-DESIGN). The
+  switch-over's health check should cover a mesh hello to at least one known
+  peer when there is one.
+
+### R6: an admin device stages an update on a host (later)
+
+- Reuse the sign-in-from-any-device host-runner pattern:
+  `POST /update/stage {version}`.
+  - Needs the **admin** level.
+  - Recorded in the host's device activity log.
+  - Only the requesting device can see the progress.
+- The host's own `mads up` still decides when to switch over (the idle rule).
+  "Restart now" from a remote device would be a separate, explicit action.
+- Today `/update/check` is blocked from peers
+  (`services/mesh/internal/authz/routes.go:280`). This changes that to admin
+  for check and stage. Spec §14.3 "the user decides" is read as "an admin
+  device the user owns counts as the user".
+- Published releases only (decision 10): there is no `{commit}` form, and
+  no remote build from source. Syncing dev checkouts stays a local
+  `make install-local` on each device.
+
+## Phases
+
+| # | Phase | Depends on | Done when |
+|---|---|---|---|
+| R0 | CI green on `main`; release gate lists include `mesh` and `ui/dist` | – | Last 3 runs on `main` green; the gate fails on a broken mesh binary |
+| R1 | `pkg/buildinfo`; `/version`, `/mesh/hello`, device list | – | Two devices on different commits show different versions and a warning |
+| R2 | Tag → signed manifest + services tarballs + app packages on GitHub Releases | R0, R1 | `v0.1.0` published; manifest signature verifies with the built-in key; the Linux AppImage starts from a clean `$HOME` |
+| R3 | `~/.mads/versions` + `current`; `mads up`; `make install-local`; shell installs its bundled services | R1 | Rebuilding while mads runs never mixes versions (test E1 as a regression test) |
+| R4 | Check / stage / switch when idle / health / rollback | R2, R3 | Forced health failure rolls back cleanly with no session data lost (W7.5's done-when) |
+| R5 | Mismatch warning and "update available" per device | R1 (warning), R4 (action) | – |
+| R6 | Admin-initiated remote staging of published releases | R4, R5 | – |
+
+R1 and R3 don't need releases. They fix the dev-sync and mixed-version
+problems on Drew's own devices first.
+
+## Open questions
+
+- ~~**O1**~~ – settled: decision 8.
+- ~~**O2**~~ – settled: see decision 7.
+- ~~**O3**~~ – settled: decision 12.
+- ~~**O4**~~ – settled: decision 9.
+- ~~**O5**~~ – settled: decision 10.
+- ~~**O6**~~ – settled: decision 11.
+- ~~**O7**~~ – settled: decision 13.
+
+## Not yet tested
+
+- **macOS packaging:** signing nested Go binaries, notarization, and
+  Gatekeeper with a curl-installed CLI.
+- **electron-builder with this repo's real `ui/`:** node-pty is a native
+  module and needs rebuilding for Electron's ABI.
+- **electron-updater** with GitHub Releases on Linux (AppImage only; deb
+  can't self-update).
+- **`mads up` taking over from `app.sh`** while the user's live dogfooding
+  session is running. Restarting the Router cuts off the session that's
+  talking to the user.

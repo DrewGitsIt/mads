@@ -42,6 +42,9 @@ type SelfDevice struct {
 	RequireTailnetLocked bool  `json:"require_tailnet_locked,omitempty"`
 	// Mesh is this device's mesh network.
 	Mesh SelfMesh `json:"mesh"`
+	// MadsVersion is this device's own stamped version (pkg/buildinfo),
+	// the one each device's is compared with.
+	MadsVersion string `json:"mads_version,omitempty"`
 }
 
 // SelfMesh is this device's mesh network, as Set up mesh and the Mesh
@@ -174,7 +177,7 @@ func networkView(n meshnet.Network) NetworkView {
 }
 
 func (m *Manager) selfDevice(ctx context.Context) SelfDevice {
-	d := SelfDevice{Name: m.opts.SelfName, Platform: m.platform(ctx)}
+	d := SelfDevice{Name: m.opts.SelfName, Platform: m.platform(ctx), MadsVersion: localVersion}
 	if m.opts.Identity != nil {
 		fp := m.opts.Identity.Fingerprint()
 		d.Fingerprint, d.Short = string(fp), fp.Short()

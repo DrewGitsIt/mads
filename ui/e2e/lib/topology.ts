@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { readTokenFile, registerToken } from "./auth";
 
+/** The version the e2e topology is stamped with (pkg/buildinfo); stand-in devices report their own. */
+export const E2E_MADS_VERSION = "v0.0.0-e2e";
+
 const repoRoot = path.resolve(__dirname, "../../..");
 const uiDist = path.resolve(__dirname, "../../dist");
 
@@ -227,7 +230,10 @@ export async function bootTopology(opts: BootTopologyOptions): Promise<Topology>
     // mesh_loopback: the Paired devices journeys' stand-in devices listen
     // on 127.0.0.1, which a production Router refuses to dial
     // (-mesh-allow-loopback below is refused without it).
-    execFileSync("go", ["build", "-tags", "mesh_loopback", "-o", out, pkg], { cwd: repoRoot, stdio: "inherit" });
+    execFileSync("go", ["build", "-tags", "mesh_loopback", "-ldflags", `-X github.com/drewkidwell/mads/pkg/buildinfo.version=${E2E_MADS_VERSION}`, "-o", out, pkg], {
+      cwd: repoRoot,
+      stdio: "inherit",
+    });
   }
 
   const tmpDir = mkdtempSync(path.join(tmpdir(), "mads-ui-smoke-run-"));

@@ -191,6 +191,7 @@ type peerState struct {
 	reason    string
 	rtt       time.Duration
 	commit    string
+	version   string
 	access    []string
 	checkedAt time.Time
 
@@ -505,6 +506,7 @@ func (st *peerState) status() contracts.PeerStatus {
 		MadsCommit:   st.commit,
 		Access:       slices.Clone(st.access),
 	}
+	setVersion(&s, st.version)
 	if !st.checkedAt.IsZero() {
 		t := st.checkedAt
 		s.CheckedAt = &t
@@ -538,11 +540,14 @@ func (m *Manager) peer(idOrName string) (contracts.Peer, bool) {
 
 // Hello is a peer Mesh Service's GET /mesh/hello.
 type Hello struct {
-	Node       string   `json:"node"`
-	DNSName    string   `json:"dns_name"`
-	MadsCommit string   `json:"mads_commit"`
-	MeshAPI    int      `json:"mesh_api"`
-	Access     []string `json:"access"`
+	Node       string `json:"node"`
+	DNSName    string `json:"dns_name"`
+	MadsCommit string `json:"mads_commit"`
+	// MadsVersion is the peer's stamped mads version (pkg/buildinfo);
+	// empty from an older peer.
+	MadsVersion string   `json:"mads_version,omitempty"`
+	MeshAPI     int      `json:"mesh_api"`
+	Access      []string `json:"access"`
 	// Device is the peer's device fingerprint (docs/MESH-AUTH-DESIGN.md
 	// D1).
 	Device string `json:"device,omitempty"`
@@ -708,7 +713,7 @@ func (m *Manager) observe(ctx context.Context, peerID string, p Probe) {
 	}
 	st.reason, st.rtt, st.checkedAt = p.Reason, p.RTT, now
 	if p.State == contracts.PeerConnected {
-		st.commit, st.access = p.Hello.MadsCommit, p.Hello.Access
+		st.commit, st.version, st.access = p.Hello.MadsCommit, p.Hello.MadsVersion, p.Hello.Access
 	}
 
 	var change *contracts.PeerReachabilityChange

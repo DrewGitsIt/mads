@@ -246,6 +246,7 @@ func newFixture(t *testing.T) *fixture {
 		Audit:          f.audit,
 		RouterURL:      routerURL,
 		Commit:         "abc123",
+		Version:        "v0.4.0",
 		FS:             fsys,
 		Device:         f.ids.host.Fingerprint(),
 	})
@@ -655,7 +656,7 @@ func TestHello(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := tc.want
-		if h.Node != "pop-os" || h.MeshAPI != MeshAPI || h.MadsCommit != "abc123" || strings.Join(h.Access, ",") != want || h.Device != string(f.ids.host.Fingerprint()) {
+		if h.Node != "pop-os" || h.MeshAPI != MeshAPI || h.MadsCommit != "abc123" || h.MadsVersion != "v0.4.0" || strings.Join(h.Access, ",") != want || h.Device != string(f.ids.host.Fingerprint()) {
 			t.Fatalf("hello = %+v, want access %q", h, want)
 		}
 	}

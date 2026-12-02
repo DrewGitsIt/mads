@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/drewkidwell/mads/pkg/buildinfo"
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/localauth"
 	"github.com/drewkidwell/mads/services/data/internal/store"
@@ -112,6 +113,7 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, code, body)
 		return
 	}
+	body["version"] = buildinfo.Version() // each service reports its own (docs/RELEASES-DESIGN.md decision 8)
 	if s.ident.Root != "" {
 		body["root"] = s.ident.Root
 	}

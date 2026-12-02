@@ -139,6 +139,7 @@ type Options struct {
 	// Transport is the forwarder's base transport (nil: the default).
 	Transport http.RoundTripper
 	Commit    string // this build's VCS revision, for /mesh/hello
+	Version   string // this build's stamped version (pkg/buildinfo), for /mesh/hello
 	FS        *FS    // /mesh/fs/list; nil disables it
 	// Device is this node's device fingerprint (pkg/devicekey), for
 	// /mesh/hello. The same key the TLS handshake proved.
@@ -900,6 +901,7 @@ func (s *Server) handleHello(w http.ResponseWriter, _ *http.Request, c caller) {
 		Node:          firstNonEmpty(self.HostName, s.opts.Name),
 		DNSName:       self.DNSName,
 		MadsCommit:    s.opts.Commit,
+		MadsVersion:   s.opts.Version,
 		MeshAPI:       MeshAPI,
 		Access:        authz.Levels(c.level),
 		Device:        string(s.opts.Device),
@@ -945,7 +947,11 @@ type Hello struct {
 	Node       string `json:"node"`
 	DNSName    string `json:"dns_name"`
 	MadsCommit string `json:"mads_commit"`
-	MeshAPI    int    `json:"mesh_api"`
+	// MadsVersion is this build's stamped version (pkg/buildinfo): a viewer
+	// compares it with its own (docs/RELEASES-DESIGN.md R1). Additive:
+	// MeshAPI stays 2, and an older host sends none.
+	MadsVersion string `json:"mads_version,omitempty"`
+	MeshAPI     int    `json:"mesh_api"`
 	// Access is the caller's effective level and every level below it
 	// (view, chat, control, admin), so ["view"] for a view-only device and
 	// ["view","chat","control"] for control. Empty: paired, granted nothing.

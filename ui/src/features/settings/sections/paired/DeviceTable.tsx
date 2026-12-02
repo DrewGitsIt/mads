@@ -10,7 +10,7 @@ import { SettingsCard } from "../../SettingsCard";
 import { LEVELS, type DeviceRow, type Level, type PeerCeilings, type SelfMesh } from "../../../../router/devices";
 import { rowProblem } from "./network";
 import { DeviceDetails } from "./DeviceDetails";
-import { hostsSessions, isViewed, kindOfRow, LEVEL_DESC, letsCell, levelOf, needsRepair, platformLabel, showSessionsWhy, statusCell, VERB } from "./model";
+import { hostsSessions, isViewed, kindOfRow, LEVEL_DESC, letsCell, levelOf, needsRepair, platformLabel, showSessionsWhy, statusCell, VERB, versionNote } from "./model";
 import styles from "./PairedDevices.module.css";
 
 /** The row's verb options: every level, administer marked "Set here only". */
@@ -76,6 +76,7 @@ export function DeviceTable({ rows, host, openId, onToggle, onLevel, onCeilings,
             const open = openId === row.id;
             const toggle = () => onToggle(open ? null : row.id);
             const lets = letsCell(row, host, now);
+            const version = versionNote(row, host);
             const status = statusCell(row, host, now);
             const why = showSessionsWhy(row, host);
             const viewed = isViewed(row);
@@ -117,6 +118,15 @@ export function DeviceTable({ rows, host, openId, onToggle, onLevel, onCeilings,
                     <span className={styles.name}>
                       <KindIcon kind={kind} label={platformLabel(row.remote?.platform)} />
                       <span className={styles.nameText}>{row.name}</span>
+                      {version && (
+                        <span data-tip-anchor="">
+                          <Tooltip tip={version.tip}>
+                            <span className={styles.versionTag} data-tone={version.tone} data-version-tag="">
+                              {version.text}
+                            </span>
+                          </Tooltip>
+                        </span>
+                      )}
                     </span>
                   </td>
                   <td>

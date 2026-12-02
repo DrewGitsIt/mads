@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/drewkidwell/mads/pkg/buildinfo"
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/sessionwt"
 	"github.com/drewkidwell/mads/pkg/transcriptpage"
@@ -67,7 +68,7 @@ func New(r *runner.Runner) http.Handler {
 // handleHealth also names the child (id, pid) so `mads ps` can identify a
 // socket nobody tracks any more — a leftover process.
 func (s *server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"service": "session", "status": "ok", "id": s.runner.SessionID(), "pid": strconv.Itoa(os.Getpid())})
+	writeJSON(w, http.StatusOK, map[string]string{"service": "session", "status": "ok", "id": s.runner.SessionID(), "pid": strconv.Itoa(os.Getpid()), "version": buildinfo.Version()})
 }
 
 // handleStatus reports what only this process knows about itself — when

@@ -400,3 +400,29 @@
 .repair {
   margin-left: var(--space-2);
 }
+
+/* A device's mads version (docs/RELEASES-DESIGN.md R1): only a different
+   version warns; active work is shown, not warned about. */
+.versionTag {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  color: var(--text3);
+  border: 1px solid var(--line);
+}
+.versionTag[data-tone="warn"] {
+  color: var(--warn-fg);
+  background: var(--warn-soft);
+  border-color: transparent;
+}
+.versionValue {
+  font: 400 var(--fs-sm) var(--mono);
+  color: var(--text2);
+}
+.selfVersion {
+  white-space: nowrap;
+  color: var(--text3);
+  font: 400 var(--fs-sm) var(--mono);
+}

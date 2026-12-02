@@ -2,7 +2,7 @@ import { Button } from "../../../../components/Button/Button";
 import { FingerprintChip } from "../../../../components/Fingerprint/Fingerprint";
 import { KindIcon } from "../../../../components/KindIcon/KindIcon";
 import type { SelfDevice } from "../../../../router/devices";
-import { kindOf, platformLabel } from "./model";
+import { kindOf, platformLabel, selfVersion } from "./model";
 import styles from "./PairedDevices.module.css";
 
 export interface ThisDeviceBarProps {
@@ -26,6 +26,7 @@ export interface ThisDeviceBarProps {
  * buttons wrap under the name.
  */
 export function ThisDeviceBar({ self, canIntroduce, onIntroduce, onPair, onAdd, configured }: ThisDeviceBarProps) {
+  const version = selfVersion(self?.mads_version);
   return (
     <div className={styles.bar}>
       <div className={styles.who}>
@@ -38,6 +39,11 @@ export function ThisDeviceBar({ self, canIntroduce, onIntroduce, onPair, onAdd, 
             label={self.name}
             help="This device's. Other devices check it when you pair."
           />
+        )}
+        {version && (
+          <span className={styles.selfVersion} data-active-work={version.activeWork || undefined} data-self-version="">
+            {version.text}
+          </span>
         )}
       </div>
       {configured && (
