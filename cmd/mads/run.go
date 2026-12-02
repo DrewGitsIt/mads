@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -29,6 +30,9 @@ import (
 )
 
 func cmdRun(args []string, out io.Writer) error {
+	// The event tail below writes from its own goroutine while this one
+	// prints the run's header and summary: one lock for both.
+	out = &lockedWriter{w: out}
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	data := fs.String("data", "http://localhost:17374", "Data Service URL")
 	session := fs.String("session", "", "session ID (required)")
@@ -302,4 +306,16 @@ func recordInterrupted(client *dataclient.Client, sessionID, runID string) {
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "run: could not record the interrupted run: %v\n", err)
 	}
+}
+
+// lockedWriter serializes writes to w, which cmdRun and its event tail share.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }

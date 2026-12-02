@@ -143,11 +143,27 @@ func TestWallClockGapTriggersAbortWithoutRejectedRenewal(t *testing.T) {
 		done <- sum
 	}()
 
-	// Give the first renewal a chance to succeed for real, then jump the
-	// fake clock far past the TTL without touching the lease at all: no
-	// renewal is ever rejected, but the wall-clock gap alone must trigger
-	// the abort path on the next heartbeat tick.
-	time.Sleep(100 * time.Millisecond)
+	// Wait for the task's lease (the heartbeat starts right after it is
+	// taken, reading the clock), then give it a tick, then jump the fake
+	// clock far past the TTL without touching the lease at all: no renewal
+	// is ever rejected, but the wall-clock gap alone must trigger the abort
+	// path on the next heartbeat tick. A fixed sleep alone raced a slow
+	// runner: the jump landed before the heartbeat first read the clock.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		leases, err := h.data.LeasesOfKind(context.Background(), "pipeline")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(leases) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the task's lease was never taken")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(ttl / 2)
 	clock.Advance(10 * ttl)
 
 	sum := <-done
