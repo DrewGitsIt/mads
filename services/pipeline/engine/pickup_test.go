@@ -570,7 +570,7 @@ func TestPickupAbortsHalfMergeAndRedoes(t *testing.T) {
 	h := w.h
 	task := h.seed(contracts.Task{Title: "half"})[0]
 	seedMergeInFlight(t, w, task)
-	gitRun(t, h.cwd, "merge", "--no-ff", "--no-commit", "mads/"+task.ID)
+	gitRun(t, h.cwd, "-c", "user.email=t@t", "-c", "user.name=t", "merge", "--no-ff", "--no-commit", "mads/"+task.ID)
 	if _, err := os.Stat(filepath.Join(h.cwd, ".git", "MERGE_HEAD")); err != nil {
 		t.Fatalf("setup: no half merge: %v", err)
 	}

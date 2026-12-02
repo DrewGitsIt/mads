@@ -69,15 +69,12 @@ func main() {
 	_ = flag.String("exclude-task-ids", "", "ignored — matches the real pipeline service's argv shape")
 	flag.Parse()
 
-	ln, err := childsock.ListenChild("testchild", *socket, *addr)
-	if err != nil {
-		log.Fatalf("testchild: listen %s: %v", *addr, err)
-	}
-	log.Printf("testchild: listening on %s", ln.Addr())
-
 	// TESTCHILD_TERM_DELAY makes SIGTERM a graceful stop that takes that
 	// long, then writes TESTCHILD_TERM_MARKER (if set) and exits 0 — the
 	// shape of a real child's own shutdown, for tests that it gets its grace.
+	// Installed before the "listening on" line: that line is what the
+	// supervisor takes as ready, and a SIGTERM before the handler would
+	// kill the child outright.
 	if d, err := time.ParseDuration(os.Getenv("TESTCHILD_TERM_DELAY")); err == nil {
 		sigs := make(chan os.Signal, 1)
 		signal.Notify(sigs, syscall.SIGTERM)
@@ -90,6 +87,12 @@ func main() {
 			os.Exit(0)
 		}()
 	}
+
+	ln, err := childsock.ListenChild("testchild", *socket, *addr)
+	if err != nil {
+		log.Fatalf("testchild: listen %s: %v", *addr, err)
+	}
+	log.Printf("testchild: listening on %s", ln.Addr())
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /output", func(w http.ResponseWriter, r *http.Request) {

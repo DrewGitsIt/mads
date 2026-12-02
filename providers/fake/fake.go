@@ -887,7 +887,8 @@ type fakeSession struct {
 
 	mu        sync.Mutex
 	closed    bool
-	announced bool // see Start's construction comment
+	announced bool   // see Start's construction comment
+	adopted   string // the ref SetRef was handed; Ref() reports it (see SetRef)
 
 	bgState // background processes (background.go)
 }
@@ -943,6 +944,9 @@ func (s *fakeSession) Ref() string {
 	if !s.announced {
 		return ""
 	}
+	if s.adopted != "" {
+		return s.adopted
+	}
 	return s.ref
 }
 func (s *fakeSession) Mode() provider.Mode           { return s.mode }
@@ -961,13 +965,17 @@ func (s *fakeSession) RefAnnounced() <-chan string { return s.refCh }
 // discovered." So this only flips that visibility switch; it doesn't
 // overwrite s.ref, which stays a fixed, lock-free-readable value for the
 // whole session lifetime (Send and friends read it without s.mu).
-func (s *fakeSession) SetRef(string) {
+func (s *fakeSession) SetRef(ref string) {
 	s.mu.Lock()
 	if s.announced {
 		s.mu.Unlock()
 		return
 	}
 	s.announced = true
+	// Ref() reports what it was handed, as RefSetter's contract says: a
+	// turn-end sync that read s.ref instead would overwrite the located
+	// ref the Runner just persisted.
+	s.adopted = ref
 	// RefAnnounceNever already closed refCh in Start (models "no
 	// announcement mechanism at all") — sending on it now would panic. The
 	// backstop's own goroutine (Runner's watchRefAnnounce) already observed

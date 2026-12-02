@@ -27,7 +27,8 @@ test("attachments journey: pasted and dropped files reach the agent as paths and
 
   // The opening message: typed text, a thumbnail and a file tile — no path list.
   const panel = page.locator("#workspace-panel-conversation");
-  await expect(panel.getByText(`echo look ${token}`)).toBeVisible();
+  // The transcript, not the panel: the composer can still hold the text.
+  await expect(page.getByTestId("conversation-stream").getByText(`echo look ${token}`)).toBeVisible();
   const bubbleThumb = panel.getByAltText(/^screenshot-.*\.png$/);
   await expect(bubbleThumb).toBeVisible();
   await expect.poll(() => bubbleThumb.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(320);

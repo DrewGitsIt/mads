@@ -396,7 +396,10 @@ func TestJustApprovedIsNoAlarm(t *testing.T) {
 		for _, ev := range evs {
 			var r contracts.DeviceRefusal
 			_ = json.Unmarshal(ev.Payload, &r)
-			if r.Fingerprint == hostFP {
+			// A discovery probe can reach the joiner before its own setup
+			// window is open (the host's search starts first) and is
+			// refused there; that isn't about the pairing.
+			if r.Fingerprint == hostFP && r.Route != "/mesh/discover" {
 				n++
 			}
 		}

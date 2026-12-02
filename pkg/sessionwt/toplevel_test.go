@@ -146,6 +146,14 @@ func TestToplevelHonoursCeilingsLikeGit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if root == real {
+		// The symlink cases need the layout spelled through a symlink, which
+		// macOS's TempDir already is (/var -> /private/var) and Linux's isn't.
+		root = filepath.Join(t.TempDir(), "via")
+		if err := os.Symlink(real, root); err != nil {
+			t.Fatal(err)
+		}
+	}
 	sep := string(os.PathListSeparator)
 	r := func(p string) string { return filepath.Join(real, p) }
 	if err := os.Symlink(r("repo"), filepath.Join(root, "repolink")); err != nil {

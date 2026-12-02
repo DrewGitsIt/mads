@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/dataclient"
@@ -439,12 +440,24 @@ func assertQueuedThenDelivered(t *testing.T, r *Runner, hs *holdingSession, data
 		return len(got) == 1 && got[0] == "after the compaction"
 	})
 	waitFor(t, "the delivered turn to end", func() bool { return !r.isBusy() })
-	cur, err := data.Session(ctx, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cur.UsageTotals == nil || cur.UsageTotals.Turns != 1 || cur.UsageTotals.Input != 5_000 {
-		t.Errorf("totals = %+v, want the compaction's tokens and only the delivered turn counted", cur.UsageTotals)
+	// The turn's usage is written just after busy clears (afterTurnEnd runs
+	// deferred, outside the runner's lock), so wait for it rather than
+	// reading once.
+	var last *contracts.UsageTotals
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		cur, err := data.Session(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		last = cur.UsageTotals
+		if last != nil && last.Turns == 1 && last.Input == 5_000 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("totals = %+v, want the compaction's tokens and only the delivered turn counted", last)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 

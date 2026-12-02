@@ -814,7 +814,7 @@ func (r *Runner) Callback(ctx context.Context, id, sessionID string, st Starter,
 		log.Printf("signin: %s sign-in %s: callback: %v", s.provider, s.id[:8], err)
 		return CallbackAnswer{}, ErrNoAnswer
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxCallbackBody))
 	return CallbackAnswer{
 		Status: resp.StatusCode, Location: resp.Header.Get("Location"),

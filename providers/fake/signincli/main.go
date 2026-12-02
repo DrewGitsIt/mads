@@ -35,10 +35,10 @@ import (
 
 func main() {
 	args := strings.Join(os.Args[1:], " ")
-	switch {
-	case args == "auth login":
+	switch args {
+	case "auth login":
 		claude()
-	case args == "login --device-auth":
+	case "login --device-auth":
 		deviceAuth()
 	default:
 		fmt.Fprintf(os.Stderr, "signincli: unknown command %q\n", args)
@@ -55,7 +55,7 @@ func logLine(v any) {
 	if err != nil {
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	b, _ := json.Marshal(v)
 	_, _ = f.Write(append(b, '\n'))
 }

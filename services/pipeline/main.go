@@ -386,6 +386,12 @@ func main() {
 	fakeScenario := flag.String("fake-scenario", "", "scenario YAML for the fake provider (rehearsal and e2e runs; same format as `mads run -fake-scenario`)")
 	flag.Parse()
 
+	// Before the "listening on" line, which the Supervisor takes as ready:
+	// a SIGTERM arriving before the handler would kill this process
+	// outright instead of letting it stop cleanly.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+
 	// The listener opens and logs before resolution/run starts, so
 	// child.Spawn's addr-discovery always succeeds even when resolution
 	// below fails — a resolution failure then surfaces as a genuine
@@ -406,9 +412,6 @@ func main() {
 	srv := &http.Server{Handler: handler}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
 
 	if *runID == "" || *sessionID == "" || *tplName == "" {
 		log.Fatalf("pipeline: -run-id, -session-id, and -template are all required")

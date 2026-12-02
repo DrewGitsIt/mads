@@ -799,7 +799,21 @@ func (m *Manager) confirmJoin(ctx context.Context, id string, match bool) (JoinS
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			defer cancel()
-			status, _, err := m.peerCallWithin(ctx, 6*time.Second, host, http.MethodPost, "/mesh/pair/"+url.PathEscape(st.RequestID)+"/mismatch", struct{}{})
+			// Retried on a transport error only (a pooled connection the
+			// host had already closed fails the one try, and the host then
+			// keeps a one-sided pairing); any answer from the host is final.
+			var status int
+			var err error
+			for try := 1; ; try++ {
+				status, _, err = m.peerCallWithin(ctx, 6*time.Second, host, http.MethodPost, "/mesh/pair/"+url.PathEscape(st.RequestID)+"/mismatch", struct{}{})
+				if err == nil || try == 3 || ctx.Err() != nil {
+					break
+				}
+				select {
+				case <-ctx.Done():
+				case <-time.After(time.Duration(try) * 250 * time.Millisecond):
+				}
+			}
 			if err != nil || status != http.StatusOK {
 				log.Printf("mesh: tell %s the check code didn't match: %d %v", st.Host.Name, status, err)
 			}

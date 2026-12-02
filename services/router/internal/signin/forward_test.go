@@ -113,7 +113,7 @@ func get(t *testing.T, method, u string) (int, http.Header, string) {
 	if err != nil {
 		return 0, nil, err.Error()
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, resp.Header, string(b)
 }
@@ -229,7 +229,7 @@ func TestForwardPortInUse(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer held.Close()
+			defer func() { _ = held.Close() }()
 			fs := signin.NewForwards(h.relay, 0)
 			_, err = fs.Open(context.Background(), signin.ForwardRequest{SessionID: fwdSession, SignInID: fwdSignIn, Port: h.port, Path: "/callback"})
 			if !errors.Is(err, signin.ErrPortInUse) {

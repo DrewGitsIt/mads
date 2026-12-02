@@ -70,7 +70,10 @@ test("sessions journey: agent replies to a composer message", async ({ page, rou
   // Queue if the goal's own turn is still finishing — it goes out right after.
   await page.getByRole("button", { name: /^(Send|Queue)$/ }).click();
 
-  await expect(page.getByText(`echo slowly ${token}`)).toBeVisible();
+  // Scoped to the transcript: until the send settles, the composer still
+  // holds the same text, and an unscoped getByText matches both.
+  await expect(page.getByTestId("conversation-stream").getByText(`echo slowly ${token}`)).toBeVisible();
+  await expect(composer).toHaveValue("");
   await expect(page.getByRole("status", { name: /Working…|Using / })).toBeVisible();
   await expect(page.getByText(`you said ${token}`)).toBeVisible();
   await expect(page.getByRole("status", { name: /Working…|Using / })).not.toBeVisible();

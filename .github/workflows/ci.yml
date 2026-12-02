@@ -60,7 +60,10 @@ jobs:
           # the Makefile's ui-smoke pins PLAYWRIGHT_BROWSERS_PATH here on every OS
           path: ~/.cache/ms-playwright
           key: ms-playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
-      - run: make ui-smoke
+      # The Electron specs open a real window; the runner has no display.
+      - name: Install Xvfb
+        run: command -v xvfb-run >/dev/null || (sudo apt-get update -q && sudo apt-get install -y -q xvfb)
+      - run: xvfb-run -a make ui-smoke
 
   release-gate:
     runs-on: ubuntu-latest
