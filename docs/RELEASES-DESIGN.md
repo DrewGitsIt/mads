@@ -371,6 +371,16 @@ and notarization (R2c), the signing key itself.
   (`workflow_dispatch`) run signs with a throwaway key in its own job, so it
   needs no approval and never sees the real key; only a tag push reaches
   the signing job.
+- **A tag with a `-` (`v0.1.0-rc.1`) drafts a prerelease**, so publishing it
+  never makes it GitHub's "latest", which is what
+  `releases/latest/download/manifest.json` serves to updaters.
+- **First run, 2026-12-02:** `v0.1.0-rc.1` built, waited for approval,
+  signed, attested and drafted. Downloaded from the draft: the signature
+  verifies against the built-in key, the checksums match, both the tarball
+  and the manifest carry SLSA v1 provenance, and the linux/amd64 tarball
+  installs with every program at `v0.1.0-rc.1`. (The first attempt failed
+  closed on a wrong secret value; re-setting it with `gh secret set` from
+  the PEM file fixed it.)
 - **`tools/release`** (dev-only tree, never linked by a release program):
   `versionjson` (`installdir.Describe`, without `installed_at`), `pack`,
   `manifest` and `verify`. `mesh_api` in the manifest is read from the mesh

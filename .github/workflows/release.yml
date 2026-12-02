@@ -104,5 +104,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes \
+          # A semver prerelease (v0.1.0-rc.1) is marked as one, so publishing
+          # it never makes it "latest": releases/latest/download/manifest.json
+          # is what updaters read.
+          pre=""
+          case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" --draft $pre --verify-tag --title "$GITHUB_REF_NAME" --generate-notes \
             out/mads-services_*.tar.gz out/manifest.json out/manifest.json.sig out/SHA256SUMS
