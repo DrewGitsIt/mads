@@ -201,14 +201,14 @@ For each catalog entry, `pkg/harnessinv` (spike: `tools/harnessscan`):
      doesn't prompt). The item names are unverified per the research.
 5. **Shell wraps:** record any alias or function in front of the name (one
    `$SHELL -ic 'type …'` per scan), for display only.
-6. **Choose the primary copy** (decision 1: the copy mads can talk to):
+6. **Choose the primary copy** (decision 1). This applies only to
+   harnesses with a mads adapter; detect-only harnesses are listed, never
+   chosen. Version plays no part:
    - a per-device user **pin**, if set and still present;
-   - else the first *drivable* non-GUI hit on the **captured shell PATH**,
-     which is what the user's terminal runs (drivable = not below the
-     compat floor);
-   - else the first drivable non-GUI `location`, which covers app-bundled
-     CLIs (ChatGPT-only and Goose-Desktop-only users);
-   - else the first copy at all, shown with its compat failure;
+   - else the first non-GUI hit on the **captured shell PATH**, which is
+     what the user's terminal runs;
+   - else the first non-GUI `location`, which covers app-bundled CLIs
+     (ChatGPT-only and Goose-Desktop-only users);
    - `copies` (Claude Desktop's claude, codex's daemon) are never chosen
      automatically.
 7. **Flag ambiguity:** more than one non-GUI copy with *different*
@@ -218,8 +218,8 @@ For each catalog entry, `pkg/harnessinv` (spike: `tools/harnessscan`):
 
 `binlocate.Find` becomes a thin read of the inventory's primary choice,
 keeping its `$MADS_AGENT_BIN_DIR` contract. Preflight rows are generated
-from inventory entries. The compat window check stays as is, against the
-primary copy's version.
+from inventory entries. The compat window check (`pkg/preflight/compat.go`)
+is informational at most and never affects the choice (decision 5).
 
 ### D4. Surfaces
 
@@ -234,7 +234,7 @@ primary copy's version.
   in memory plus a cache file) and `POST /harnesses/rescan`. Pins are
   stored per device in the Data Service, keyed by device id + harness id.
 - **Mesh:** each device's inventory summary (id, version, channel,
-  signed-in, compat state) is what remote views and remote updates need.
+  signed-in) is what remote views and remote updates need.
   The proposal is a `harnesses` field on `/mesh/hello`, or a separate
   `/mesh/harnesses` if the releases session prefers to keep hello small.
   Their call.
@@ -260,26 +260,25 @@ The inventory provides what those need:
     package-manager command with the user's consent.
   - The research flags that goose's self-updater overwrites
     Homebrew-owned and app-owned binaries, so mads must not cause that.
-- **Compat gating:** `pkg/preflight/compat.go` windows become per catalog
-  entry, and later per mads version (releases session). An update that
-  would leave the proven window gets a warning before it runs, not after.
+- **Compatibility:** not hand-maintained version windows (decision 5). If
+  the versions increment needs a compatibility signal, it should come from
+  evidence mads gathers itself, such as a session failing to start on a
+  version, rather than from a table someone has to keep editing.
 - **Remote:** a harness update on another device reuses the sign-in-
   anywhere host-runner pattern at admin level, as the releases session
   proposed for mads's own updates (their R6). One pattern, not two.
 
 ## Decisions (Drew, 2026-12-01)
 
-1. **The choice follows what mads can talk to, not which app the user
-   opens.** mads drives a CLI, never a desktop app. When the user's
-   terminal CLI is drivable, it is the primary copy and the desktop app
-   doesn't matter. A desktop app's bundled CLI is chosen only when no
-   terminal copy is drivable: none exists, or it sits below the compat
-   floor (a known incompatibility). Above the proven ceiling is
-   "unproven", not undrivable, so it doesn't change the choice. D3.6 reads:
-   pin → first *drivable* shell-PATH copy → first drivable `location` →
-   first copy at all (reported with its compat failure). For goose here,
-   the terminal's 1.45.0 is below the 1.46 floor, so Desktop's 1.57.1 is
-   chosen and flagged unproven.
+1. **The choice follows what mads can talk to, and "can talk to" means
+   mads has an adapter for the harness.** mads drives a CLI, never a
+   desktop app. For a supported harness, the copy the user's terminal
+   runs is the primary copy and the desktop app doesn't matter. A desktop
+   app's bundled CLI is chosen only when no terminal copy exists (the
+   ChatGPT-only or Goose-Desktop-only user). Version does not affect the
+   choice. For goose here, the terminal's 1.45.0 is chosen, and Goose
+   Desktop's 1.57.1 appears in the "other copies" notice with a pin
+   option.
 2. **Shell environment capture is silent** (D1), with a Settings line
    naming where PATH came from.
 3. **The catalog is embedded YAML** (D2), detection fields only, validated
@@ -304,3 +303,8 @@ The inventory provides what those need:
 6. UI: Settings → Providers copies/pin/notice, the "Detected on this device"
    section, and the wizard step (Playwright journey).
 7. Mesh summary field (coordinate with the releases session).
+5. **The "proven version" windows don't gate anything.** mads runs goose
+   fine outside its window, and keeping `compat.go` current is a chore. The
+   windows don't influence selection, and the mesh summary doesn't carry
+   them. Whether to keep them as an informational row or drop them is
+   left to the versions increment.
