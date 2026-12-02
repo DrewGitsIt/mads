@@ -177,6 +177,14 @@ func freeAddr(t *testing.T) string {
 // MADS_HOME's current install.
 func buildInstall(t *testing.T, home, version string) {
 	t.Helper()
+	installVersion(t, home, version, true, nil)
+}
+
+// installVersion builds the six programs stamped version and installs
+// them, switching to it if asked. tweak may change the built tree before
+// it is installed; it returns the installed directory's name.
+func installVersion(t *testing.T, home, version string, switchTo bool, tweak func(dist string)) string {
+	t.Helper()
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -198,14 +206,20 @@ func buildInstall(t *testing.T, home, version string) {
 	if err := os.WriteFile(filepath.Join(dist, "ui", "index.html"), []byte("<html>ui</html>"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if tweak != nil {
+		tweak(dist)
+	}
 	st := installdir.New(home)
 	res, err := st.Install(dist, installdir.InstallOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Switch(res.Name); err != nil {
-		t.Fatal(err)
+	if switchTo {
+		if err := st.Switch(res.Name); err != nil {
+			t.Fatal(err)
+		}
 	}
+	return res.Name
 }
 
 type upProc struct {
@@ -301,7 +315,7 @@ func TestUpLifecycle(t *testing.T) {
 	instDir, _ = filepath.EvalSymlinks(instDir)
 	dataAddr, routerAddr := freeAddr(t), freeAddr(t)
 	logs := t.TempDir()
-	env := []string{"MADS_DATA_ADDR=" + dataAddr, "MADS_ROUTER_ADDR=" + routerAddr, "MADS_APP_LOG_DIR=" + logs}
+	env := []string{"MADS_DATA_ADDR=" + dataAddr, "MADS_ROUTER_ADDR=" + routerAddr, "MADS_APP_LOG_DIR=" + logs, "MADS_DATA_DIR=" + home}
 
 	p := startUp(t, home, env, "--exit-on-stdin-close")
 	if got, want := p.waitReady(t), "mads up: ready http://"+routerAddr; got != want {

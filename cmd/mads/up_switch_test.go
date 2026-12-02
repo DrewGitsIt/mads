@@ -1,0 +1,373 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/drewkidwell/mads/pkg/installdir"
+	"github.com/drewkidwell/mads/pkg/localauth"
+	"github.com/drewkidwell/mads/pkg/upctl"
+)
+
+// fakeInstall writes versions/<name> with a VERSION.json and the files
+// mads up needs.
+func fakeInstall(t *testing.T, home, name string, dirty bool, complete bool) {
+	t.Helper()
+	dir := filepath.Join(home, "versions", name)
+	files := []string{"bin/data", "bin/router", "bin/session", "bin/pipeline", "bin/mesh", "ui/index.html"}
+	if !complete {
+		files = files[:1]
+	}
+	for _, f := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v := name
+	if dirty {
+		v += "-dirty"
+	}
+	body := `{"version":"` + v + `","dirty":` + map[bool]string{true: "true", false: "false"}[dirty] + `}`
+	if err := os.WriteFile(filepath.Join(dir, "VERSION.json"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateRequest(t *testing.T) {
+	home := t.TempDir()
+	fakeInstall(t, home, "v1", false, true)
+	fakeInstall(t, home, "v2", false, true)
+	fakeInstall(t, home, "v3-dirty", true, true)
+	fakeInstall(t, home, "v4", false, false)
+	if err := os.MkdirAll(filepath.Join(home, "versions", "v5"), 0o755); err != nil { // no VERSION.json
+		t.Fatal(err)
+	}
+	st := installdir.New(home)
+	now, idle := upctl.ModeNow, upctl.ModeWhenIdle
+	cases := []struct {
+		name, mode, running, rolledBack string
+		want                            string // "" is ok
+	}{
+		{"v2", idle, "v1", "", ""},
+		{"nope", idle, "v1", "", "not installed"},
+		{"v1", idle, "v1", "", "already running"},
+		{"v3-dirty", now, "v1", "", "dirty"},
+		{"v4", now, "v1", "", "incomplete"},
+		{"v5", now, "v1", "", "VERSION.json"},
+		{"../v2", now, "v1", "", "not a version name"},
+		{"", now, "v1", "", "not a version name"},
+		{"v2", idle, "v1", "v2", "did not come up"},
+		{"v2", now, "v1", "v2", ""},
+	}
+	for _, c := range cases {
+		err := validateRequest(st, upctl.Request{Name: c.name, Mode: c.mode}, c.running, c.rolledBack)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%+v: err = %v, want %q", c, err, c.want)
+		}
+	}
+}
+
+func TestBusyCheck(t *testing.T) {
+	serve := func(status int, body string) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/update/status" || r.Header.Get("Authorization") != "Bearer tok" {
+				http.Error(w, "no", http.StatusUnauthorized)
+				return
+			}
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+		}))
+		t.Cleanup(srv.Close)
+		return strings.TrimPrefix(srv.URL, "http://")
+	}
+	cases := []struct {
+		name         string
+		addr         string
+		idle         bool
+		turns, tasks int
+		detail       string
+	}{
+		{"idle", serve(200, `{"busy":{"turns":0,"pipeline_tasks":0},"other":1}`), true, 0, 0, ""},
+		{"busy", serve(200, `{"busy":{"turns":2,"pipeline_tasks":1}}`), false, 2, 1, ""},
+		{"404", serve(404, `not found`), false, 0, 0, "answered 404"},
+		{"no counts", serve(200, `{}`), false, 0, 0, "no busy counts"},
+		{"garbage", serve(200, `<html>`), false, 0, 0, "no busy counts"},
+		{"unreachable", freeAddr(t), false, 0, 0, "can't ask"},
+	}
+	for _, c := range cases {
+		busy, idle, detail := busyCheck(context.Background(), http.DefaultClient, c.addr, "tok")
+		if idle != c.idle || busy.Turns != c.turns || busy.PipelineTasks != c.tasks || !strings.Contains(detail, c.detail) {
+			t.Errorf("%s: idle=%v busy=%+v detail=%q", c.name, idle, busy, detail)
+		}
+	}
+}
+
+func TestBackupDatabaseRotation(t *testing.T) {
+	home, data := t.TempDir(), t.TempDir()
+	if dir, err := backupDatabase(home, data, "a", "b", time.Now()); err != nil || dir != "" {
+		t.Fatalf("no database: %q, %v", dir, err)
+	}
+	for f, c := range map[string]string{"mads.db": "db", "mads.db-wal": "wal", "other.txt": "x"} {
+		if err := os.WriteFile(filepath.Join(data, f), []byte(c), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	foreign := filepath.Join(home, "backups", "keep-me")
+	if err := os.MkdirAll(foreign, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	var last string
+	for i := 0; i < 5; i++ {
+		d, err := backupDatabase(home, data, "v1", "v2", base.Add(time.Duration(i)*time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		last = d
+	}
+	ents, _ := os.ReadDir(filepath.Join(home, "backups"))
+	var got []string
+	for _, e := range ents {
+		got = append(got, e.Name())
+	}
+	want := []string{"keep-me", "v1-to-v2-20261202T100200Z", "v1-to-v2-20261202T100300Z", "v1-to-v2-20261202T100400Z"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("backups = %v, want %v", got, want)
+	}
+	if b, err := os.ReadFile(filepath.Join(last, "mads.db-wal")); err != nil || string(b) != "wal" {
+		t.Errorf("wal copy: %q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(last, "other.txt")); err == nil {
+		t.Error("copied a file that is not the database")
+	}
+	if st, _ := os.Stat(last); st.Mode().Perm() != 0o700 {
+		t.Errorf("mode %v", st.Mode())
+	}
+}
+
+func TestSchemaChange(t *testing.T) {
+	before := "x data: schema v4, listening\nx data: schema v5, listening\n"
+	if f, to, ok := schemaChange(before, "data: schema v7, listening"); !ok || f != 5 || to != 7 {
+		t.Errorf("%d %d %v", f, to, ok)
+	}
+	if _, _, ok := schemaChange(before, "data: listen: address in use"); ok {
+		t.Error("no schema line since: should be unknown")
+	}
+	if _, _, ok := schemaChange("", "data: schema v1"); ok {
+		t.Error("no earlier line: should be unknown")
+	}
+}
+
+func TestSameSwitch(t *testing.T) {
+	a := &upctl.SwitchState{Phase: upctl.PhaseWaitingIdle, To: "v2", Busy: &upctl.Busy{Turns: 1}, At: time.Now()}
+	b := &upctl.SwitchState{Phase: upctl.PhaseWaitingIdle, To: "v2", Busy: &upctl.Busy{Turns: 1}}
+	if !sameSwitch(a, b) {
+		t.Error("only At differs")
+	}
+	b.Busy.Turns = 2
+	if sameSwitch(a, b) || sameSwitch(a, nil) || !sameSwitch(nil, nil) {
+		t.Error("changed counts / nil handling")
+	}
+}
+
+func healthVersion(t *testing.T, addr string, home string) string {
+	t.Helper()
+	tok, err := localauth.ClientToken(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest(http.MethodGet, "http://"+addr+"/health", nil)
+	localauth.SetBearer(req, tok)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var body map[string]string
+	_ = json.NewDecoder(resp.Body).Decode(&body)
+	return body["version"]
+}
+
+// waitState polls up.json until ok(state) or 30s.
+func waitState(t *testing.T, home string, ok func(*upctl.State) bool) *upctl.State {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if st, _ := upctl.ReadState(home); st != nil && ok(st) {
+			return st
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	st, _ := upctl.ReadState(home)
+	t.Fatalf("state never matched; last: %+v", st)
+	return nil
+}
+
+func switchEnv(t *testing.T) (home string, env []string, dataAddr, routerAddr string) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("builds six programs")
+	}
+	if _, err := os.Stat("/proc/self/exe"); err != nil {
+		t.Skip("needs /proc")
+	}
+	home = t.TempDir()
+	dataAddr, routerAddr = freeAddr(t), freeAddr(t)
+	env = []string{"MADS_DATA_ADDR=" + dataAddr, "MADS_ROUTER_ADDR=" + routerAddr,
+		"MADS_APP_LOG_DIR=" + t.TempDir(), "MADS_DATA_DIR=" + home}
+	return
+}
+
+// TestUpSwitch: a request in mode now switches versions in place: same
+// pid, current and previous moved, database backed up, new services.
+// A when_idle request against a Router with no /update/status (this
+// build has none yet) must wait, not switch.
+func TestUpSwitch(t *testing.T) {
+	home, env, dataAddr, routerAddr := switchEnv(t)
+	buildInstall(t, home, "v0.0.1-a")
+	b := installVersion(t, home, "v0.0.2-b", false, nil)
+	st := installdir.New(home)
+	a, _ := st.Current()
+
+	p := startUp(t, home, env, "--exit-on-stdin-close")
+	p.waitReady(t)
+	pid := p.cmd.Process.Pid
+	s := waitState(t, home, func(s *upctl.State) bool { return s.PID == pid })
+	if s.Version != "v0.0.1-a" || s.RouterAddr != routerAddr || s.Switch != nil {
+		t.Fatalf("state at start: %+v", s)
+	}
+
+	// when_idle: the Router can't say, so it is not idle.
+	if err := upctl.WriteRequest(home, upctl.Request{Name: b, Mode: upctl.ModeWhenIdle}); err != nil {
+		t.Fatal(err)
+	}
+	s = waitState(t, home, func(s *upctl.State) bool { return s.Switch != nil && s.Switch.Phase == upctl.PhaseWaitingIdle })
+	if s.Switch.To != b || !strings.Contains(s.Switch.Detail, "can't say whether it is busy") || s.Switch.Busy != nil {
+		t.Errorf("waiting state: %+v", s.Switch)
+	}
+	if cur, _ := st.Current(); cur.Name != a.Name {
+		t.Fatalf("switched blind to %s", cur.Name)
+	}
+	// Later: the Router deletes the request.
+	if err := upctl.ClearRequest(home); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, home, func(s *upctl.State) bool { return s.Switch == nil })
+
+	// A request for something that can't work is refused and cleared.
+	if err := upctl.WriteRequest(home, upctl.Request{Name: "v9", Mode: upctl.ModeNow}); err != nil {
+		t.Fatal(err)
+	}
+	s = waitState(t, home, func(s *upctl.State) bool { return s.Switch != nil && s.Switch.Phase == upctl.PhaseFailed })
+	if !strings.Contains(s.Switch.Detail, "not installed") {
+		t.Errorf("failed state: %+v", s.Switch)
+	}
+	if r, _ := upctl.ReadRequest(home); r != nil {
+		t.Errorf("request not cleared: %+v", r)
+	}
+
+	// Now.
+	if err := upctl.WriteRequest(home, upctl.Request{Name: b, Mode: upctl.ModeNow}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := p.waitReady(t), "mads up: ready http://"+routerAddr; got != want {
+		t.Fatalf("ready line = %q", got)
+	}
+	cur, _ := st.Current()
+	prev := ""
+	if l, err := os.Readlink(filepath.Join(home, "previous")); err == nil {
+		prev = filepath.Base(l)
+	}
+	if cur.Name != b || prev != a.Name {
+		t.Errorf("current %s previous %s; want %s, %s", cur.Name, prev, b, a.Name)
+	}
+	s = waitState(t, home, func(s *upctl.State) bool { return s.Switch != nil && s.Switch.Phase == upctl.PhaseDone })
+	if s.PID != pid || s.Switch.To != b || s.Switch.From != a.Name || s.Version != "v0.0.2-b" {
+		t.Errorf("done state: %+v %+v", s, s.Switch)
+	}
+	if !strings.Contains(s.Switch.Detail, "database backed up to") {
+		t.Errorf("detail: %q", s.Switch.Detail)
+	}
+	backups, _ := filepath.Glob(filepath.Join(home, "backups", a.Name+"-to-"+b+"-*", "mads.db"))
+	if len(backups) != 1 {
+		t.Errorf("backups: %v", backups)
+	}
+	for _, addr := range []string{dataAddr, routerAddr} {
+		if v := healthVersion(t, addr, home); v != "v0.0.2-b" {
+			t.Errorf("%s runs %q", addr, v)
+		}
+	}
+	if r, _ := upctl.ReadRequest(home); r != nil {
+		t.Errorf("request left behind: %+v", r)
+	}
+	if procs := runningFrom(filepath.Join(home, "versions", a.Name)); len(procs) > 0 {
+		t.Errorf("old version still running: %v", procs)
+	}
+
+	// The app's stdin pipe still stops it, and the state goes away.
+	_ = p.stdin.Close()
+	if err := p.waitExit(t); err != nil {
+		t.Fatalf("exit: %v\n%s", err, p.errB)
+	}
+	if st, _ := upctl.ReadState(home); st != nil {
+		t.Errorf("state left after a clean exit: %+v", st)
+	}
+	t.Logf("mads up stderr:\n%s", p.errB)
+}
+
+// TestUpRollback: a version whose Data Service dies at start is rolled
+// back, and not retried unless asked to "now".
+func TestUpRollback(t *testing.T) {
+	home, env, dataAddr, _ := switchEnv(t)
+	buildInstall(t, home, "v0.0.1-a")
+	bad := installVersion(t, home, "v0.0.2-b", false, func(dist string) {
+		bin := filepath.Join(dist, "bin", "data")
+		_ = os.Remove(bin)
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\necho boom >&2\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	})
+	st := installdir.New(home)
+	a, _ := st.Current()
+
+	p := startUp(t, home, env, "--exit-on-stdin-close")
+	p.waitReady(t)
+	pid := p.cmd.Process.Pid
+	if err := upctl.WriteRequest(home, upctl.Request{Name: bad, Mode: upctl.ModeNow}); err != nil {
+		t.Fatal(err)
+	}
+	p.waitReady(t) // the old version, again
+	s := waitState(t, home, func(s *upctl.State) bool { return s.Switch != nil && s.Switch.Phase == upctl.PhaseRolledBack })
+	if cur, _ := st.Current(); cur.Name != a.Name {
+		t.Errorf("current = %s, want %s", cur.Name, a.Name)
+	}
+	if s.PID != pid || s.Version != "v0.0.1-a" || s.Switch.To != bad || s.Switch.From != a.Name ||
+		!strings.Contains(s.Switch.Detail, "did not come up") || !strings.Contains(s.Switch.Detail, "database backed up to") {
+		t.Errorf("rolled back state: %+v %+v", s, s.Switch)
+	}
+	if v := healthVersion(t, dataAddr, home); v != "v0.0.1-a" {
+		t.Errorf("data runs %q", v)
+	}
+
+	// No automatic retry: a when_idle request for the failed version is refused.
+	if err := upctl.WriteRequest(home, upctl.Request{Name: bad, Mode: upctl.ModeWhenIdle}); err != nil {
+		t.Fatal(err)
+	}
+	s = waitState(t, home, func(s *upctl.State) bool { return s.Switch != nil && s.Switch.Phase == upctl.PhaseFailed })
+	if !strings.Contains(s.Switch.Detail, "did not come up last time") {
+		t.Errorf("detail: %q", s.Switch.Detail)
+	}
+	_ = p.stdin.Close()
+	_ = p.waitExit(t)
+	t.Logf("mads up stderr:\n%s", p.errB)
+}

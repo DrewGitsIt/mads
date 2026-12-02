@@ -21,6 +21,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/buildinfo"
 	"github.com/drewkidwell/mads/pkg/installdir"
 	"github.com/drewkidwell/mads/pkg/localauth"
+	"github.com/drewkidwell/mads/pkg/upctl"
 )
 
 const upUsage = `usage: mads up [--exit-on-stdin-close] [--restart] [--reuse-any]
@@ -46,6 +47,19 @@ also run from this install's directory), and the Mesh Service only if it runs
 from this install's directory; otherwise mads up exits 1 and says what is
 running.
 
+Switching versions: while it runs, mads up polls $MADS_HOME/run for an update
+request (the Router writes it when the user clicks Restart now or Later).
+A request names an installed, clean version under versions/. In mode
+when_idle it waits until no agent is mid-turn and no pipeline task is
+running (asking the Router); in mode now it doesn't wait. It then stops the
+services (reused ones too), copies the database to
+$MADS_HOME/backups/<from>-to-<to>-<time>/ (the newest 3 are kept), points
+current at the new version and re-runs itself from there, keeping its
+process and stdin. If the new version's services don't come up healthy it
+points current back, runs the old version again and does not retry the
+failed version unless asked with mode now. Progress is in
+$MADS_HOME/run/up.json.
+
 Options:
   --exit-on-stdin-close  Stop when stdin is closed: the app's way to stop it.
   --restart              First stop whatever runs on the Data and Router
@@ -59,6 +73,8 @@ Environment:
   MADS_DATA_ADDR    Data Service address (default localhost:17374).
   MADS_ROUTER_ADDR  Router address (default localhost:17373).
   MADS_APP_LOG_DIR  Where the service logs go (default $MADS_HOME/logs).
+  MADS_DATA_DIR     Where the Data Service keeps mads.db (default ~/.mads);
+                    the switch backs it up from there.
 `
 
 const (
@@ -91,6 +107,16 @@ func parseUpArgs(args []string) (opts upOptions, help bool, err error) {
 		return opts, false, fmt.Errorf("up: unexpected argument %s\n%s", fs.Arg(0), upUsage)
 	}
 	return opts, false, nil
+}
+
+// checkInstallComplete: dir holds every program and the UI mads up runs.
+func checkInstallComplete(dir string) error {
+	for _, f := range []string{"bin/data", "bin/router", "bin/session", "bin/pipeline", "bin/mesh", "ui/index.html"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			return fmt.Errorf("up: the install at %s is incomplete: %s is missing", dir, f)
+		}
+	}
+	return nil
 }
 
 var errNotInstall = errors.New("mads up runs from an install (make install-local, or the app); in a checkout use scripts/app.sh")
@@ -188,6 +214,20 @@ type upRun struct {
 
 	started []*upService // in start order
 	died    chan *upService
+
+	// Switching versions (up_switch.go).
+	store        *installdir.Store
+	name         string // this install's directory name under versions/
+	switchedFrom string // MADS_UP_SWITCHED_FROM: we were exec'd by a switch from this version
+	rolledBack   string // MADS_UP_ROLLED_BACK: this version failed to come up, we are the rollback
+	prior        *upctl.State
+	supervisor   bool // no other live mads up owns run/up.json
+	ready        bool
+	startedAt    time.Time
+	sw           *upctl.SwitchState
+	pending      *upctl.Request
+	lastIdle     time.Time
+	dataLogSize  int64 // the Data Service log's size when we started
 }
 
 func (u *upRun) logf(format string, a ...any) {
@@ -216,10 +256,8 @@ func cmdUp(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("up: the install at %s has no readable VERSION.json: %w", dir, err)
 	}
-	for _, f := range []string{"bin/data", "bin/router", "bin/session", "bin/pipeline", "bin/mesh", "ui/index.html"} {
-		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
-			return fmt.Errorf("up: the install at %s is incomplete: %s is missing", dir, f)
-		}
+	if err := checkInstallComplete(dir); err != nil {
+		return err
 	}
 
 	home := defaultMadsHome()
@@ -245,7 +283,17 @@ func cmdUp(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		dataAddr:   envOr("MADS_DATA_ADDR", "localhost:17374"),
 		routerAddr: envOr("MADS_ROUTER_ADDR", "localhost:17373"),
 		logDir:     logDir, token: tok, stdout: stdout, stderr: stderr,
-		died: make(chan *upService, 3),
+		died:      make(chan *upService, 3),
+		startedAt: time.Now().UTC(), store: installdir.New(home), name: filepath.Base(dir),
+		switchedFrom: os.Getenv(envSwitchedFrom), rolledBack: os.Getenv(envRolledBack),
+	}
+	// Ours alone: the services we start must not inherit them.
+	_ = os.Unsetenv(envSwitchedFrom)
+	_ = os.Unsetenv(envRolledBack)
+	u.prior, _ = upctl.ReadState(home)
+	u.supervisor = !otherSupervisor(u.prior)
+	if fi, err := os.Stat(filepath.Join(logDir, "mads-data.log")); err == nil {
+		u.dataLogSize = fi.Size()
 	}
 
 	// Stop on a signal, or stdin's EOF. Later signals are swallowed: a
@@ -270,7 +318,17 @@ func cmdUp(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	}
 
 	err = u.run(ctx)
+	if err != nil && u.switchedFrom != "" && !u.ready {
+		// The version we switched to didn't come up.
+		u.shutdown()
+		return u.rollBack(err)
+	}
 	u.shutdown()
+	if u.supervisor {
+		if st, _ := upctl.ReadState(home); st != nil && st.PID == os.Getpid() {
+			_ = upctl.ClearState(home)
+		}
+	}
 	return err
 }
 
@@ -282,7 +340,30 @@ func (u *upRun) run(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := u.startServices(ctx); err != nil {
+		if errors.Is(err, errStopped) {
+			return nil
+		}
+		return err
+	}
 
+	// Last: ready means all three are in place, not just the Router.
+	if _, ok := u.health(u.routerAddr); !ok {
+		return fmt.Errorf("up: the Router on %s stopped answering", u.routerAddr)
+	}
+	u.ready = true
+	// The state first: whoever sees the ready line may read it at once.
+	u.writeReadyState()
+	_, _ = fmt.Fprintf(u.stdout, "mads up: ready http://%s\n", u.routerAddr)
+	return u.supervise(ctx)
+}
+
+// errStopped: a signal or stdin's EOF arrived while the services started.
+var errStopped = errors.New("stopped while starting")
+
+// startServices starts, or reuses, data, router and mesh, in that order,
+// each waited for until healthy.
+func (u *upRun) startServices(ctx context.Context) error {
 	// Check all three before starting any, so a refusal leaves nothing behind.
 	dataUp, err := u.checkHealthService("Data Service", u.dataAddr, "data")
 	if err != nil {
@@ -307,7 +388,7 @@ func (u *upRun) run(ctx context.Context) error {
 			return err
 		}
 		if ctx.Err() != nil {
-			return nil
+			return errStopped
 		}
 		u.logf("started data service (%s)", u.dataAddr)
 	}
@@ -322,7 +403,7 @@ func (u *upRun) run(ctx context.Context) error {
 			return err
 		}
 		if ctx.Err() != nil {
-			return nil
+			return errStopped
 		}
 		u.logf("started router (%s)", u.routerAddr)
 	}
@@ -336,23 +417,11 @@ func (u *upRun) run(ctx context.Context) error {
 			return err
 		}
 		if ctx.Err() != nil {
-			return nil
+			return errStopped
 		}
 		u.logf("started Mesh Service")
 	}
-
-	// Last: ready means all three are in place, not just the Router.
-	if _, ok := u.health(u.routerAddr); !ok {
-		return fmt.Errorf("up: the Router on %s stopped answering", u.routerAddr)
-	}
-	_, _ = fmt.Fprintf(u.stdout, "mads up: ready http://%s\n", u.routerAddr)
-
-	select {
-	case <-ctx.Done():
-		return nil
-	case s := <-u.died:
-		return fmt.Errorf("up: the %s (pid %d) exited on its own; last lines of its log are in %s", s.name, s.pid, s.log.Name())
-	}
+	return nil
 }
 
 // checkHealthService decides what to do about whatever answers on addr.
@@ -475,10 +544,11 @@ func (u *upRun) start(name, bin string, args ...string) (*upService, error) {
 	}
 	s := &upService{name: name, cmd: cmd, pid: cmd.Process.Pid, done: make(chan struct{}), log: lf}
 	u.started = append(u.started, s)
+	died := u.died // not u.died: a failed switch starts a new set with a new channel
 	go func() {
 		_ = cmd.Wait()
 		close(s.done)
-		u.died <- s
+		died <- s
 	}()
 	return s, nil
 }
@@ -577,8 +647,9 @@ func (u *upRun) stop(s *upService, display string) {
 // not in u.started.
 func (u *upRun) shutdown() {
 	// Late deaths during shutdown must not block the watcher goroutines.
+	oldDied := u.died
 	go func() {
-		for range u.died {
+		for range oldDied {
 		}
 	}()
 	byName := map[string]*upService{}
@@ -604,6 +675,10 @@ func (u *upRun) shutdown() {
 	for _, s := range u.started {
 		_ = s.log.Close()
 	}
+	// Start afresh if the services are started again (a switch that fell
+	// through); the watcher above keeps draining the old channel.
+	u.started = nil
+	u.died = make(chan *upService, 3)
 }
 
 // sweepChildren stops every session and pipeline child still running after
