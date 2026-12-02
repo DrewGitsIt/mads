@@ -129,11 +129,18 @@ palette is drawn in the viewer's accent.
   click scopes to that device. The dropdown shows each device's sigil,
   state and count, and hovering an entry there dims the others' cards too.
 - **Frame:** a session open from another device sits in a 2px frame in that
-  device's colour, its name on a tab under the header; the composer border
-  takes the colour. Local sessions are unframed.
+  device's colour, its name on a tab under the header (`useDeviceFrame`;
+  drawn over the panes, below the dock's menus). Local sessions are
+  unframed. The mockup also tinted the composer's border; the real composer
+  is an edge-to-edge band the frame already runs down both sides of, so it
+  isn't tinted.
 
-**Built:** the palette in the hello and on the row (step 1). Next: the
-sigil component, the card, the key, the frame.
+**Built (2026-12-01):** the palette in the hello and on the row;
+`DeviceSigil` (`ui/src/components/DeviceSigil/sigil.ts` is the pattern
+spec, with test vectors); the card's agent mark and `HostMark`; the key in
+`DeviceScopeBar` (the fit is measured from an unseen copy of the whole key,
+`useFit`); the frame. The phone app hasn't drawn sigils yet: it should use
+`sigil.ts`'s algorithm and vectors as they are.
 
 ## Context
 
