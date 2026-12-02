@@ -474,8 +474,9 @@
   flex: none;
   width: 14px;
   height: 14px;
-  /* The title row is align-items: flex-start, so the mark is nudged onto the
-     name's own baseline band rather than sitting on the row's top edge. */
+  /* In a title row that is align-items: flex-start (an inbound message's),
+     the mark is nudged onto the name's baseline band; on the card's status
+     line .ident centres it instead. */
   margin-top: 3px;
   display: inline-flex;
   align-items: center;
@@ -509,11 +510,10 @@
 
 /* ── the status line (mockup §1) ─────────────────────────────────────────
    One row, one clause, ellipsis-truncated — never wraps, so the card's height
-   is the same in every state and the rail can't reflow as states change. */
-/* The status line, then who runs the session and where: the agent mark,
-   then another device's sigil ("claude code on tower"). The status gives way
-   (it ellipsizes); the marks keep their width, so the agent mark ends every
-   card at the same place. */
+   is the same in every state and the rail can't reflow as states change. It
+   ends with who runs the session and where: the agent mark, then another
+   device's sigil ("claude code on tower"). The status gives way (it
+   ellipsizes); the marks keep their width. */
 .statusRow {
   display: flex;
   align-items: center;
@@ -1258,8 +1258,8 @@
   color: var(--text2);
 }
 
-/* Mesh mode (docs/MESH-MODE-DESIGN.md D5). The host chip sits in the top
-   row beside the harness mark, so it never adds a line to the card. */
+/* Mesh mode (docs/MESH-MODE-DESIGN.md D5): a card whose device isn't
+   answering shows its last-known state, dimmed. */
 .hostUnreachable {
   opacity: 0.6;
 }
@@ -1319,11 +1319,14 @@
   flex-wrap: nowrap;
 }
 
+/* All the room the dropdown leaves, entries to the right: the fit reads
+   its width. */
 .deviceKey {
+  flex: 1;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 2px;
-  margin-left: auto;
   min-width: 0;
 }
 
@@ -1355,7 +1358,8 @@
 
 .deviceKeyItem:hover,
 .deviceKeyItem:focus-visible,
-.deviceKeyMore:hover {
+.deviceKeyMore:hover,
+.deviceKeyMore:focus-visible {
   border-color: var(--line);
   color: var(--text);
   background: var(--bg2);
@@ -1397,9 +1401,11 @@
   margin-left: var(--space-1);
 }
 
-/* A device picked out from the key: every other card steps back. Nothing
-   moves; the row's opacity transition makes it a fade. */
-.spotDim {
+/* A device picked out from the key: every other card steps back, Done's
+   included (it sets its own opacity). Nothing moves; the row's opacity
+   transition makes it a fade. */
+.row.spotDim,
+.doneList .row.spotDim {
   opacity: 0.28;
   filter: saturate(0.3);
 }

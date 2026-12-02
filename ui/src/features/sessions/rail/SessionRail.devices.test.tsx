@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { refreshPeers, resetMeshForTests, setMeshScope } from "../../../router/mesh";
 import type { PeerStatus, Session } from "../../../router/types";
 import { palettes } from "../../../tokens/palettes";
+import { ASIDE_TAG } from "./railGroups";
 import { SessionRail } from "./SessionRail";
 
 const FP = "ZKLYCEWKDO64V6WCGGZZUI64JWTYN37YCR6E44VZQB3YLL7OJC5Q";
@@ -57,7 +59,7 @@ describe("SessionRail device marks", () => {
     );
     await act(() => refreshPeers());
     const remote = card("remote one");
-    const ident = remote.querySelector('[class*="ident"]')!;
+    const ident = remote.querySelector("[data-rail-ident]")!;
     const marks = [...ident.children];
     expect(marks.map((m) => m.getAttribute("aria-label") ?? m.getAttribute("data-rail-host"))).toEqual(["claude-code", "tower"]);
     const host = remote.querySelector('[data-rail-host="tower"]')!;
@@ -77,6 +79,7 @@ describe("SessionRail device marks", () => {
         sessions={[
           session({ id: "r", name: "remote one", host: { name: "tower", self: false, peer_id: "per_tower", reachable: true } }),
           session({ id: "l", name: "local one", host: { name: "mac", self: true, reachable: true } }),
+          session({ id: "d", name: "done one", tags: [ASIDE_TAG], host: { name: "mac", self: true, reachable: true } }),
         ]}
         openTaskCounts={{}}
       />,
@@ -84,12 +87,25 @@ describe("SessionRail device marks", () => {
     await act(() => refreshPeers());
     act(() => setMeshScope("all"));
     const key = screen.getByRole("button", { name: "tower: 1 session. Show only these" });
-    const dimmed = () => ["remote one", "local one"].filter((n) => /spotDim/.test(card(n).className));
+    const dimmed = () => ["remote one", "local one", "done one"].filter((n) => /spotDim/.test(card(n).className));
     expect(dimmed()).toEqual([]);
     fireEvent.mouseEnter(key);
-    expect(dimmed()).toEqual(["local one"]);
+    // Done's cards too: their own opacity mustn't win over the dim.
+    expect(dimmed()).toEqual(["local one", "done one"]);
     fireEvent.mouseLeave(key.parentElement!);
     expect(dimmed()).toEqual([]);
+    // Picked out, then the scope changes elsewhere: nothing stays dimmed.
+    fireEvent.mouseEnter(key);
+    act(() => setMeshScope("self"));
+    expect(dimmed()).toEqual([]);
+  });
+
+  // Done's own opacity rules are more specific than a plain class: the dim
+  // must still win, so its selector carries .doneList too.
+  it("dims Done's cards with a rule that outranks Done's own opacity", () => {
+    const css = readFileSync("src/features/sessions/rail/SessionRail.module.css", "utf8");
+    expect(css).toMatch(/\.doneList \.row\.spotDim/);
+    expect(css.indexOf(".doneList .row.spotDim")).toBeGreaterThan(css.indexOf(".doneList .row:focus-visible"));
   });
 
   it("fades the sigil and says so when the device isn't answering", async () => {

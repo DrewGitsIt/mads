@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import { useDeviceColours } from "../../../components/DeviceSigil/DeviceSigil";
 import { useHostScope } from "../../../router/hostScope";
-import { useMesh } from "../../../router/mesh";
+import { peerOfHost, useMesh } from "../../../router/mesh";
 
 export interface DeviceFrame {
   /** The device's name, for the frame's tab. */
@@ -20,7 +20,7 @@ export interface DeviceFrame {
 export function useDeviceFrame(): DeviceFrame | undefined {
   const host = useHostScope();
   const { peers } = useMesh();
-  const peer = host && !host.self ? peers.find((p) => (host.peer_id ? p.id === host.peer_id : p.name === host.name)) : undefined;
+  const peer = host && !host.self ? peerOfHost(peers, host) : undefined;
   const { fill, ink } = useDeviceColours(peer?.remote?.palette);
   if (!host || host.self) return undefined;
   return {

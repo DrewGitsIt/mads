@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Chip } from "../../../components/Chip/Chip";
 import { paletteInfo, type PaletteTag } from "../../../tokens/palettes";
-import { useAppliedTheme } from "../theme/useAppliedTheme";
+import { useAppliedTheme } from "../../../utils/useAppliedTheme";
 import type { PaletteName } from "../../../router/types";
 import styles from "./PalettePicker.module.css";
 

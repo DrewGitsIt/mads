@@ -1,5 +1,5 @@
 import { DeviceSigil } from "../../../components/DeviceSigil/DeviceSigil";
-import { useMesh } from "../../../router/mesh";
+import { peerOfHost, useMesh } from "../../../router/mesh";
 import type { SessionHost } from "../../../router/types";
 import styles from "./SessionRail.module.css";
 
@@ -12,15 +12,13 @@ import styles from "./SessionRail.module.css";
  */
 export function HostMark({ host }: { host: SessionHost }) {
   const { peers } = useMesh();
-  const peer = peers.find((p) => (host.peer_id ? p.id === host.peer_id : p.name === host.name));
   return (
     <span
       className={styles.hostMark}
       title={host.reachable ? `Runs on ${host.name}` : `${host.name} isn't answering — this is its last-known state`}
       data-rail-host={host.name}
     >
-      {/* A row from before pairing has no key: its name keeps the mark stable. */}
-      <DeviceSigil fingerprint={peer?.fingerprint ?? host.name} palette={peer?.remote?.palette} stale={!host.reachable} />
+      <DeviceSigil device={peerOfHost(peers, host) ?? host} stale={!host.reachable} />
       <span className={styles.srOnly}>{host.name}</span>
     </span>
   );

@@ -33,8 +33,9 @@ describe("sigilCells", () => {
           if (col < 3 && c[r * SIGIL_GRID + col]) half++;
         }
       }
-      // After 8 attempts the last stands, so this holds for nearly all.
-      if (half < 6 || half > 10) expect(i).toBe(-1);
+      // 8 attempts make a failure here vanishingly rare; these 500 all pass.
+      expect(half, `FP${i}`).toBeGreaterThanOrEqual(6);
+      expect(half, `FP${i}`).toBeLessThanOrEqual(10);
     }
   });
 

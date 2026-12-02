@@ -4,7 +4,7 @@ import { HostScopeProvider } from "../../../router/hostScope";
 import { refreshPeers, resetMeshForTests } from "../../../router/mesh";
 import type { PeerStatus, SessionHost } from "../../../router/types";
 import { palettes } from "../../../tokens/palettes";
-import { useDeviceFrame } from "./deviceFrame";
+import { useDeviceFrame } from "./useDeviceFrame";
 
 const tower: PeerStatus = {
   id: "per_tower",

@@ -9,6 +9,7 @@ import { SessionDeleteConfirmDialog } from "../actions/SessionDeleteConfirmDialo
 import { DeviceScopeBar } from "./DeviceScopeBar";
 import { HarnessMark } from "./HarnessMark";
 import { HostMark } from "./HostMark";
+import { effectiveScope, hostKey, useMesh } from "../../../router/mesh";
 import { LinkConnector } from "./LinkConnector";
 import { linkBlockedTag } from "../links/linkDraft";
 import { StatusMark } from "./StatusMark";
@@ -269,6 +270,8 @@ export function SessionRail({
   const now = useRelativeNow();
   const [filter, setFilter] = useState<RailFilter>("all");
   const [spotDevice, setSpotDevice] = useState<string>();
+  // Only All devices has a key to pick a device out from.
+  const spot = effectiveScope(useMesh()) === "all" ? spotDevice : undefined;
   const [doneOpen, setDoneOpen] = useDoneOpen();
   const [doneShowAll, setDoneShowAll] = useState(false);
   const [drag, setDrag] = useState<DragState>();
@@ -394,16 +397,17 @@ export function SessionRail({
   };
   const doneArriving = [...leavingDone.values()].some((fromDone) => !fromDone);
   const doneLeaving = [...leavingDone.values()].filter((fromDone) => fromDone).length;
-  // While a query is live there is one list: every hit is a result —
-  // including the ones checked off, which is the whole point of going looking.
   // Cards in the list by the other device they're on: the device key's
   // counts (DeviceScopeBar). This device's aren't keyed: no mark means here.
   const deviceCounts: Record<string, number> = {};
   for (const row of visible) {
     for (const s of [row.session, ...railDescendants(row)]) {
-      if (s.host && !s.host.self) deviceCounts[s.host.name] = (deviceCounts[s.host.name] ?? 0) + 1;
+      const device = hostKey(s.host);
+      if (device) deviceCounts[device] = (deviceCounts[device] ?? 0) + 1;
     }
   }
+  // While a query is live there is one list: every hit is a result —
+  // including the ones checked off, which is the whole point of going looking.
   const listRows = searching ? visible : active;
   const doneRows = searching ? [] : doneOrder(done, (row) => row.session);
   const shownDone = doneShowAll ? doneRows : doneRows.slice(0, DONE_PREVIEW);
@@ -573,7 +577,7 @@ export function SessionRail({
     onJump: jumpTo,
     labelContext,
     routerClient,
-    spotDevice,
+    spotDevice: spot,
     showDelegates,
     delegateFadeMs,
     selectedDelegate,
@@ -653,7 +657,7 @@ export function SessionRail({
           </button>
         ))}
       </div>
-      <DeviceScopeBar counts={deviceCounts} onSpot={setSpotDevice} />
+      <DeviceScopeBar counts={deviceCounts} spotDevice={spot} onSpot={setSpotDevice} />
       <div className={styles.list} data-rail-list="active">
         {listRows.map((row) =>
           canReorder ? (
@@ -1088,7 +1092,7 @@ function SessionRow({
   onPickForLinks,
   onOpenLinks,
   labelContext = EMPTY_LABEL_CONTEXT,
-  spotDevice: spot,
+  spotDevice,
 }: {
   session: Session;
   /**
@@ -1330,7 +1334,7 @@ function SessionRow({
         linkEdit?.blocked ? styles.linkBlocked : "",
         grip?.dragging ? styles.dragging : "",
         session.host && !session.host.reachable ? styles.hostUnreachable : "",
-        spot !== undefined && (session.host?.self !== false || session.host.name !== spot) ? styles.spotDim : "",
+        spotDevice !== undefined && hostKey(session.host) !== spotDevice ? styles.spotDim : "",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -1445,7 +1449,7 @@ function SessionRow({
         </div>
         {/* Who runs it, then where: "claude code on tower". Beside the live
             region, not in it, so a state change doesn't re-announce them. */}
-        <span className={styles.ident}>
+        <span className={styles.ident} data-rail-ident="">
           <HarnessMark provider={session.provider} />
           {session.host && !session.host.self && <HostMark host={session.host} />}
         </span>

@@ -39,9 +39,9 @@ type remoteSeen struct {
 }
 
 // remoteWriteEvery is how often a device's row is written for a change
-// that grants this node more there (or a new platform or palette): at most once a
-// minute, so a flapping device can't churn peer.updated. A change to less
-// (lower, or none) is written at once.
+// that grants this node more there (or a new platform or palette): at most
+// once a minute, so a flapping device can't churn peer.updated. A change to
+// less (lower, or none) is written at once.
 const remoteWriteEvery = time.Minute
 
 // dialsForRemote reports whether a row this node doesn't view is worth
@@ -150,11 +150,6 @@ func (m *Manager) noteRemote(ctx context.Context, p contracts.Peer, probe Probe)
 	if probe.Status == 200 {
 		// Absent from a hello is "off" (or not on Tailscale), not unknown.
 		merged.TailscaleKeyExpiry = r.TailscaleKeyExpiry
-		// Absent is an older host, or one whose palette isn't read yet: a
-		// remembered palette stands rather than going grey.
-		if r.Palette != "" {
-			merged.Palette = r.Palette
-		}
 	}
 	if probe.Status == 200 && p.IsPaired() {
 		// It has this node paired: once per pairing (F6 R4's precondition).
@@ -164,6 +159,11 @@ func (m *Manager) noteRemote(ctx context.Context, p contracts.Peer, probe Probe)
 	}
 	if r.Platform != "" {
 		merged.Platform = r.Platform
+	}
+	// Absent is an older host, or one whose palette isn't read yet: a
+	// remembered palette stands rather than going grey.
+	if r.Palette != "" {
+		merged.Palette = r.Palette
 	}
 	if r.HostsSessions != nil {
 		v := *r.HostsSessions

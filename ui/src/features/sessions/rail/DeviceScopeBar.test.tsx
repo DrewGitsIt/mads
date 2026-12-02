@@ -101,7 +101,7 @@ describe("DeviceScopeBar", () => {
   });
 
   describe("the key (docs/MESH-MODE-DESIGN.md, Device identity)", () => {
-    const three = [
+    const fourPeers = [
       peer({ id: "per_a", name: "alpha" }),
       peer({ id: "per_b", name: "bravo" }),
       peer({ id: "per_c", name: "charlie" }),
@@ -111,7 +111,7 @@ describe("DeviceScopeBar", () => {
     beforeEach(() => {
       localStorage.setItem("mads.mesh.scope", "all");
       resetMeshForTests();
-      servePeers(three);
+      servePeers(fourPeers);
     });
 
     const keys = () =>
@@ -143,22 +143,38 @@ describe("DeviceScopeBar", () => {
     });
 
     it("shows what fits and puts the rest behind +N, which opens the dropdown", async () => {
-      // jsdom lays nothing out: a 200px row, an 80px dropdown, 40px entries, a 30px +N.
-      const width = (el: HTMLElement) =>
-        el.dataset.deviceScope ? 200 : el.getAttribute("aria-haspopup") ? 80 : el.textContent?.startsWith("+") ? 30 : 40;
+      // jsdom lays nothing out: a key with 116px of room, 40px entries side
+      // by side (no gap, as jsdom computes none), a 30px +N.
       vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
-        return width(this);
+        return this.getAttribute("aria-label") === "Devices in the list" ? 116 : 0;
       });
       vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
-        return width(this);
+        return this.textContent?.startsWith("+") ? 30 : 40;
+      });
+      vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockImplementation(function (this: HTMLElement) {
+        return [...(this.parentElement?.children ?? [])].indexOf(this) * 40;
       });
       render(<DeviceScopeBar counts={{ alpha: 4, bravo: 3, charlie: 2, delta: 1 }} />);
       await act(() => refreshPeers());
-      // 116px of room: +N (30) and two entries (42 each with the gap).
+      // Two entries (to 80px) and +N (30) fit in 116; a third wouldn't.
       expect(keys()).toEqual(["alpha 4", "bravo 3"]);
-      fireEvent.click(screen.getByRole("button", { name: "2 more devices: open the list" }));
+      const more = screen.getByRole("button", { name: "2 more devices: open the list" });
+      expect(more.getAttribute("aria-haspopup")).toBe("menu");
+      fireEvent.click(more);
+      expect(more.getAttribute("aria-expanded")).toBe("true");
       const items = screen.getAllByRole("menuitemradio").map((i) => i.textContent);
       expect(items).toEqual(["This device", "All devices", "alpha4", "bravo3", "charlie2", "delta1"]);
+    });
+
+    it("lets a picked-out device go when its entry does", async () => {
+      const onSpot = vi.fn();
+      const { rerender } = render(<DeviceScopeBar counts={{ alpha: 2 }} spotDevice="alpha" onSpot={onSpot} />);
+      await act(() => refreshPeers());
+      onSpot.mockClear();
+      rerender(<DeviceScopeBar counts={{ alpha: 3 }} spotDevice="alpha" onSpot={onSpot} />);
+      expect(onSpot).not.toHaveBeenCalled(); // still in the key: kept
+      rerender(<DeviceScopeBar counts={{}} spotDevice="alpha" onSpot={onSpot} />);
+      expect(onSpot).toHaveBeenLastCalledWith(undefined);
     });
   });
 });

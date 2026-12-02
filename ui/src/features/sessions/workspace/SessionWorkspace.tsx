@@ -31,7 +31,7 @@ import { GitUpdatingIndicator } from "./GitUpdatingIndicator";
 import { toWorkspaceTabId, WORKSPACE_TABS, type WorkspaceTabId } from "./tabRegistry";
 import { RUN_EVENT_TYPES } from "./usePipelineRunning";
 import { useLiveRunTaskCount } from "./useLiveRunTaskCount";
-import { useDeviceFrame } from "./deviceFrame";
+import { useDeviceFrame } from "./useDeviceFrame";
 import styles from "./SessionWorkspace.module.css";
 
 export interface SessionWorkspaceProps {
@@ -323,7 +323,7 @@ export function SessionWorkspace({
       <div className={styles.bar}>
         {/* Another device's session: its frame's name tab, under the bar. */}
         {frame && (
-          <span className={styles.frameTab} title={`Runs on ${frame.name}`}>
+          <span className={styles.frameTab}>
             {frame.name}
             {!frame.reachable && " · not answering"}
           </span>

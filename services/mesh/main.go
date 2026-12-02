@@ -295,7 +295,8 @@ func inTailnet(n meshnet.Network) bool {
 const paletteEvery = 30 * time.Second
 
 // paletteSource is this host's colour palette (Config.Palette) as last
-// read from the Data Service. A failed read keeps the last one.
+// read from the Data Service; unset is the default palette, as the UI draws
+// it. A failed read keeps the last one.
 type paletteSource struct {
 	data *dataclient.Client
 	v    atomic.Value // string
@@ -314,6 +315,9 @@ func (p *paletteSource) run(ctx context.Context, every time.Duration) {
 		cfg, err := p.data.Config(rctx)
 		cancel()
 		if err == nil {
+			if cfg.Palette == "" {
+				cfg.Palette = contracts.Palettes[0]
+			}
 			p.v.Store(cfg.Palette)
 		}
 		select {

@@ -103,7 +103,8 @@ in the viewer's light or dark variant of it. Two devices on one palette
 share a colour; their patterns still differ. A device on the viewer's own
 palette is drawn in the viewer's accent.
 
-- The Mesh Service re-reads `Config.Palette` every 30 s (`paletteEvery`,
+- The Mesh Service re-reads `Config.Palette` every 30 s (unset is the
+  default palette, as the UI draws it; `paletteEvery`,
   kept out of the paired-device follower, which decides who may connect)
   and reports it in `/mesh/hello` as `palette`, only when it is one this
   build registers.

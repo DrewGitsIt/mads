@@ -17,6 +17,7 @@ import { createSession, createWorkspace, pollTranscriptContains, sendChatMessage
 import { apiFetch } from "./lib/auth";
 import { certFingerprint, deviceFingerprint, newDevice } from "./lib/meshTLS";
 import { startStandIn, type StandIn } from "./lib/standinMesh";
+import { palettes } from "../src/tokens/palettes";
 
 // Mesh mode (docs/MESH-MODE-DESIGN.md): two real stacks — "viewer" and
 // "peer" — with a stand-in Mesh Service in front of the peer's Router. The
@@ -261,7 +262,7 @@ test.describe("mesh mode", () => {
     // Its sigil is in the peer's own palette (its hello's), in this window's
     // light or dark; and the device key lists it.
     const theme = await page.evaluate(() => document.documentElement.dataset.theme);
-    await expect(card.locator('[data-rail-host="peerbox"] svg > rect').first()).toHaveAttribute("fill", theme === "light" ? "#007e8d" : "#40a9b6");
+    await expect(card.locator('[data-rail-host="peerbox"] svg > rect')).toHaveAttribute("fill", palettes.lagoon[theme === "light" ? "light" : "dark"].accent);
     await expect(page.locator('[data-device-key="peerbox"]')).toBeVisible();
     // Labels resolve against the peer's library, never a raw id.
     await expect(card).not.toContainText("wsp_");

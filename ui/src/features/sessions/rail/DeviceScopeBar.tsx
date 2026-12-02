@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Caret } from "../../../components/Caret/Caret";
 import { DeviceSigil } from "../../../components/DeviceSigil/DeviceSigil";
 import { Popover } from "../../../components/Popover/Popover";
@@ -9,7 +9,9 @@ import styles from "./SessionRail.module.css";
 export interface DeviceScopeBarProps {
   /** Cards in the list now, by the name of the other device they're on. */
   counts?: Readonly<Record<string, number>>;
-  /** A device to pick out (its cards stay, the rest dim), or none. */
+  /** The device picked out from the key, or none. */
+  spotDevice?: string;
+  /** Picks a device out (its cards stay, the rest dim), or none. */
   onSpot?: (device: string | undefined) => void;
 }
 
@@ -25,7 +27,7 @@ export interface DeviceScopeBarProps {
  * only them. As many as fit; the rest go behind "+N", which opens the
  * dropdown, where every device has its sigil and count too.
  */
-export function DeviceScopeBar({ counts = {}, onSpot }: DeviceScopeBarProps) {
+export function DeviceScopeBar({ counts = {}, spotDevice, onSpot }: DeviceScopeBarProps) {
   const mesh = useMesh();
   const [open, setOpen] = useState(false);
   const visible = mesh.peers.filter((p) => !p.hidden);
@@ -38,12 +40,22 @@ export function DeviceScopeBar({ counts = {}, onSpot }: DeviceScopeBarProps) {
         .sort((a, b) => (counts[b.name] ?? 0) - (counts[a.name] ?? 0) || a.name.localeCompare(b.name))
     : [];
   const fit = useFit(keyed.map((p) => `${p.name}:${counts[p.name] ?? 0}:${isDown(p)}`).join(","));
+  const shownKeys = keyed.slice(0, fit.count);
+  const hidden = keyed.slice(fit.count);
+
+  // An entry that goes while it's hovered or focused (its last card went, it
+  // moved behind +N) fires no leave or blur: let its cards go here instead,
+  // unless the dropdown, which lists every device, is what picked it out.
+  const spotGone = spotDevice !== undefined && !open && !shownKeys.some((p) => p.name === spotDevice);
+  useEffect(() => {
+    if (spotGone) onSpot?.(undefined);
+  }, [spotGone, onSpot]);
+  useEffect(() => () => onSpot?.(undefined), [onSpot]);
+
   if (visible.length === 0) return null;
   const label = scope === "self" ? "This device" : all ? "All devices" : onlyPeer!;
   // One other device: no key, so its trouble is said in words.
-  const down = all ? [] : visible.filter((p) => p.name === onlyPeer && isDown(p));
-  const shownKeys = keyed.slice(0, fit.count);
-  const hidden = keyed.slice(fit.count);
+  const downPeer = all ? undefined : visible.find((p) => p.name === onlyPeer && isDown(p));
 
   function choose(next: MeshScope) {
     setMeshScope(next);
@@ -62,7 +74,7 @@ export function DeviceScopeBar({ counts = {}, onSpot }: DeviceScopeBarProps) {
       onMouseEnter={peer && all ? () => onSpot?.(peer.name) : undefined}
       onFocus={peer && all ? () => onSpot?.(peer.name) : undefined}
     >
-      {peer && <DeviceSigil fingerprint={peer.fingerprint ?? peer.name} palette={peer.remote?.palette} stale={isDown(peer)} />}
+      {peer && <DeviceSigil device={peer} stale={isDown(peer)} />}
       {text}
       {peer && peer.reachability !== "connected" && <span className={styles.deviceOptionNote}>{shortState(peer)}</span>}
       {peer && all && <span className={styles.deviceOptionCount}>{counts[peer.name] ?? 0}</span>}
@@ -80,12 +92,12 @@ export function DeviceScopeBar({ counts = {}, onSpot }: DeviceScopeBarProps) {
         aria-label={`${p.name}: ${sessions}${isDown(p) ? `, ${shortState(p)}` : ""}. Show only these`}
         title={`${isDown(p) ? describePeer(p) : p.name} · ${sessions} · hover to pick them out, click to show only these`}
         data-device-key={p.name}
-        data-devices-down={isDown(p) ? `${p.name} ${shortState(p)}` : undefined}
+        data-devices-down={isDown(p) ? downText(p) : undefined}
         onMouseEnter={() => onSpot?.(p.name)}
         onFocus={() => onSpot?.(p.name)}
         onClick={() => choose(`peer:${p.name}`)}
       >
-        <DeviceSigil fingerprint={p.fingerprint ?? p.name} palette={p.remote?.palette} stale={isDown(p)} />
+        <DeviceSigil device={p} stale={isDown(p)} />
         {n}
         {isDown(p) && <span className={styles.deviceKeyDown} aria-hidden="true" />}
       </button>
@@ -93,7 +105,7 @@ export function DeviceScopeBar({ counts = {}, onSpot }: DeviceScopeBarProps) {
   };
 
   return (
-    <div ref={fit.rowRef} className={[styles.filterBar, styles.deviceScopeRow].join(" ")} data-device-scope={scope}>
+    <div className={[styles.filterBar, styles.deviceScopeRow].join(" ")} data-device-scope={scope}>
       <Popover
         open={open}
         onClose={() => {
@@ -102,7 +114,6 @@ export function DeviceScopeBar({ counts = {}, onSpot }: DeviceScopeBarProps) {
         }}
         anchor={
           <button
-            ref={fit.triggerRef}
             type="button"
             className={[styles.chip, scope !== "self" ? styles.chipOn : ""].filter(Boolean).join(" ")}
             aria-haspopup="menu"
@@ -124,10 +135,13 @@ export function DeviceScopeBar({ counts = {}, onSpot }: DeviceScopeBarProps) {
       </Popover>
       {keyed.length > 0 && (
         <div
+          ref={fit.keyRef}
           className={styles.deviceKey}
           role="group"
           aria-label="Devices in the list"
-          onMouseLeave={() => onSpot?.(undefined)}
+          onMouseLeave={(e) => {
+            if (!e.currentTarget.contains(document.activeElement)) onSpot?.(undefined);
+          }}
           onBlur={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onSpot?.(undefined);
           }}
@@ -137,9 +151,11 @@ export function DeviceScopeBar({ counts = {}, onSpot }: DeviceScopeBarProps) {
             <button
               type="button"
               className={styles.deviceKeyMore}
+              aria-haspopup="menu"
+              aria-expanded={open}
               aria-label={`${hidden.length} more ${hidden.length === 1 ? "device" : "devices"}: open the list`}
               title={hidden.map((p) => `${p.name} · ${counts[p.name] ?? 0}${isDown(p) ? ` · ${shortState(p)}` : ""}`).join("\n")}
-              data-devices-down={hidden.some(isDown) ? hidden.filter(isDown).map((p) => `${p.name} ${shortState(p)}`).join(", ") : undefined}
+              data-devices-down={hidden.some(isDown) ? hidden.filter(isDown).map(downText).join(", ") : undefined}
               onClick={() => setOpen(true)}
             >
               +{hidden.length}
@@ -150,7 +166,7 @@ export function DeviceScopeBar({ counts = {}, onSpot }: DeviceScopeBarProps) {
           <div ref={fit.measureRef} className={styles.deviceKeyMeasure} aria-hidden="true">
             {keyed.map((p) => (
               <span key={p.name} className={styles.deviceKeyItem}>
-                <DeviceSigil fingerprint={p.fingerprint ?? p.name} palette={p.remote?.palette} />
+                <DeviceSigil device={p} />
                 {counts[p.name] ?? 0}
               </span>
             ))}
@@ -158,61 +174,58 @@ export function DeviceScopeBar({ counts = {}, onSpot }: DeviceScopeBarProps) {
           </div>
         </div>
       )}
-      {down.length > 0 && (
-        <span className={styles.deviceDown} title={down.map(describePeer).join("\n")} data-devices-down={down.length}>
-          {`${down[0].name} ${shortState(down[0])}`}
+      {downPeer && (
+        <span className={styles.deviceDown} title={describePeer(downPeer)} data-devices-down={downText(downPeer)}>
+          {downText(downPeer)}
         </span>
       )}
     </div>
   );
 }
 
-/** The row's gap and the key's, as the CSS has them (--space-1, 2px). */
-const ROW_GAP = 4;
-const KEY_GAP = 2;
-
 /**
- * How many key entries fit beside the dropdown: all of them, or as many as
- * leave room for "+N". Measured from an unseen copy of the whole key, on
- * mount, when the key changes and when the rail is resized.
+ * How many key entries fit in the room the key gets: all of them, or as
+ * many as leave room for "+N". Read from an unseen copy of the whole key,
+ * laid out with the key's own gap, on mount, when the key changes and when
+ * the rail is resized.
  */
 function useFit(signature: string) {
-  const rowRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const keyRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLDivElement>(null);
   const [count, setCount] = useState(Infinity);
   useLayoutEffect(() => {
-    const row = rowRef.current;
+    const key = keyRef.current;
     const measure = measureRef.current;
-    if (!row || !measure) return;
+    if (!key || !measure) return;
     const compute = () => {
-      const room = row.clientWidth - (triggerRef.current?.offsetWidth ?? 0) - ROW_GAP;
-      const widths = [...measure.children].map((c) => (c as HTMLElement).offsetWidth);
-      const more = widths.pop() ?? 0;
-      const total = widths.reduce((sum, w) => sum + w + KEY_GAP, 0);
-      // Nothing laid out (a test's DOM, a hidden rail): show them all.
-      if (row.clientWidth === 0 || total <= room) return setCount(Infinity);
-      let used = more;
+      const room = key.clientWidth;
+      const items = [...measure.children] as HTMLElement[];
+      const more = items.pop();
+      const right = (el: HTMLElement) => el.offsetLeft + el.offsetWidth;
+      // Nothing laid out (a test's DOM, a hidden rail), or it all fits.
+      if (room === 0 || !more || items.length === 0 || right(items[items.length - 1]) <= room) return setCount(Infinity);
+      const gap = parseFloat(getComputedStyle(measure).columnGap) || 0;
       let n = 0;
-      for (const w of widths) {
-        if (used + w + KEY_GAP > room) break;
-        used += w + KEY_GAP;
-        n++;
-      }
+      while (n < items.length && right(items[n]) + gap + more.offsetWidth <= room) n++;
       setCount(n);
     };
     compute();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(compute);
-    observer.observe(row);
+    observer.observe(key);
     return () => observer.disconnect();
   }, [signature]);
-  return { rowRef, triggerRef, measureRef, count };
+  return { keyRef, measureRef, count };
 }
 
 /** Can't be read right now (unknown is still checking, not down). */
 function isDown(p: PeerStatus): boolean {
   return p.reachability !== "connected" && p.reachability !== "unknown";
+}
+
+/** "pop-os offline": a down device in words. */
+function downText(p: PeerStatus): string {
+  return `${p.name} ${shortState(p)}`;
 }
 
 function shortState(p: PeerStatus): string {
