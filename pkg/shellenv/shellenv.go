@@ -103,6 +103,8 @@ type Options struct {
 	Timeout time.Duration
 	MaxAge  time.Duration
 	Now     func() time.Time
+	// Force skips the cache and runs the shell (Settings' Rescan).
+	Force bool
 	// Getenv and Setenv default to os.Getenv and os.Setenv.
 	Getenv func(string) string
 	Setenv func(string, string) error
@@ -151,7 +153,7 @@ func Apply(ctx context.Context, opts Options) Result {
 		cachePath = filepath.Join(opts.MadsHome, CacheFile)
 	}
 	snap, source := Snapshot{}, SourceCaptured
-	if cached, ok := readCache(cachePath); ok && cached.Key == key && opts.Now().Sub(cached.CapturedAt) < opts.MaxAge {
+	if cached, ok := readCache(cachePath); !opts.Force && ok && cached.Key == key && opts.Now().Sub(cached.CapturedAt) < opts.MaxAge {
 		snap, source = cached, SourceCache
 	} else {
 		path, vars, err := Capture(ctx, opts.Shell, opts.Timeout)

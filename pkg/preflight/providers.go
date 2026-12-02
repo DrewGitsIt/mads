@@ -122,3 +122,58 @@ func ProviderInstalled(name string) (installed bool, detail string) {
 	}
 	return true, ""
 }
+
+// checkFromInventory is checkProviderBinary's answer read from the
+// harness inventory instead of a fresh probe: the same rows, with the
+// chosen copy's path, version and the inventory's notices.
+func checkFromInventory(name string, spec providerBinary, inv harnessinv.Inventory) Check {
+	checkName := "provider:" + name
+	notInstalled := Check{
+		Name: checkName, Healthy: false, NotInstalled: true,
+		Detail:     spec.Bin + " not found on PATH or in known install locations",
+		FixHint:    spec.InstallHint,
+		InstallURL: spec.InstallURL, InstallCommand: spec.InstallCommand,
+	}
+	var h *harnessinv.Harness
+	for i := range inv.Harnesses {
+		if inv.Harnesses[i].Adapter == name {
+			h = &inv.Harnesses[i]
+		}
+	}
+	if h == nil {
+		return notInstalled
+	}
+	var chosen *harnessinv.Copy
+	for i := range h.Copies {
+		if h.Copies[i].Chosen {
+			chosen = &h.Copies[i]
+		}
+	}
+	if chosen == nil {
+		for _, c := range h.Copies {
+			if c.DesktopApp {
+				notInstalled.Detail += " (" + c.Path + " is the desktop app, not the CLI)"
+				break
+			}
+		}
+		return notInstalled
+	}
+	path := chosen.Path
+	if chosen.Unusable != "" {
+		notInstalled.Detail = "found at " + path + " but not usable here: " + chosen.Unusable
+		return notInstalled
+	}
+	if chosen.Version == "" {
+		if chosen.VersionError == harnessinv.NoVersionInOutput {
+			return Check{Name: checkName, Healthy: true, Detail: "found at " + path + "; version could not be parsed from output", Path: path}
+		}
+		return Check{Name: checkName, Healthy: false, Detail: "found at " + path + " but version check failed: " + chosen.VersionError, FixHint: spec.InstallHint, Path: path}
+	}
+	version := chosen.Version
+	if compat, known := compatMatrix[name]; known {
+		if ok, unproven, guidance := compat.evaluate(version); !ok {
+			return Check{Name: checkName, Healthy: false, Warning: unproven, Detail: name + " v" + version + " detected", FixHint: guidance, Version: version, Path: path}
+		}
+	}
+	return Check{Name: checkName, Healthy: true, Detail: name + " v" + version, Version: version, Path: path}
+}

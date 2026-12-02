@@ -97,7 +97,11 @@ type Copy struct {
 	Version       string `json:"version,omitempty"`
 	VersionOutput string `json:"version_output,omitempty"`
 	VersionError  string `json:"version_error,omitempty"`
-	Chosen        bool   `json:"chosen,omitempty"`
+	// Unusable is set when a ReadyCheck refused the copy: running it at
+	// all would do harm (hermes without a dependency install), so it
+	// wasn't probed and mads won't start it.
+	Unusable string `json:"unusable,omitempty"`
+	Chosen   bool   `json:"chosen,omitempty"`
 }
 
 // AuthMarker is one catalog sign-in marker and whether it was found.
@@ -131,6 +135,10 @@ var ReadyChecks = map[string]func(path string) error{
 	"hermes": func(path string) error { return hermesinstall.Check(path, os.Environ()) },
 }
 
+// NoVersionInOutput is a copy's VersionError when the probe ran fine but
+// printed nothing the catalog's parser recognizes.
+const NoVersionInOutput = "version not found in output"
+
 // ProbeFunc runs a binary's version command and returns its output.
 type ProbeFunc func(ctx context.Context, path string, args []string) (string, error)
 
@@ -156,9 +164,10 @@ type Scanner struct {
 }
 
 type probeResult struct {
-	Version string `json:"version,omitempty"`
-	Output  string `json:"output,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Version  string `json:"version,omitempty"`
+	Output   string `json:"output,omitempty"`
+	Error    string `json:"error,omitempty"`
+	Unusable string `json:"unusable,omitempty"`
 }
 
 // NewScanner returns a Scanner with its version cache loaded.
@@ -336,7 +345,7 @@ func (s *Scanner) collect(entry harnesscatalog.Harness) Harness {
 func (s *Scanner) probe(ctx context.Context, adapter string, entry harnesscatalog.Harness, path string) probeResult {
 	if ready := ReadyChecks[adapter]; ready != nil {
 		if err := ready(path); err != nil {
-			return probeResult{Error: "not probed: " + err.Error()}
+			return probeResult{Error: "not probed: " + err.Error(), Unusable: err.Error()}
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.opts.ProbeTimeout)
@@ -349,13 +358,13 @@ func (s *Scanner) probe(ctx context.Context, adapter string, entry harnesscatalo
 	if err != nil {
 		r.Error = err.Error()
 	} else if r.Version == "" {
-		r.Error = "version not found in output"
+		r.Error = NoVersionInOutput
 	}
 	return r
 }
 
 func applyProbe(c *Copy, r probeResult) {
-	c.Version, c.VersionOutput, c.VersionError = r.Version, r.Output, r.Error
+	c.Version, c.VersionOutput, c.VersionError, c.Unusable = r.Version, r.Output, r.Error, r.Unusable
 }
 
 // notices derives what the UI should flag. Copies (role-bearing reported

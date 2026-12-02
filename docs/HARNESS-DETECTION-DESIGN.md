@@ -345,8 +345,22 @@ The inventory provides what those need:
    - `tools/harnessscan -inventory` prints the inventory.
    - Shell alias/function detection (D3 step 5) is deferred to the UI
      task, which is where it's shown.
-5. Router `GET /harnesses`, `POST /harnesses/rescan`, pin storage; preflight
-   rows generated from the inventory.
+5. ✅ Router API. As built:
+   - Routes: `GET /harnesses`, `POST /harnesses/rescan` (re-reads the shell
+     first: shellenv `Force`), `PUT`/`DELETE /harnesses/{id}/pin`.
+   - `harnessinv.Service` caches the inventory; it's warmed in the
+     background at router start.
+   - A pin is accepted only for a copy the scan found that isn't a desktop
+     app or unusable. The API never takes an arbitrary path to run.
+   - Preflight's provider rows read the inventory: same messages as
+     before, plus the chosen copy's path. The `shell_env` row follows
+     rescans.
+   - claudecode and kirocli now resolve their binary at each spawn, as
+     codex, goose and hermes already did, so a pin or a new install
+     applies to the next spawn without a restart.
+   - Mesh authz: read and rescan are Control (like `/preflight`); pin
+     changes are Deny over the mesh until task 7 settles remote harness
+     management.
 6. UI: Settings → Providers copies/pin/notice, the "Detected on this device"
    section, and the wizard step (Playwright journey).
 7. Mesh summary field (coordinate with the releases session).

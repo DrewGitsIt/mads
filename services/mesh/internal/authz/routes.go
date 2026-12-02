@@ -170,6 +170,14 @@ var Routes = map[string]Class{
 	// /mesh/fs/list (control there too), held to its home by the Router.
 	"GET /fs/dirs":   Control,
 	"GET /preflight": Control,
+	// The host's harness inventory (docs/HARNESS-DETECTION-DESIGN.md D4):
+	// read and rescan like preflight. Changing which installed copy the
+	// host runs stays local until the remote harness-management design
+	// (task 7, with the releases workstream's remote trigger) decides it.
+	"GET /harnesses":                                          Control,
+	"POST /harnesses/rescan":                                  Control,
+	"PUT /harnesses/{id}/pin":                                 Deny,
+	"DELETE /harnesses/{id}/pin":                              Deny,
 	"POST /attachment-drafts/{id}/attachments":                Control,
 	"GET /attachment-drafts/{id}/attachments/{aid}":           Control,
 	"GET /attachment-drafts/{id}/attachments/{aid}/thumbnail": Control,

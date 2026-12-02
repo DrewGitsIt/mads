@@ -70,9 +70,6 @@ type Provider struct {
 }
 
 func New(cfg Config) *Provider {
-	if cfg.Bin == "" {
-		cfg.Bin = binlocate.Resolve("claude")
-	}
 	if cfg.TranscriptDir == "" {
 		if home, err := os.UserHomeDir(); err == nil {
 			cfg.TranscriptDir = filepath.Join(home, ".claude", "projects")
@@ -89,6 +86,18 @@ func New(cfg Config) *Provider {
 		}
 	}
 	return &Provider{cfg: cfg}
+}
+
+// bin is the executable every spawn runs: Config.Bin if set, else
+// binlocate.Resolve's answer at the time of the spawn, so a pin set or a
+// harness installed while mads runs applies to the next spawn
+// (docs/HARNESS-DETECTION-DESIGN.md D3). Resolve honours
+// $MADS_AGENT_BIN_DIR.
+func (p *Provider) bin() string {
+	if p.cfg.Bin != "" {
+		return p.cfg.Bin
+	}
+	return binlocate.Resolve("claude")
 }
 
 func (p *Provider) Name() string { return "claude-code" }
@@ -280,7 +289,7 @@ func (p *Provider) OneShot(ctx context.Context, req provider.OneShotRequest) (*p
 	args = append(args, p.cfg.ExtraArgs...)
 	baseline := p.resumeCostBaseline(req) // before the run appends its own cost-state
 
-	cmd := exec.CommandContext(ctx, p.cfg.Bin, args...)
+	cmd := exec.CommandContext(ctx, p.bin(), args...)
 	cmd.Dir = req.Cwd
 	cmd.Env = p.env(nil)
 	var stdout, stderr bytes.Buffer
@@ -351,7 +360,7 @@ func (p *Provider) oneShotStream(ctx context.Context, req provider.OneShotReques
 	args = append(args, p.cfg.ExtraArgs...)
 	baseline := p.resumeCostBaseline(req) // before the run appends its own cost-state
 
-	cmd := exec.CommandContext(ctx, p.cfg.Bin, args...)
+	cmd := exec.CommandContext(ctx, p.bin(), args...)
 	cmd.Dir = req.Cwd
 	cmd.Env = p.env(nil)
 	stdout, err := cmd.StdoutPipe()
@@ -361,7 +370,7 @@ func (p *Provider) oneShotStream(ctx context.Context, req provider.OneShotReques
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start %s: %w", p.cfg.Bin, err)
+		return nil, fmt.Errorf("start %s: %w", p.bin(), err)
 	}
 
 	var resultLine []byte
@@ -503,10 +512,10 @@ func (p *Provider) DefaultAccount() string { return accountKey(p.env(nil)) }
 // so the login would land somewhere the sessions don't look.
 func (p *Provider) LoginCommand(account string) (provider.LoginCommand, bool) {
 	dir, ok := strings.CutPrefix(account, accountPrefix)
-	if !ok || dir == "" || !filepath.IsAbs(p.cfg.Bin) {
+	if !ok || dir == "" || !filepath.IsAbs(p.bin()) {
 		return provider.LoginCommand{}, false
 	}
-	cmd := provider.LoginCommand{Argv: []string{p.cfg.Bin, "auth", "login"}, Env: []string{}}
+	cmd := provider.LoginCommand{Argv: []string{p.bin(), "auth", "login"}, Env: []string{}}
 	if accountKey(withoutConfigDir(p.env(nil))) != account {
 		cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+dir)
 	}

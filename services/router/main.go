@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/credstore"
 	"github.com/drewkidwell/mads/pkg/dataclient"
 	"github.com/drewkidwell/mads/pkg/devicekey"
+	"github.com/drewkidwell/mads/pkg/harnessinv"
 	"github.com/drewkidwell/mads/pkg/localauth"
 	"github.com/drewkidwell/mads/pkg/localguard"
 	"github.com/drewkidwell/mads/pkg/meshnet"
@@ -211,7 +213,7 @@ func (f frontDoor) door(classify func(r *http.Request) string) *localauth.Door {
 	return api.NewDoor(classify, f.tokens, f.scoped)
 }
 
-func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runner, providers *provider.Registry, creds *credstore.Store, pf preflight.Checker, vaultRefs *vault.RefStore, vaultSources []vault.Source, staticHandler http.Handler, registry *registryclient.Client, runsDir string, attachmentStore *attachments.Store, fastModelFlagBaseURL string, models *modelcatalog.Catalog, routerURL string, ident identity, guard *localguard.Guard, repoState *repostate.Service, gitState *gitstate.Service, auth frontDoor, meshMgr *mesh.Manager, signIns *signin.Runner, remoteUpdates *hostupdate.Runner) http.Handler {
+func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runner, providers *provider.Registry, creds *credstore.Store, pf preflight.Checker, vaultRefs *vault.RefStore, vaultSources []vault.Source, staticHandler http.Handler, registry *registryclient.Client, runsDir string, attachmentStore *attachments.Store, fastModelFlagBaseURL string, models *modelcatalog.Catalog, routerURL string, ident identity, guard *localguard.Guard, repoState *repostate.Service, gitState *gitstate.Service, auth frontDoor, meshMgr *mesh.Manager, signIns *signin.Runner, remoteUpdates *hostupdate.Runner, harnesses *harnessinv.Service) http.Handler {
 	var devices http.Handler
 	if meshMgr != nil {
 		devices = meshMgr.Devices()
@@ -225,6 +227,7 @@ func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runne
 		Creds:                creds,
 		Preflight:            pf,
 		Installed:            preflight.ProviderInstalled,
+		Harnesses:            harnesses,
 		VaultRefs:            vaultRefs,
 		VaultSources:         vaultSources,
 		StaticHandler:        staticHandler,
@@ -427,8 +430,8 @@ func main() {
 	if err := os.Setenv("MADS_HOME", *madsHome); err != nil {
 		log.Printf("router: export MADS_HOME: %v", err)
 	}
-	shellEnv := shellenv.Apply(context.Background(), shellenv.Options{MadsHome: *madsHome})
-	log.Printf("router: %s", shellEnv.Summary())
+	shellEnv := newShellEnvState(shellenv.Apply(context.Background(), shellenv.Options{MadsHome: *madsHome}))
+	log.Printf("router: %s", shellEnv.get().Summary())
 
 	providers, err := buildProviderRegistry(*madsHome, os.Getenv(envTestProviders) == "1", *fakeSignInCLI)
 	if err != nil {
@@ -490,7 +493,19 @@ func main() {
 		vault.NewAWSSecretsManager(vault.AWSSecretsManagerConfig{}),
 	}
 
-	pf := preflight.New(preflight.Deps{Data: data, Providers: providers, MadsHome: *madsHome, ShellEnv: &shellEnv})
+	// The harness inventory (docs/HARNESS-DETECTION-DESIGN.md D3): every
+	// installed copy, the one mads drives, pins. An explicit rescan re-reads
+	// the shell first, so a harness installed into a new PATH directory is
+	// found without restarting. Warmed in the background so the first
+	// Settings or preflight view doesn't wait for version probes.
+	harnesses := harnessinv.NewService(*madsHome, harnessinv.Options{})
+	harnesses.BeforeRescan = func(ctx context.Context) {
+		r := shellenv.Apply(ctx, shellenv.Options{MadsHome: *madsHome, Force: true})
+		shellEnv.set(r)
+		log.Printf("router: rescan: %s", r.Summary())
+	}
+	go harnesses.Inventory(context.Background())
+	pf := preflight.New(preflight.Deps{Data: data, Providers: providers, MadsHome: *madsHome, ShellEnv: shellEnv.get, Harnesses: harnesses.Inventory})
 
 	extraOrigins, err := localguard.ParseOrigins(*allowedOrigins)
 	if err != nil {
@@ -562,7 +577,7 @@ func main() {
 	remoteUpdates := api.NewRemoteUpdates(data, ident.updateURL, tokens)
 	reqCtx, reqCancel := context.WithCancel(context.Background())
 	defer reqCancel()
-	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return reqCtx }, Handler: newMux(data, sup, jobs, providers, creds, pf, vaultRefs, vaultSources, static.New(*uiDist), reg, filepath.Join(*madsHome, "runs"), attachmentStore, *fastmodelBaseURL, models, "http://"+*addr, ident, guard, repoState, gitState, auth, meshMgr, signIns, remoteUpdates)}
+	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return reqCtx }, Handler: newMux(data, sup, jobs, providers, creds, pf, vaultRefs, vaultSources, static.New(*uiDist), reg, filepath.Join(*madsHome, "runs"), attachmentStore, *fastmodelBaseURL, models, "http://"+*addr, ident, guard, repoState, gitState, auth, meshMgr, signIns, remoteUpdates, harnesses)}
 
 	// The first SIGINT/SIGTERM starts shutdown; later ones are logged, never
 	// fatal. Restoring the default action instead (what NotifyContext's stop
@@ -720,4 +735,26 @@ func defaultMeshName() string {
 	}
 	h, _, _ = strings.Cut(h, ".")
 	return h
+}
+
+// shellEnvState is the latest shellenv result: set at start and by each
+// harness rescan, read by preflight's shell_env row.
+type shellEnvState struct {
+	mu sync.Mutex
+	r  shellenv.Result
+}
+
+func newShellEnvState(r shellenv.Result) *shellEnvState { return &shellEnvState{r: r} }
+
+func (s *shellEnvState) set(r shellenv.Result) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.r = r
+}
+
+func (s *shellEnvState) get() *shellenv.Result {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.r
+	return &r
 }

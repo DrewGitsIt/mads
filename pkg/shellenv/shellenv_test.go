@@ -230,3 +230,14 @@ func TestCaptureRealShell(t *testing.T) {
 		t.Fatalf("Capture(/bin/sh) = %q, %v", path, err)
 	}
 }
+
+func TestApplyForceBypassesCache(t *testing.T) {
+	shell, runs := fakeShell(t, "PATH=/shell/bin:/usr/bin", "")
+	home, madsHome := t.TempDir(), t.TempDir()
+	Apply(context.Background(), opts(t, shell, fakeEnv{"PATH": "/usr/bin", "HOME": home}, madsHome))
+	o := opts(t, shell, fakeEnv{"PATH": "/usr/bin", "HOME": home}, madsHome)
+	o.Force = true
+	if res := Apply(context.Background(), o); res.Source != SourceCaptured || runCount(t, runs) != 2 {
+		t.Errorf("Force: Source = %s, runs = %d; want a fresh capture", res.Source, runCount(t, runs))
+	}
+}

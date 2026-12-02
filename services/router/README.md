@@ -170,6 +170,15 @@ pattern lookup.
   space, registered provider binaries + versions against `pkg/preflight`'s compatibility
   matrix), each with `{name, healthy, detail?, fix_hint?}` (spec §14.8-9); no request body,
   always 200 unless the checker itself errors (never does, today).
+- `GET /harnesses` — the device's harness inventory (`pkg/harnessinv`): every
+  installed copy of every catalog harness (path, install channel, version,
+  desktop-app flag), the copy mads drives and why, config home, sign-in
+  markers and notices. Cached; versions are probed only when a binary changes.
+- `POST /harnesses/rescan` — re-read the login shell's environment
+  (`pkg/shellenv`), then rescan.
+- `PUT /harnesses/{id}/pin` `{"path": …}` / `DELETE /harnesses/{id}/pin` —
+  drive a specific found copy on this device (`pkg/harnesspin`); only a copy
+  the scan found that isn't a desktop app is accepted.
 - `GET /children` — the live session and pipeline children this Router supervises:
   `[{"id","kind":"session"|"pipeline","session_id","pid","socket","started_at"}]`. What
   `mads ps` reads.

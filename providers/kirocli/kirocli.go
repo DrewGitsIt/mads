@@ -71,10 +71,19 @@ type Provider struct {
 }
 
 func New(cfg Config) *Provider {
-	if cfg.Bin == "" {
-		cfg.Bin = binlocate.Resolve("kiro-cli")
-	}
 	return &Provider{cfg: cfg}
+}
+
+// bin is the executable every spawn runs: Config.Bin if set, else
+// binlocate.Resolve's answer at the time of the spawn, so a pin set or a
+// harness installed while mads runs applies to the next spawn
+// (docs/HARNESS-DETECTION-DESIGN.md D3). Resolve honours
+// $MADS_AGENT_BIN_DIR.
+func (p *Provider) bin() string {
+	if p.cfg.Bin != "" {
+		return p.cfg.Bin
+	}
+	return binlocate.Resolve("kiro-cli")
 }
 
 func (p *Provider) Name() string { return "kiro-cli" }
@@ -193,7 +202,7 @@ type wireModel struct {
 // a static fallback — see Config.Models.
 func (p *Provider) Models(ctx context.Context) ([]provider.Model, error) {
 	args := append([]string{"chat", "--list-models", "--format", "json"}, p.cfg.ExtraArgs...)
-	cmd := exec.CommandContext(ctx, p.cfg.Bin, args...)
+	cmd := exec.CommandContext(ctx, p.bin(), args...)
 	cmd.Env = p.env(nil)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -262,7 +271,7 @@ func (p *Provider) Start(ctx context.Context, opts provider.StartOptions) (provi
 //     instead of riding the old non-spec modelId param on session/new.
 func (p *Provider) startACP(ctx context.Context, opts provider.StartOptions) (provider.Session, error) {
 	return acprpc.New(acprpc.Config{
-		Bin:          p.cfg.Bin,
+		Bin:          p.bin(),
 		SpawnArgs:    append([]string{"acp"}, p.cfg.ExtraArgs...),
 		BaseEnv:      p.env(nil),
 		ToolIdentity: acprpc.ToolIdentity{Mode: acprpc.ToolIdentityKindBased},
@@ -283,7 +292,7 @@ func (p *Provider) OneShot(ctx context.Context, req provider.OneShotRequest) (*p
 	}
 	args = append(args, p.cfg.ExtraArgs...)
 
-	cmd := exec.CommandContext(ctx, p.cfg.Bin, args...)
+	cmd := exec.CommandContext(ctx, p.bin(), args...)
 	cmd.Dir = req.Cwd
 	cmd.Env = p.env(nil)
 	var stdout, stderr bytes.Buffer

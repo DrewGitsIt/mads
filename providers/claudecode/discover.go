@@ -88,7 +88,7 @@ func (p *Provider) Models(ctx context.Context) ([]provider.Model, error) {
 		"-p",
 	}, p.cfg.ExtraArgs...)
 
-	cmd := exec.CommandContext(ctx, p.cfg.Bin, args...)
+	cmd := exec.CommandContext(ctx, p.bin(), args...)
 	cmd.Env = p.env(nil)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
