@@ -2,6 +2,7 @@ package harnessinv
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -317,5 +318,18 @@ func TestEveryAdapterIsInTheCatalog(t *testing.T) {
 		if _, ok := harnesscatalog.ByAdapter(a); !ok {
 			t.Errorf("adapter %s has no catalog entry", a)
 		}
+	}
+}
+
+// The UI reads copies and harnesses as arrays: never null on the wire.
+func TestEncodesEmptyListsAsArrays(t *testing.T) {
+	newDevice(t)
+	inv := NewScanner(Options{Probe: newProbe(nil).probe}).Scan(context.Background())
+	data, err := json.Marshal(inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), `"copies":null`) || strings.Contains(string(data), `"harnesses":null`) {
+		t.Errorf("null list in %s", data)
 	}
 }

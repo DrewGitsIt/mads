@@ -11,7 +11,7 @@ import (
 // every installed copy of every catalog harness, the one mads drives, and
 // the user's per-device pin. Nil Harnesses answers 503.
 //
-//	GET    /harnesses              the cached inventory (scans on first use)
+//	GET    /harnesses              the inventory, scanned now (probes cached)
 //	POST   /harnesses/rescan       re-read the shell environment, then rescan
 //	PUT    /harnesses/{id}/pin     {"path": "<a found copy>"}: drive that copy
 //	DELETE /harnesses/{id}/pin     back to the default choice

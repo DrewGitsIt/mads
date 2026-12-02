@@ -45,9 +45,12 @@ func TestServicePinOnlyAFoundCopy(t *testing.T) {
 	}
 }
 
-func TestServiceCachesUntilRescan(t *testing.T) {
+// A read always reflects the device now (a harness installed while mads
+// runs appears without a rescan); only Rescan re-reads the shell.
+func TestServiceReadsAreLiveAndOnlyRescanRefreshesShell(t *testing.T) {
 	d := newDevice(t)
-	svc := NewService(d.madsHome, Options{Probe: newProbe(nil).probe})
+	p := newProbe(nil)
+	svc := NewService(d.madsHome, Options{Probe: p.probe})
 	refreshed := 0
 	svc.BeforeRescan = func(context.Context) { refreshed++ }
 	ctx := context.Background()
@@ -56,11 +59,16 @@ func TestServiceCachesUntilRescan(t *testing.T) {
 		t.Fatalf("codex = %+v", g)
 	}
 	d.install(filepath.Join(d.path1, "codex"))
-	if g := find(t, svc.Inventory(ctx), "codex"); len(g.Copies) != 0 {
-		t.Error("Inventory rescanned without being asked")
+	if g := find(t, svc.Inventory(ctx), "codex"); len(g.Copies) != 1 || refreshed != 0 {
+		t.Errorf("after an install: codex = %+v, shell refreshed %d times; want it found, no refresh", g, refreshed)
 	}
-	if g := find(t, svc.Rescan(ctx), "codex"); len(g.Copies) != 1 || refreshed != 1 {
-		t.Errorf("Rescan: codex = %+v, BeforeRescan ran %d times", g, refreshed)
+	svc.Inventory(ctx)
+	if p.total() != 1 {
+		t.Errorf("%d probes for one unchanged binary over two reads; want 1", p.total())
+	}
+	svc.Rescan(ctx)
+	if refreshed != 1 {
+		t.Errorf("Rescan refreshed the shell %d times; want 1", refreshed)
 	}
 }
 

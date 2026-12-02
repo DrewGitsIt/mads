@@ -173,7 +173,8 @@ pattern lookup.
 - `GET /harnesses` — the device's harness inventory (`pkg/harnessinv`): every
   installed copy of every catalog harness (path, install channel, version,
   desktop-app flag), the copy mads drives and why, config home, sign-in
-  markers and notices. Cached; versions are probed only when a binary changes.
+  markers and notices. Scanned per request; versions are probed only when a
+  binary changes, so a read is a stat per copy.
 - `POST /harnesses/rescan` — re-read the login shell's environment
   (`pkg/shellenv`), then rescan.
 - `PUT /harnesses/{id}/pin` `{"path": …}` / `DELETE /harnesses/{id}/pin` —

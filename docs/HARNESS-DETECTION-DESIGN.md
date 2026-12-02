@@ -348,8 +348,10 @@ The inventory provides what those need:
 5. ✅ Router API. As built:
    - Routes: `GET /harnesses`, `POST /harnesses/rescan` (re-reads the shell
      first: shellenv `Force`), `PUT`/`DELETE /harnesses/{id}/pin`.
-   - `harnessinv.Service` caches the inventory; it's warmed in the
-     background at router start.
+   - Every read scans afresh (a stat per copy; only version probes are
+     cached, by fingerprint), so a harness installed while mads runs
+     shows up without a rescan, as preflight always behaved. The version
+     cache is warmed in the background at router start.
    - A pin is accepted only for a copy the scan found that isn't a desktop
      app or unusable. The API never takes an arbitrary path to run.
    - Preflight's provider rows read the inventory: same messages as
@@ -361,8 +363,26 @@ The inventory provides what those need:
    - Mesh authz: read and rescan are Control (like `/preflight`); pin
      changes are Deny over the mesh until task 7 settles remote harness
      management.
-6. UI: Settings → Providers copies/pin/notice, the "Detected on this device"
-   section, and the wizard step (Playwright journey).
+6. ✅ UI. As built:
+   - **Settings › Agents & models › Installed agents**
+     (`HarnessesCard`). Per harness mads drives: version, sign-in state,
+     the copy it runs (path and install channel) and notices.
+     "N copies ▾" lists every copy with "Use this copy" (pin) on each
+     runnable one, and "Use default" when pinned. Desktop apps and
+     reported-only copies (Claude Desktop's, the codex daemon's) are
+     labelled and not offered. Below that, "Also on this device" lists
+     detect-only agents, plus a Rescan button.
+   - The same card sits under the checks in the first-run wizard's
+     preflight step: the "install mads, keep your agent" moment.
+   - Preflight's `shell_env` row ("Shell environment") shows where PATH
+     came from.
+   - Tests: vitest (card, wizard step), e2e (`first-run.spec` asserts the
+     card finds a harness dropped in after boot; `settings.spec` covers
+     the card and Rescan). The pin flow was verified against this
+     device's real installs in a scratch stack. e2e can't, since hermetic
+     runs see one stand-in per harness.
+   - Shell alias display (D3 step 5) is still not built: a nice-to-have,
+     left for later.
 7. Mesh summary field (coordinate with the releases session).
 5. **The "proven version" windows don't gate anything.** mads runs goose
    fine outside its window, and keeping `compat.go` current is a chore. The

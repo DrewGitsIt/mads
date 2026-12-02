@@ -195,7 +195,7 @@ func NewScanner(opts Options) *Scanner {
 // Scan inventories the device. It never fails as a whole: a copy that
 // can't be probed carries the error.
 func (s *Scanner) Scan(ctx context.Context) Inventory {
-	inv := Inventory{ScannedAt: s.opts.Now()}
+	inv := Inventory{ScannedAt: s.opts.Now(), Harnesses: []Harness{}}
 	type job struct{ h, c int }
 	var jobs []job
 	for _, entry := range s.opts.Catalog {
@@ -257,7 +257,8 @@ func (s *Scanner) Scan(ctx context.Context) Inventory {
 // collect finds every copy of one harness and the chosen one, without
 // probing anything.
 func (s *Scanner) collect(entry harnesscatalog.Harness) Harness {
-	h := Harness{ID: entry.ID, DisplayName: entry.DisplayName, Adapter: entry.Adapter, Bin: entry.Bin}
+	// Copies is never nil: an absent harness encodes as [], not null.
+	h := Harness{ID: entry.ID, DisplayName: entry.DisplayName, Adapter: entry.Adapter, Bin: entry.Bin, Copies: []Copy{}}
 	byReal := map[string]int{}
 	add := func(p string, src Source, role string) {
 		if !isExecutable(p) {

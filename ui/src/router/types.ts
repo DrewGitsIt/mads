@@ -2301,6 +2301,69 @@ export interface PreflightCheck {
   path?: string;
 }
 
+/**
+ * GET /harnesses — the device's harness inventory (pkg/harnessinv,
+ * docs/HARNESS-DETECTION-DESIGN.md D3): every installed copy of every
+ * known agent harness, and the one mads drives.
+ */
+export interface HarnessInventory {
+  scanned_at: string;
+  harnesses: Harness[];
+}
+
+export interface Harness {
+  id: string;
+  display_name: string;
+  /** The provider mads drives this harness through; absent for one mads can only detect. */
+  adapter?: string;
+  bin: string;
+  copies: HarnessCopy[];
+  /** The path mads runs; absent when no usable copy was found. */
+  chosen?: string;
+  chosen_by?: "pin" | "path" | "location";
+  /** The user's pin on this device, set even when it no longer resolves. */
+  pin?: string;
+  config_home?: string;
+  config_found: boolean;
+  auth?: HarnessAuthMarker[];
+  notices?: HarnessNotice[];
+}
+
+export interface HarnessCopy {
+  path: string;
+  realpath: string;
+  also_at?: string[];
+  /** How it was found: on PATH, at a known install location, a reported-only copy, or the pin. */
+  source: "path" | "location" | "copy" | "pin" | "bin_dir";
+  /** A reported-only copy's role, e.g. "claude-desktop" (its own sign-in) or "codex-daemon". */
+  role?: string;
+  /** Install channel, e.g. "claude-native", "codex-standalone", "goose-desktop". */
+  channel?: string;
+  /** A desktop GUI app's executable: never run, never chosen. */
+  desktop_app?: boolean;
+  size: number;
+  mod_time: string;
+  version?: string;
+  version_output?: string;
+  version_error?: string;
+  /** Why mads won't run this copy at all (e.g. hermes without its dependency install). */
+  unusable?: string;
+  chosen?: boolean;
+}
+
+export interface HarnessAuthMarker {
+  file: string;
+  /** "signed_in" or "configured". */
+  means: string;
+  found: boolean;
+  note?: string;
+}
+
+export interface HarnessNotice {
+  code: "versions_differ" | "pin_missing" | "only_desktop_app" | "config_without_binary" | string;
+  text: string;
+}
+
 // Body for POST /agents/generate — moved here from useAgentGeneration.ts so
 // client.ts can reference it.
 export interface GenerateAgentBody {

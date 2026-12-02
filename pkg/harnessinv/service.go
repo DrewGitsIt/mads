@@ -10,9 +10,12 @@ import (
 	"github.com/drewkidwell/mads/pkg/harnesspin"
 )
 
-// Service is the long-lived inventory a server holds: the last scan,
-// cached, plus pin changes that rescan. Safe for concurrent use; scans are
-// serialized, so two callers asking at once share one result.
+// Service is the inventory a server holds. Every Inventory call scans
+// afresh, which is cheap: a stat per copy, with version probes only for
+// binaries whose fingerprint changed (the Scanner's cache). So a harness
+// installed, updated or removed while mads runs shows up on the next
+// read, exactly as preflight's per-request lookups always behaved. Scans
+// are serialized; safe for concurrent use.
 type Service struct {
 	scanner  *Scanner
 	madsHome string
@@ -21,8 +24,7 @@ type Service struct {
 	// harness installed into a new PATH directory is found.
 	BeforeRescan func(ctx context.Context)
 
-	mu   sync.Mutex
-	last *Inventory
+	mu sync.Mutex
 }
 
 // NewService returns a Service whose pins and version cache live under
@@ -32,28 +34,19 @@ func NewService(madsHome string, opts Options) *Service {
 	return &Service{scanner: NewScanner(opts), madsHome: madsHome}
 }
 
-// Inventory returns the last scan, scanning first if there is none.
+// Inventory scans the device now.
 func (s *Service) Inventory(ctx context.Context) Inventory {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.last == nil {
-		inv := s.scanner.Scan(ctx)
-		s.last = &inv
-	}
-	return *s.last
+	return s.scanner.Scan(ctx)
 }
 
-// Rescan runs BeforeRescan, then scans afresh. Versions are still only
-// re-probed for copies whose fingerprint changed.
+// Rescan runs BeforeRescan (the shell environment), then scans.
 func (s *Service) Rescan(ctx context.Context) Inventory {
 	if s.BeforeRescan != nil {
 		s.BeforeRescan(ctx)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	inv := s.scanner.Scan(ctx)
-	s.last = &inv
-	return inv
+	return s.Inventory(ctx)
 }
 
 // ErrUnknownHarness is returned for an id not in the catalog.
@@ -82,11 +75,7 @@ func (s *Service) SetPin(ctx context.Context, id, path string) (Inventory, error
 	if err := harnesspin.Set(s.madsHome, id, path); err != nil {
 		return Inventory{}, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	inv := s.scanner.Scan(ctx)
-	s.last = &inv
-	return inv, nil
+	return s.Inventory(ctx), nil
 }
 
 func findCopy(inv Inventory, id, path string) (Copy, bool) {
