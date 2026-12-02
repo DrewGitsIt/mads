@@ -42,22 +42,40 @@ build_matrix() {
     rm -rf "$dist"
     mkdir -p "$native"
 
+    # The four platforms build at once (each `go build` is mostly
+    # single-package link time, so they overlap well); each one's output
+    # goes to its own log, shown only if it fails.
+    jobs=""
     for platform in $PLATFORMS; do
         os="${platform%/*}"
         arch="${platform#*/}"
+        blog="$dist/build-$os-$arch.log"
         if [ "$os" = "$NATIVE_GOOS" ] && [ "$arch" = "$NATIVE_GOARCH" ]; then
             log "building native candidate ($os/$arch) -> $native"
-            for pkg in $RELEASE_PKGS; do
-                name="$(basename "$pkg")"
-                CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -ldflags "$GO_LDFLAGS" -o "$native/$name" "./$pkg" \
-                    || die "build $pkg for $os/$arch failed"
-            done
+            (
+                for pkg in $RELEASE_PKGS; do
+                    name="$(basename "$pkg")"
+                    CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -ldflags "$GO_LDFLAGS" -o "$native/$name" "./$pkg" \
+                        || { echo "build $pkg for $os/$arch failed"; exit 1; }
+                done
+            ) >"$blog" 2>&1 &
         else
             log "build-only check: $os/$arch"
-            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -o /dev/null ./cmd/mads \
-                || die "build ./cmd/mads for $os/$arch failed"
+            (
+                CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -o /dev/null ./cmd/mads \
+                    || { echo "build ./cmd/mads for $os/$arch failed"; exit 1; }
+            ) >"$blog" 2>&1 &
+        fi
+        jobs="$jobs $!:$os/$arch"
+    done
+    failed=""
+    for job in $jobs; do
+        if ! wait "${job%%:*}"; then
+            cat "$dist/build-$(printf '%s' "${job#*:}" | tr / -).log" >&2
+            failed="$failed ${job#*:}"
         fi
     done
+    [ -z "$failed" ] || die "build failed for:$failed"
 
     check_no_perf_strings "$native"
     printf '%s\n' "$native"
