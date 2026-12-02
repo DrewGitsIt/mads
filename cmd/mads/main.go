@@ -9,6 +9,7 @@
 //	mads run         -session ses_x -workspace ~/repo/mads [flags]
 //	mads uninstall   [-keep-data] [-yes]
 //	mads update      check | apply [-feed-url URL] [-router URL] [-yes]
+//	mads up          [--exit-on-stdin-close] [--restart] [--reuse-any]
 //	mads versions    list [--json] | current | install DIR [--switch] [--force] | switch NAME | gc [--keep N]
 //	mads orchestrate subjects | summary | send [-session ID] [-router URL]
 //	mads api [--data] METHOD PATH [-d BODY]
@@ -54,6 +55,8 @@ func main() {
 		err = cmdUninstall(os.Args[2:], os.Stdin, os.Stdout)
 	case "update":
 		err = cmdUpdate(os.Args[2:], os.Stdin, os.Stdout)
+	case "up":
+		err = cmdUp(os.Args[2:], os.Stdin, os.Stdout, os.Stderr)
 	case "versions":
 		err = cmdVersions(os.Args[2:], os.Stdout)
 	case "orchestrate":
@@ -109,6 +112,8 @@ func usage() {
   mads uninstall   [-keep-data] [-yes]
   mads update check [-router URL]
   mads update apply [-feed-url URL] [-router URL] [-yes]
+  mads up [--exit-on-stdin-close] [--restart] [--reuse-any]
+      start (or reuse) the Data Service, Router and Mesh Service from this install and stay up; mads up --help
   mads versions list [--json] | current | install DIR [--switch] [--force] | switch NAME | gc [--keep N]
       the versioned install under $MADS_HOME/versions (current/previous pointers); mads versions help
   mads orchestrate subjects [-session ID] [-router URL]

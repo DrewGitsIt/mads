@@ -57,27 +57,10 @@ func childHealth(ctx context.Context, sock string) (map[string]string, bool) {
 	return body, true
 }
 
-// cmdPs is `mads ps` (D9).
-func cmdPs(args []string, stdout io.Writer) error {
-	routerURL := envOr("MADS_ROUTER_URL", defaultRouterURL)
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
-		case a == "-router" || a == "--router":
-			if i+1 >= len(args) {
-				return fmt.Errorf("ps: -router needs a value")
-			}
-			i++
-			routerURL = args[i]
-		case strings.HasPrefix(a, "-router=") || strings.HasPrefix(a, "--router="):
-			routerURL = a[strings.Index(a, "=")+1:]
-		case a == "-h" || a == "--help":
-			fmt.Fprint(os.Stderr, psUsage)
-			return nil
-		default:
-			return fmt.Errorf("ps: unknown argument %s", a)
-		}
-	}
-	ctx := context.Background()
+// psCollect lists the children: what the Router at routerURL supervises
+// plus every socket on disk. `mads up` reuses it to find what a stopped
+// Router left behind.
+func psCollect(ctx context.Context, routerURL string, warn io.Writer) ([]*psChild, error) {
 	home := localauth.DefaultHome()
 
 	// What the Router supervises.
@@ -85,7 +68,7 @@ func cmdPs(args []string, stdout io.Writer) error {
 	routerKnown := false
 	tok, err := loadInstallToken()
 	if err != nil {
-		return fmt.Errorf("ps: %w", err)
+		return nil, fmt.Errorf("ps: %w", err)
 	}
 	if req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(routerURL, "/")+"/children", nil); err == nil {
 		localauth.SetBearer(req, tok)
@@ -107,7 +90,7 @@ func cmdPs(args []string, stdout io.Writer) error {
 		}
 	}
 	if !routerKnown {
-		fmt.Fprintf(os.Stderr, "mads: the Router at %s didn't answer; showing sockets only\n", routerURL)
+		_, _ = fmt.Fprintf(warn, "mads: the Router at %s didn't answer; showing sockets only\n", routerURL)
 	}
 	for _, c := range rows {
 		if _, ok := childHealth(ctx, c.Socket); ok {
@@ -119,14 +102,14 @@ func cmdPs(args []string, stdout io.Writer) error {
 	for _, dir := range childsock.Dirs(home) {
 		if err := childsock.CheckDir(dir); err != nil {
 			if !os.IsNotExist(err) {
-				fmt.Fprintf(os.Stderr, "mads: not listing %s: %v\n", dir, err)
+				_, _ = fmt.Fprintf(warn, "mads: not listing %s: %v\n", dir, err)
 			}
 			continue
 		}
 		matches, _ := filepath.Glob(filepath.Join(dir, "*.sock"))
 		for _, sock := range matches {
 			if err := childsock.CheckSocket(sock); err != nil {
-				fmt.Fprintf(os.Stderr, "mads: not listing %s: %v\n", sock, err)
+				_, _ = fmt.Fprintf(warn, "mads: not listing %s: %v\n", sock, err)
 				continue
 			}
 			id := strings.TrimSuffix(filepath.Base(sock), ".sock")
@@ -154,6 +137,33 @@ func cmdPs(args []string, stdout io.Writer) error {
 		}
 		return list[i].ID < list[j].ID
 	})
+	return list, nil
+}
+
+// cmdPs is `mads ps` (D9).
+func cmdPs(args []string, stdout io.Writer) error {
+	routerURL := envOr("MADS_ROUTER_URL", defaultRouterURL)
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "-router" || a == "--router":
+			if i+1 >= len(args) {
+				return fmt.Errorf("ps: -router needs a value")
+			}
+			i++
+			routerURL = args[i]
+		case strings.HasPrefix(a, "-router=") || strings.HasPrefix(a, "--router="):
+			routerURL = a[strings.Index(a, "=")+1:]
+		case a == "-h" || a == "--help":
+			fmt.Fprint(os.Stderr, psUsage)
+			return nil
+		default:
+			return fmt.Errorf("ps: unknown argument %s", a)
+		}
+	}
+	list, err := psCollect(context.Background(), routerURL, os.Stderr)
+	if err != nil {
+		return err
+	}
 	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "ID\tKIND\tPID\tSOCKET\tSTATE\tUPTIME")
 	for _, r := range list {
