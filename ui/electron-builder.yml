@@ -10,7 +10,7 @@ directories:
 
 # The renderer is not packaged: the window loads the UI from the Router, and
 # the Router serves the copy in services/ui. Main imports nothing from
-# node_modules but node-pty (the shell host), so every other runtime
+# node_modules but node-pty and two @xterm modules (the shell host), so every other runtime
 # dependency of the renderer stays out of app.asar.
 files:
   - package.json
@@ -18,6 +18,11 @@ files:
   - assets/icon/mads.png
   - "!node_modules/**"
   - node_modules/node-pty/**
+  # The shell host's mirror (dist-electron/pty/shellMirror.js) keeps each
+  # shell's screen with these two; both are plain JS with no dependencies.
+  # scripts/build-app.sh fails the build if main needs a module not packed.
+  - node_modules/@xterm/headless/**
+  - node_modules/@xterm/addon-serialize/**
   - "!node_modules/node-pty/{src,deps,third_party,node-addon-api,scripts,typings}/**"
   - "!node_modules/node-pty/build/{Release/obj,Release/obj.target,Release/.deps,Release/.forge-meta,deps,node_gyp_bins}/**"
   - "!node_modules/node-pty/build/{Makefile,*.mk,config.gypi,binding.Makefile}"

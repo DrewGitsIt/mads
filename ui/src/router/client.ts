@@ -718,13 +718,16 @@ export function checkLinkSessionIds(sessionIds: string[]): string[] {
 }
 
 // Thin fetch wrapper shared by every surface — no ad-hoc fetches in
-// components. The Router's address is exposed via VITE_ROUTER_URL; the
-// default matches the Router's own `-addr` flag default (localhost:17373).
+// components. The Router's address is exposed via VITE_ROUTER_URL.
 // The Vite dev server (`npm run dev`) sets it to "" unless told otherwise: it
 // proxies the Router same-origin, adding no credential (vite-router-proxy.ts,
-// docs/LOCAL-FRONT-DOOR-DESIGN.md H3/H7).
+// docs/LOCAL-FRONT-DOOR-DESIGN.md H3/H7). A production build is served by the
+// Router itself, so it is same-origin too ("") and follows whatever address
+// that Router listens on (the packaged app's `mads up` may not use 17373).
+// Elsewhere (tests) the default is the Router's own `-addr` default.
 export const ROUTER_BASE =
-  (import.meta.env.VITE_ROUTER_URL as string | undefined) ?? "http://localhost:17373";
+  (import.meta.env.VITE_ROUTER_URL as string | undefined) ??
+  (import.meta.env.PROD ? "" : "http://localhost:17373");
 
 /**
  * On failure, a {errors:[{field,message}]} body throws RouterValidationError;

@@ -58,6 +58,12 @@ log "packaging $version ($arch)"
 # The tag's v goes: electron-builder wants plain semver for the package version.
 MADS_APP_ARCH="$arch" npm --prefix ui run dist:linux -- "$flag" "-c.extraMetadata.version=${version#v}"
 
+# A module main needs but the asar lacks only fails at runtime (the shell
+# host dies when the first terminal opens), so check before shipping.
+asar="$(ls "$ROOT"/dist/app/linux-*unpacked/resources/app.asar 2>/dev/null | head -n 1)"
+[ -n "$asar" ] || die "no linux-*unpacked/resources/app.asar under dist/app"
+node scripts/check-app-modules.mjs "$asar" || die "the packed app is missing modules"
+
 rm -f "$OUT"/mads-app_*
 for ext in AppImage deb; do
     f="$ROOT/dist/app/mads-app_${version#v}_linux_${arch}.$ext"

@@ -58,7 +58,7 @@ export function ConfigGateFailure({ onRetry, unauthorized }: ConfigGateFailurePr
       <Card className={styles.card}>
         <div className={styles.title}>Can't reach the mads backend</div>
         <div className={styles.body}>
-          No response from the Router at <code>{ROUTER_BASE}</code>. Make sure
+          No response from the Router at <code>{ROUTER_BASE || window.location.origin}</code>. Make sure
           it's running, then retry.
         </div>
         <Button variant="primary" onClick={onRetry}>
