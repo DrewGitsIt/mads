@@ -1,37 +1,441 @@
 package api
 
 import (
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
 	"net/http"
+	"runtime"
+	"sync"
+	"time"
 
+	"github.com/drewkidwell/mads/pkg/installdir"
+	"github.com/drewkidwell/mads/pkg/upctl"
 	"github.com/drewkidwell/mads/pkg/update"
 )
 
-// handleUpdateCheck is the only user-initiated network call in the update
-// lifecycle (spec §14.3) — invoked exactly once per request, which is
-// exactly once per user click in Settings. Config's UpdateFeedURL is read
-// fresh on every request (rather than caching a Feed at startup) so a user
-// who edits the feed URL in Settings doesn't need to restart the Router for
-// a subsequent check to use it.
+// DefaultManifestURL is the latest stable release's signed manifest. GitHub's
+// "latest" never serves a prerelease (decision 17).
+const DefaultManifestURL = "https://github.com/DrewGitsIt/mads/releases/latest/download/manifest.json"
+
+// releasePageURL is where the app-layer notice points (decision 18).
+const releasePageURL = "https://github.com/DrewGitsIt/mads/releases/tag/"
+
+// Stage phases, as /update/status reports them.
+const (
+	stageIdle        = "idle"
+	stageDownloading = "downloading"
+	stageStaged      = "staged"
+	stageFailed      = "failed"
+)
+
+const (
+	checkTimeout = 20 * time.Second
+	stageTimeout = 30 * time.Minute
+)
+
+// UpdateOptions are the update flow's seams. The zero value is production:
+// the default manifest URL, the built-in release keys, the default HTTP
+// client. Tests set all three so nothing reaches GitHub.
+type UpdateOptions struct {
+	ManifestURL string // used when Config.UpdateFeedURL is empty
+	Keys        []ed25519.PublicKey
+	HTTP        *http.Client
+}
+
+// updateCheck is the last POST /update/check, kept in memory for
+// /update/status. Detail is data, not an error: a dev build, an unreachable
+// manifest and a bad signature all land there.
+type updateCheck struct {
+	CurrentVersion  string `json:"current_version"`
+	LatestVersion   string `json:"latest_version,omitempty"`
+	UpdateAvailable bool   `json:"update_available"`
+	Notes           string `json:"notes,omitempty"`
+	Detail          string `json:"detail,omitempty"`
+	// DevBuild: this Router isn't a release build, so there is nothing to
+	// update it to (decision 7).
+	DevBuild bool `json:"dev_build,omitempty"`
+	// AppUpdateAvailable: an update is available and its manifest lists an
+	// app package for this platform. The Router doesn't know the app's own
+	// version, so this is the manifest's word, not a comparison.
+	AppUpdateAvailable bool      `json:"app_update_available,omitempty"`
+	AppReleaseURL      string    `json:"app_release_url,omitempty"`
+	CheckedAt          time.Time `json:"checked_at"`
+}
+
+type updateStage struct {
+	Phase   string `json:"phase"`
+	Version string `json:"version,omitempty"`
+	Done    int64  `json:"done"`
+	Total   int64  `json:"total"`
+	Detail  string `json:"detail,omitempty"`
+}
+
+type updateSupervisor struct {
+	Present bool               `json:"present"`
+	Version string             `json:"version,omitempty"`
+	Switch  *upctl.SwitchState `json:"switch"`
+}
+
+// updateStatus is GET /update/status. busy is what `mads up` polls to decide
+// when a when_idle switch may happen.
+type updateStatus struct {
+	CurrentVersion string           `json:"current_version"`
+	ManifestURL    string           `json:"manifest_url"`
+	Check          *updateCheck     `json:"check"`
+	Stage          updateStage      `json:"stage"`
+	Supervisor     updateSupervisor `json:"supervisor"`
+	PendingRequest *upctl.Request   `json:"pending_request"`
+	Busy           upctl.Busy       `json:"busy"`
+}
+
+// updater holds the update flow's in-memory state: the last check (with the
+// manifest Stage needs) and the one stage in flight.
+type updater struct {
+	opts UpdateOptions
+
+	mu       sync.Mutex
+	check    *updateCheck
+	manifest *update.Manifest
+	signed   update.SignedManifest
+	stage    updateStage // idle, downloading or failed; "staged" is derived from disk
+}
+
+func (s *server) store() *installdir.Store {
+	if s.home == "" {
+		return nil
+	}
+	return installdir.New(s.home)
+}
+
+// manifestURL: the Settings value wins, then the injected one, then the
+// default. Read fresh each time so a Settings edit needs no restart.
+func (s *server) manifestURL(ctx context.Context) (string, error) {
+	cfg, err := s.data.Config(ctx)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case cfg.UpdateFeedURL != "":
+		return cfg.UpdateFeedURL, nil
+	case s.upd.opts.ManifestURL != "":
+		return s.upd.opts.ManifestURL, nil
+	}
+	return DefaultManifestURL, nil
+}
+
+func (s *server) trustedKeys() ([]ed25519.PublicKey, error) {
+	if s.upd.opts.Keys != nil {
+		return s.upd.opts.Keys, nil
+	}
+	return update.TrustedKeys()
+}
+
+// handleUpdateCheck is a user-initiated network call (decision 15): once per
+// click or Settings open, never on a timer.
 func (s *server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
-	cfg, err := s.data.Config(r.Context())
+	url, err := s.manifestURL(r.Context())
 	if err != nil {
 		writeErrMsg(w, http.StatusInternalServerError, "update check: ", err)
 		return
 	}
-	if cfg.UpdateFeedURL == "" {
-		writeJSON(w, http.StatusOK, update.CheckResult{
-			CurrentVersion: s.version, Detail: "no update feed configured",
-		})
+	res := updateCheck{CurrentVersion: s.version, CheckedAt: time.Now().UTC()}
+	var m *update.Manifest
+	var signed update.SignedManifest
+	if !update.IsRelease(s.version) {
+		// Nothing to fetch for: a dev build doesn't take releases.
+		res.DevBuild = true
+		res.Detail = "This is a dev build; updates are for releases."
+	} else if keys, kerr := s.trustedKeys(); kerr != nil {
+		res.Detail = "could not load the release keys: " + kerr.Error()
+	} else {
+		ctx, cancel := context.WithTimeout(r.Context(), checkTimeout)
+		m, signed, err = update.FetchManifest(ctx, s.upd.opts.HTTP, url, keys)
+		cancel()
+		if err != nil {
+			// Unreachable or untrusted is data, not a 500.
+			m = nil
+			res.Detail = "could not check for updates: " + err.Error()
+		} else {
+			s.judgeManifest(&res, m)
+		}
+	}
+
+	u := s.upd
+	u.mu.Lock()
+	u.check = &res
+	if res.UpdateAvailable {
+		u.manifest, u.signed = m, signed
+	} else {
+		u.manifest, u.signed = nil, update.SignedManifest{}
+	}
+	u.mu.Unlock()
+	writeJSON(w, http.StatusOK, res)
+}
+
+// judgeManifest fills in what a verified manifest means for this Router.
+func (s *server) judgeManifest(res *updateCheck, m *update.Manifest) {
+	res.LatestVersion = m.Version
+	cmp, err := update.CompareVersions(m.Version, s.version)
+	if err == nil {
+		// Same rule the switch will apply: no downgrade by replay.
+		err = update.CheckNotOlder(s.version, m, false)
+	}
+	switch {
+	case err != nil && cmp < 0:
+		res.Detail = "The latest release (" + m.Version + ") is older than this one."
+		return
+	case err != nil:
+		res.Detail = "could not compare versions: " + err.Error()
+		return
+	case cmp == 0:
 		return
 	}
-	result, err := update.Check(r.Context(), update.HTTPFeed{URL: cfg.UpdateFeedURL}, s.version)
+	if _, err := update.PickServices(m, runtime.GOOS, runtime.GOARCH); err != nil {
+		res.Detail = err.Error()
+		return
+	}
+	res.UpdateAvailable = true
+	res.Notes = m.Notes
+	for _, a := range m.Artifacts {
+		if a.Kind == update.KindApp && a.OS == runtime.GOOS && a.Arch == runtime.GOARCH {
+			res.AppUpdateAvailable = true
+			res.AppReleaseURL = releasePageURL + m.Version
+			break
+		}
+	}
+}
+
+// stagedVersion is the installed release an apply would switch to: the
+// checked version if it is installed, else the newest installed one newer
+// than this Router. Derived from disk, so it survives a Router restart.
+func (s *server) stagedVersion() string {
+	st := s.store()
+	if st == nil || !update.IsRelease(s.version) {
+		return ""
+	}
+	s.upd.mu.Lock()
+	c := s.upd.check
+	s.upd.mu.Unlock()
+	if c != nil && c.UpdateAvailable {
+		if in, err := installdir.ReadInfo(st.Dir(c.LatestVersion)); err == nil && in.Version == c.LatestVersion {
+			return c.LatestVersion
+		}
+	}
+	vs, err := st.List()
 	if err != nil {
-		// A feed that's unreachable/misconfigured is data, not a 500 — same
-		// "never a hard error" philosophy as pkg/preflight.
-		writeJSON(w, http.StatusOK, update.CheckResult{
-			CurrentVersion: s.version, Detail: "could not reach update feed: " + err.Error(),
-		})
+		return ""
+	}
+	best := ""
+	for _, v := range vs {
+		if v.Err != "" || v.Current || !update.IsRelease(v.Info.Version) || v.Info.Version != v.Name {
+			continue
+		}
+		if cmp, err := update.CompareVersions(v.Info.Version, s.version); err != nil || cmp <= 0 {
+			continue
+		}
+		if best == "" {
+			best = v.Name
+		} else if cmp, err := update.CompareVersions(v.Name, best); err == nil && cmp > 0 {
+			best = v.Name
+		}
+	}
+	return best
+}
+
+// busy is decision 16's idle test. Turns: sessions whose child is alive and
+// whose record says the agent is working (one Data call, no fan-out to the
+// sessions). Pipeline tasks: live pipeline children, which exist only while
+// a run is executing.
+func (s *server) busy(ctx context.Context) (upctl.Busy, error) {
+	var b upctl.Busy
+	if s.sup == nil {
+		return b, nil
+	}
+	live := s.sup.SessionAddrs()
+	if len(live) > 0 {
+		sessions, err := s.data.Sessions(ctx, "active")
+		if err != nil {
+			return b, err
+		}
+		for _, sess := range sessions {
+			if _, ok := live[sess.ID]; ok && sess.AgentState != nil && sess.AgentState.State == "working" {
+				b.Turns++
+			}
+		}
+	}
+	for _, c := range s.sup.Children() {
+		if c.Kind == "pipeline" {
+			b.PipelineTasks++
+		}
+	}
+	return b, nil
+}
+
+func (s *server) updateStatus(ctx context.Context) (updateStatus, error) {
+	url, err := s.manifestURL(ctx)
+	if err != nil {
+		return updateStatus{}, err
+	}
+	b, err := s.busy(ctx)
+	if err != nil {
+		return updateStatus{}, err
+	}
+	st := updateStatus{CurrentVersion: s.version, ManifestURL: url, Busy: b}
+
+	u := s.upd
+	u.mu.Lock()
+	if u.check != nil {
+		c := *u.check
+		st.Check = &c
+	}
+	st.Stage = u.stage
+	u.mu.Unlock()
+	if st.Stage.Phase == "" {
+		st.Stage.Phase = stageIdle
+	}
+	if st.Stage.Phase != stageDownloading {
+		if v := s.stagedVersion(); v != "" {
+			st.Stage = updateStage{Phase: stageStaged, Version: v}
+		}
+	}
+
+	if s.home != "" {
+		if us, err := upctl.ReadState(s.home); err == nil && us.Alive() {
+			st.Supervisor = updateSupervisor{Present: true, Version: us.Version, Switch: us.Switch}
+		}
+		if req, err := upctl.ReadRequest(s.home); err == nil {
+			st.PendingRequest = req
+		}
+	}
+	return st, nil
+}
+
+func (s *server) writeUpdateStatus(w http.ResponseWriter, r *http.Request, code int) {
+	st, err := s.updateStatus(r.Context())
+	if err != nil {
+		// Not knowing the busy count must never read as idle to mads up.
+		writeErrMsg(w, http.StatusBadGateway, "update status: ", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, code, st)
+}
+
+func (s *server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
+	s.writeUpdateStatus(w, r, http.StatusOK)
+}
+
+// handleUpdateStage downloads the checked release in the background.
+func (s *server) handleUpdateStage(w http.ResponseWriter, r *http.Request) {
+	st := s.store()
+	if st == nil {
+		writeErrMsg(w, http.StatusInternalServerError, "update stage: ", errors.New("the Router has no mads home"))
+		return
+	}
+	u := s.upd
+	u.mu.Lock()
+	if u.stage.Phase == stageDownloading {
+		u.mu.Unlock()
+		writeErrMsg(w, http.StatusConflict, "update stage: ", errors.New("a download is already running"))
+		return
+	}
+	m, signed, c := u.manifest, u.signed, u.check
+	u.mu.Unlock()
+	if c == nil || !c.UpdateAvailable || m == nil {
+		writeErrMsg(w, http.StatusConflict, "update stage: ", errors.New("no update to download; check for updates first"))
+		return
+	}
+	if s.stagedVersion() == m.Version {
+		s.writeUpdateStatus(w, r, http.StatusOK) // already staged
+		return
+	}
+	art, err := update.PickServices(m, runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		writeErrMsg(w, http.StatusConflict, "update stage: ", err)
+		return
+	}
+	u.mu.Lock()
+	if u.stage.Phase == stageDownloading { // lost a race with another request
+		u.mu.Unlock()
+		writeErrMsg(w, http.StatusConflict, "update stage: ", errors.New("a download is already running"))
+		return
+	}
+	u.stage = updateStage{Phase: stageDownloading, Version: m.Version, Total: art.Size}
+	u.mu.Unlock()
+
+	go s.runStage(st, m, signed, art)
+	s.writeUpdateStatus(w, r, http.StatusAccepted)
+}
+
+func (s *server) runStage(st *installdir.Store, m *update.Manifest, signed update.SignedManifest, art update.Artifact) {
+	ctx, cancel := context.WithTimeout(context.Background(), stageTimeout)
+	defer cancel()
+	u := s.upd
+	_, err := update.Stage(ctx, u.opts.HTTP, m, art, st, update.StageOptions{
+		Signed: signed,
+		Progress: func(done, total int64) {
+			u.mu.Lock()
+			u.stage.Done, u.stage.Total = done, total
+			u.mu.Unlock()
+		},
+	})
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if err != nil {
+		log.Printf("router: stage %s: %v", m.Version, err)
+		u.stage = updateStage{Phase: stageFailed, Version: m.Version, Detail: err.Error()}
+		return
+	}
+	// "staged" is read off the disk from here on.
+	u.stage = updateStage{Phase: stageIdle}
+}
+
+type applyBody struct {
+	Mode string `json:"mode"`
+}
+
+// handleUpdateApply asks `mads up` to switch to the staged release. The
+// Router never switches itself; with no live `mads up` the request is still
+// written (a later `mads up` may act on it) and the status says nobody is
+// listening.
+func (s *server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
+	var body applyBody
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
+		writeErrMsg(w, http.StatusBadRequest, "update apply: ", fmt.Errorf(`want {"mode":"when_idle"|"now"}: %w`, err))
+		return
+	}
+	if body.Mode != upctl.ModeWhenIdle && body.Mode != upctl.ModeNow {
+		writeErrMsg(w, http.StatusBadRequest, "update apply: ", fmt.Errorf("mode %q is not when_idle or now", body.Mode))
+		return
+	}
+	if s.home == "" {
+		writeErrMsg(w, http.StatusInternalServerError, "update apply: ", errors.New("the Router has no mads home"))
+		return
+	}
+	name := s.stagedVersion()
+	if name == "" {
+		writeErrMsg(w, http.StatusConflict, "update apply: ", errors.New("no staged update; download one first"))
+		return
+	}
+	if err := upctl.WriteRequest(s.home, upctl.Request{Name: name, Mode: body.Mode}); err != nil {
+		writeErrMsg(w, http.StatusInternalServerError, "update apply: ", err)
+		return
+	}
+	s.writeUpdateStatus(w, r, http.StatusOK)
+}
+
+// handleUpdateCancel withdraws a pending request ("Later"). Once `mads up`
+// has begun switching it has already taken the request, and this is a no-op.
+func (s *server) handleUpdateCancel(w http.ResponseWriter, r *http.Request) {
+	if s.home != "" {
+		if err := upctl.ClearRequest(s.home); err != nil {
+			writeErrMsg(w, http.StatusInternalServerError, "update cancel: ", err)
+			return
+		}
+	}
+	s.writeUpdateStatus(w, r, http.StatusOK)
 }

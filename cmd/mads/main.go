@@ -8,7 +8,7 @@
 //	mads template validate [name...]
 //	mads run         -session ses_x -workspace ~/repo/mads [flags]
 //	mads uninstall   [-keep-data] [-yes]
-//	mads update      check | apply [-feed-url URL] [-router URL] [-yes]
+//	mads update      check | stage | apply [--now] | cancel | status [-router URL]
 //	mads up          [--exit-on-stdin-close] [--restart] [--reuse-any]
 //	mads versions    list [--json] | current | install DIR [--switch] [--force] | switch NAME | gc [--keep N]
 //	mads orchestrate subjects | summary | send [-session ID] [-router URL]
@@ -54,7 +54,7 @@ func main() {
 	case "uninstall":
 		err = cmdUninstall(os.Args[2:], os.Stdin, os.Stdout)
 	case "update":
-		err = cmdUpdate(os.Args[2:], os.Stdin, os.Stdout)
+		err = cmdUpdate(os.Args[2:], os.Stdout)
 	case "up":
 		err = cmdUp(os.Args[2:], os.Stdin, os.Stdout, os.Stderr)
 	case "versions":
@@ -110,8 +110,8 @@ func usage() {
       [-model M] [-concurrency 5] [-isolated=true] [-worktree-root DIR]
       [-claude-args "--dangerously-skip-permissions"] [-stage-timeout 30m]
   mads uninstall   [-keep-data] [-yes]
-  mads update check [-router URL]
-  mads update apply [-feed-url URL] [-router URL] [-yes]
+  mads update check | stage | apply [--now] | cancel | status [-router URL]
+      look for, download and switch to a newer release; mads update help
   mads up [--exit-on-stdin-close] [--restart] [--reuse-any]
       start (or reuse) the Data Service, Router and Mesh Service from this install and stay up; mads up --help
   mads versions list [--json] | current | install DIR [--switch] [--force] | switch NAME | gc [--keep N]

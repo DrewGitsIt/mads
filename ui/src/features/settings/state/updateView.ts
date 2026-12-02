@@ -1,0 +1,158 @@
+import type { UpdateCheckResult, UpdateStatus } from "../../../router/types";
+
+export type UpdateTone = "ok" | "warn" | "bad" | "muted";
+
+/** A button the About card can show for the current state. */
+export type UpdateAction = "download" | "restart_when_idle" | "restart_now" | "later";
+
+export interface UpdateView {
+  tone: UpdateTone;
+  /** The one-line state: "Update available v0.5.0". */
+  text: string;
+  /** Release notes, when there are some to offer. */
+  notes?: string;
+  /** A download in progress. */
+  progress?: { done: number; total: number };
+  actions: UpdateAction[];
+  /** decision 18: a new app version exists; link to its release page. */
+  appNotice?: { url: string };
+}
+
+export interface UpdateViewInput {
+  /** The last GET /update/status, or null before the first one answers. */
+  status: UpdateStatus | null;
+  /** The result of a check made in this view; fresher than status.check once it exists. */
+  check: UpdateCheckResult | null;
+  checking: boolean;
+  /** The Router stopped answering while a switch was under way: it is restarting. */
+  restarting: boolean;
+}
+
+/** v-prefix a bare version for display ("0.5.0" and "v0.5.0" both read "v0.5.0"). */
+export function showVersion(v: string | undefined): string {
+  if (!v) return "";
+  return v.startsWith("v") ? v : `v${v}`;
+}
+
+/** How many things a pending switch is waiting on. */
+export function workingCount(b: { turns: number; pipeline_tasks: number } | undefined): number {
+  return b ? b.turns + b.pipeline_tasks : 0;
+}
+
+/**
+ * Settings → About's update state as copy and buttons. Pure, so every state
+ * the update flow can reach is a test row. Order matters: what is happening
+ * right now (restarting, a switch, a download) outranks what is merely
+ * available, which outranks the last check's verdict.
+ */
+export function describeUpdate({ status, check, checking, restarting }: UpdateViewInput): UpdateView {
+  const latest = check ?? status?.check ?? null;
+  const app = latest?.app_update_available && latest.app_release_url ? { url: latest.app_release_url } : undefined;
+  const view = (v: Omit<UpdateView, "appNotice">): UpdateView => (app ? { ...v, appNotice: app } : v);
+
+  if (restarting) {
+    return view({ tone: "muted", text: "Restarting… mads will be back in a moment.", actions: [] });
+  }
+  if (latest?.dev_build) {
+    return view({ tone: "muted", text: latest.detail || "This is a dev build; updates are for releases.", actions: [] });
+  }
+  if (!status) {
+    return view({ tone: "muted", text: checking ? "Checking for updates…" : "Check to see if a newer release is available.", actions: [] });
+  }
+
+  const sw = status.supervisor.switch;
+  const pending = status.pending_request;
+  const target = showVersion(pending?.name ?? sw?.to ?? status.stage.version);
+
+  if (sw?.phase === "switching") {
+    return view({ tone: "muted", text: `Restarting to ${target}…`, actions: [] });
+  }
+  if (pending && !status.supervisor.present) {
+    return view({
+      tone: "warn",
+      text: `${target} is ready. Restart mads to finish (the app's services weren't started by mads up).`,
+      actions: ["later"],
+    });
+  }
+  if (pending) {
+    const n = workingCount(sw?.busy ?? status.busy);
+    const text =
+      pending.mode === "now"
+        ? `Restarting to ${target}…`
+        : n > 0
+          ? `${target} restarts when idle (${n} working)`
+          : `${target} restarts when idle`;
+    return view({ tone: "warn", text, actions: pending.mode === "now" ? [] : ["restart_now", "later"] });
+  }
+  if ((sw?.phase === "rolled_back" || sw?.phase === "failed") && status.stage.phase !== "downloading") {
+    const lead =
+      sw.phase === "rolled_back"
+        ? `The update to ${showVersion(sw.to)} didn't start cleanly, so mads went back to ${showVersion(sw.from) || "the previous version"}.`
+        : `The update to ${showVersion(sw.to)} didn't happen.`;
+    return view({
+      tone: "bad",
+      text: sw.detail ? `${lead} ${sw.detail}` : lead,
+      actions: status.stage.phase === "staged" ? ["restart_when_idle", "restart_now"] : [],
+    });
+  }
+
+  const stage = status.stage;
+  if (stage.phase === "downloading") {
+    return view({
+      tone: "warn",
+      text: `Downloading ${showVersion(stage.version)}…`,
+      progress: { done: stage.done, total: stage.total },
+      actions: [],
+    });
+  }
+  if (stage.phase === "staged") {
+    return view({
+      tone: "ok",
+      text: `${showVersion(stage.version)} is ready.`,
+      notes: latest?.update_available && latest.latest_version === stage.version ? latest.notes : undefined,
+      actions: ["restart_when_idle", "restart_now"],
+    });
+  }
+  if (stage.phase === "failed") {
+    return view({
+      tone: "bad",
+      text: `Download failed: ${stage.detail || "unknown error"}`,
+      actions: latest?.update_available ? ["download"] : [],
+    });
+  }
+  if (latest?.update_available) {
+    return view({
+      tone: "warn",
+      text: `Update available ${showVersion(latest.latest_version)}`,
+      notes: latest.notes || undefined,
+      actions: ["download"],
+    });
+  }
+  if (sw?.phase === "done" && sw.to === status.current_version) {
+    return view({ tone: "ok", text: `Updated to ${showVersion(sw.to)}.`, actions: [] });
+  }
+  if (checking) return view({ tone: "muted", text: "Checking for updates…", actions: [] });
+  if (!latest) return view({ tone: "muted", text: "Check to see if a newer release is available.", actions: [] });
+  if (latest.detail) return view({ tone: "warn", text: latest.detail, actions: [] });
+  return view({ tone: "ok", text: "You’re on the latest release.", actions: [] });
+}
+
+/** Whether the About card should keep polling /update/status (every 2s). */
+export function needsPolling(status: UpdateStatus | null, restarting: boolean): boolean {
+  if (restarting) return true;
+  if (!status) return false;
+  const phase = status.supervisor.switch?.phase;
+  return status.stage.phase === "downloading" || status.pending_request !== null || phase === "switching" || phase === "waiting_idle";
+}
+
+/**
+ * The global indicator: a staged update is waiting, or a switch is pending.
+ * Returns the hint for the Settings rail item, or null for nothing to show.
+ */
+export function updateIndicator(status: UpdateStatus | null | undefined): string | null {
+  const stage = status?.stage?.phase;
+  if (!status) return null;
+  if (status.pending_request) return `Update ${showVersion(status.pending_request.name)} restarts when idle`;
+  if (stage === "staged") return `Update ${showVersion(status.stage.version)} is ready`;
+  return null;
+}

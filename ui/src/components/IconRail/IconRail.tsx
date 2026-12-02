@@ -5,6 +5,8 @@ export interface IconRailItem {
   id: string;
   label: string;
   icon: ReactNode;
+  /** A small dot on the icon, with this as its hint (title and screen-reader text). */
+  badge?: string;
 }
 
 export interface IconRailProps {
@@ -54,7 +56,10 @@ export function IconRail({ items, activeId, onSelect, className }: IconRailProps
             aria-label={item.label}
             onClick={handleItemClick(item.id)}
           >
-            <span className={styles.icon}>{item.icon}</span>
+            <span className={styles.icon}>
+              {item.icon}
+              {item.badge && <span className={styles.badge} role="img" aria-label={item.badge} title={item.badge} />}
+            </span>
             <span className={styles.label}>{item.label}</span>
           </button>
         ))}

@@ -37,6 +37,7 @@ import {
   type OpenSessionDetail,
 } from "./appNavigation";
 import { setPlatform } from "./platform/shortcut";
+import { useUpdateIndicator } from "./features/settings/state/useUpdateIndicator";
 import styles from "./App.module.css";
 
 const RAIL_ITEMS: IconRailItem[] = [
@@ -170,6 +171,14 @@ export function App() {
     };
   }, [setActiveId]);
 
+  // A staged update (or a pending switch) puts a dot on Settings. One local
+  // status read on load, then whatever Settings learns; no network check.
+  const updateHint = useUpdateIndicator();
+  const railItems = useMemo(
+    () => (updateHint ? RAIL_ITEMS.map((i) => (i.id === "settings" ? { ...i, badge: updateHint } : i)) : RAIL_ITEMS),
+    [updateHint],
+  );
+
   const commands = useMemo(() => buildCommands(sessions, tasks), [sessions, tasks]);
 
   if (configError) return <ConfigGateFailure onRetry={loadConfig} unauthorized={configError === "unauthorized"} />;
@@ -218,7 +227,7 @@ export function App() {
 
   return (
     <div className={styles.shell}>
-      <IconRail items={RAIL_ITEMS} activeId={activeId} onSelect={(id) => setActiveId(id)} />
+      <IconRail items={railItems} activeId={activeId} onSelect={(id) => setActiveId(id)} />
       <div className={styles.main}>
         <Banner
           active={busHealth.state === "failing"}

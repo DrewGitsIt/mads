@@ -1,0 +1,176 @@
+// Package updatetest serves a signed release from an httptest server, for
+// tests of the update flow (the Router's endpoints, `mads update`) that must
+// not reach GitHub. It builds a real stamped binary, so a staged tree passes
+// the same checks a real release does.
+package updatetest
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/drewkidwell/mads/pkg/installdir"
+	"github.com/drewkidwell/mads/pkg/update"
+)
+
+// Release is one published version.
+type Release struct {
+	// ManifestURL is the signed manifest's URL; its signature is beside it.
+	ManifestURL string
+	// Keys is the one key that signed it, to pass as the trusted keys.
+	Keys []ed25519.PublicKey
+	// Client is the server's HTTP client.
+	Client *http.Client
+
+	srv *httptest.Server
+}
+
+// Options shape the release. The zero value is a plain services-only release.
+type Options struct {
+	// WithApp adds an app package for this platform to the manifest.
+	WithApp bool
+	// Notes is the manifest's release notes.
+	Notes string
+	// Delay holds the tarball response for this long, so a test can see a
+	// download in progress.
+	Delay time.Duration
+	// NoServices leaves this platform's services build out of the manifest.
+	NoServices bool
+}
+
+var (
+	fixOnce sync.Once
+	fixDir  string
+	fixErr  error
+)
+
+// Serve publishes version.
+func Serve(t testing.TB, version string, o Options) *Release {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tarball := tarball(t, version)
+	sum := sha256.Sum256(tarball)
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	mux.HandleFunc("/mads-services.tar.gz", func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(o.Delay)
+		_, _ = w.Write(tarball)
+	})
+	m := update.Manifest{Version: version, PublishedAt: time.Now().UTC(), Notes: o.Notes}
+	if !o.NoServices {
+		m.Artifacts = append(m.Artifacts, update.Artifact{
+			Kind: update.KindServices, OS: runtime.GOOS, Arch: runtime.GOARCH, Name: "mads-services.tar.gz",
+			URL: srv.URL + "/mads-services.tar.gz", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(tarball)),
+		})
+	}
+	if o.WithApp {
+		m.Artifacts = append(m.Artifacts, update.Artifact{
+			Kind: update.KindApp, OS: runtime.GOOS, Arch: runtime.GOARCH, Name: "mads.AppImage",
+			URL: srv.URL + "/mads.AppImage", SHA256: strings.Repeat("0", 64), Size: 1,
+		})
+	}
+	body, _ := json.Marshal(m)
+	mux.HandleFunc("/manifest.json", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) })
+	mux.HandleFunc("/manifest.json.sig", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(ed25519.Sign(priv, body))
+	})
+	return &Release{ManifestURL: srv.URL + "/manifest.json", Keys: []ed25519.PublicKey{pub}, Client: srv.Client(), srv: srv}
+}
+
+// Key generates a signing key that signs nothing here: trust it to prove an
+// untrusted manifest is refused.
+func Key(t testing.TB) ed25519.PublicKey {
+	t.Helper()
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pub
+}
+
+func tarball(t testing.TB, version string) []byte {
+	t.Helper()
+	bin := stampedBinary(t, version)
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	dir := func(name string) {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeDir, Mode: 0o755}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := func(name string, mode int64, b []byte) {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: mode, Size: int64(len(b))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir("bin/")
+	for _, p := range installdir.Programs {
+		file("bin/"+p, 0o755, bin)
+	}
+	dir("ui/")
+	file("ui/index.html", 0o644, []byte("<html>"))
+	file("VERSION.json", 0o644, []byte(`{"version":"`+version+`"}`))
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// stampedBinary builds a tiny Go program stamped with version, so the
+// installer's debug/buildinfo reads have a real binary.
+func stampedBinary(t testing.TB, version string) []byte {
+	t.Helper()
+	fixOnce.Do(func() {
+		fixDir, fixErr = os.MkdirTemp("", "updatetest")
+		if fixErr != nil {
+			return
+		}
+		_ = os.WriteFile(filepath.Join(fixDir, "go.mod"), []byte("module fixture\n\ngo 1.21\n"), 0o644)
+		fixErr = os.WriteFile(filepath.Join(fixDir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644)
+	})
+	if fixErr != nil {
+		t.Fatal(fixErr)
+	}
+	out := filepath.Join(fixDir, "bin-"+strings.ReplaceAll(version, "/", "_"))
+	if _, err := os.Stat(out); err != nil {
+		cmd := exec.Command("go", "build", "-o", out, "-ldflags", "-X github.com/drewkidwell/mads/pkg/buildinfo.version="+version)
+		cmd.Dir = fixDir
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("go build fixture: %v\n%s", err, b)
+		}
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// Close stops the server, for a test of a host that goes away mid-update.
+func (r *Release) Close() { r.srv.Close() }

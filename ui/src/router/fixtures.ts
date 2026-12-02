@@ -95,6 +95,8 @@ import type {
   TranscriptPage,
   UndoCommitResult,
   UpdateCheckResult,
+  UpdateMode,
+  UpdateStatus,
   VersionInfo,
   Workspace,
   WorktreeStatus,
@@ -2238,6 +2240,22 @@ export class FakeRouterClient implements RouterClient {
     return fixtureUpdateCheckResult;
   }
 
+  async getUpdateStatus(): Promise<UpdateStatus> {
+    return structuredClone(fixtureUpdateStatus);
+  }
+
+  async stageUpdate(): Promise<UpdateStatus> {
+    return structuredClone(fixtureUpdateStatus);
+  }
+
+  async applyUpdate(_mode: UpdateMode): Promise<UpdateStatus> {
+    return structuredClone(fixtureUpdateStatus);
+  }
+
+  async cancelUpdate(): Promise<UpdateStatus> {
+    return structuredClone(fixtureUpdateStatus);
+  }
+
   // --- Providers / behaviors / models ---
   async listProviders(): Promise<ProviderInfo[]> {
     return fixtureProviders;
@@ -2730,4 +2748,15 @@ export const fixtureVersionInfo: VersionInfo = { version: "0.1.0-dev", dirty: fa
 export const fixtureUpdateCheckResult: UpdateCheckResult = {
   current_version: "0.1.0-dev",
   update_available: false,
+};
+
+/** GET /update/status for a Router with nothing to update: no check yet, nothing staged, no mads up. */
+export const fixtureUpdateStatus: UpdateStatus = {
+  current_version: "0.1.0-dev",
+  manifest_url: "https://github.com/DrewGitsIt/mads/releases/latest/download/manifest.json",
+  check: null,
+  stage: { phase: "idle", done: 0, total: 0 },
+  supervisor: { present: false, switch: null },
+  pending_request: null,
+  busy: { turns: 0, pipeline_tasks: 0 },
 };

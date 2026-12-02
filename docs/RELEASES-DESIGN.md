@@ -621,6 +621,49 @@ update".
   new version's `mads up` (keeping the app's stdin pipe), which rolls back
   to `previous` if the new services don't come up healthy.
 
+#### As built (R4: Router, CLI, UI)
+
+- **Router** (`services/router/internal/api/update.go`): `POST /update/check`,
+  `GET /update/status`, `POST /update/stage`, `POST /update/apply`,
+  `DELETE /update/apply`. A check fetches and verifies the manifest
+  (`update.FetchManifest`), then compares with the Router's own version. A
+  dev, unstamped or dirty Router gets `dev_build` and a plain "updates are
+  for releases" detail; network and signature failures are `detail` too,
+  never a 500. The last check and the one download in flight live in memory.
+  *Staged* is read off disk (the checked version if installed, else the
+  newest installed release newer than the running one), so it survives a
+  Router restart. The manifest URL is `Config.UpdateFeedURL` (stored name
+  kept, no migration; Settings labels it "Update manifest URL"), else the
+  default `releases/latest/download/manifest.json`.
+- **Idle (`busy`)**: `turns` is the sessions whose child process is alive and
+  whose record says the agent is working (one Data Service list call, no
+  per-session fan-out); `pipeline_tasks` is the live pipeline children, each
+  existing only while a run executes. Open idle sessions count for nothing.
+  Not counted: background processes an idle agent started, delegates of an
+  idle session, sessions on other devices, and a run waiting on a person
+  while its child is still alive (that counts as running). If the count can't
+  be read, `/update/status` answers 502 so `mads up` never mistakes an error
+  for idle.
+- **App notice (decision 18)**: the Router doesn't know the app's own
+  version, so `app_update_available` means "an update is available and its
+  manifest lists an app package for this platform", not a version compare.
+- **CLI**: `mads update check | stage | apply [--now] | cancel | status`,
+  thin clients with the install token (`-router`, `MADS_ROUTER_URL`). `stage`
+  follows the download to the end. The old in-place `apply`, the feed types
+  and `Check`/`Apply` are gone.
+- **UI**: Settings → About checks once when it opens (and on the button),
+  shows the state (up to date, available with collapsible notes, downloading,
+  ready, restarts when idle (N working), no `mads up`, updated, rolled back,
+  dev build), and polls `/update/status` every 2s only during a download or a
+  pending switch; a failed poll during a switch reads as "restarting". The
+  Settings rail item gets a dot while an update is staged or pending, from
+  one local status read at load, then whatever Settings learns. The copy is
+  a pure function (`updateView.ts`) so each state is a test row.
+- **Tests**: Router handler tests use `pkg/update/updatetest` (a signed
+  release served by httptest, with a real stamped binary); `TestUpdateSmoke`
+  runs the real `mads update` CLI against a real Router and is the W7.5 gate
+  in `scripts/release-gate.sh`.
+
 ### R5: version checks across the mesh
 
 - The viewer already probes each peer's `/mesh/hello`. Add a comparison of

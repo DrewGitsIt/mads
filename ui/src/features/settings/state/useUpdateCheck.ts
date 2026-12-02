@@ -1,46 +1,137 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { router } from "../../../router/client";
-import type { UpdateCheckResult } from "../../../router/types";
+import type { UpdateCheckResult, UpdateMode, UpdateStatus } from "../../../router/types";
+import { needsPolling } from "./updateView";
+import { setUpdateStatus } from "./updateStore";
+
+export const UPDATE_POLL_MS = 2000;
 
 export interface UseUpdateCheck {
   currentVersion: string;
+  status: UpdateStatus | null;
+  /** The newest check made from this view; null until one finishes. */
   result: UpdateCheckResult | null;
   checking: boolean;
+  /** The Router stopped answering during a switch; it is restarting. */
+  restarting: boolean;
+  /** A download or switch request is in flight. */
+  acting: boolean;
+  error: string | null;
   check: () => void;
+  download: () => void;
+  restart: (mode: UpdateMode) => void;
+  later: () => void;
 }
 
 /**
- * GET /version is safe to fetch on mount (it's local, no network call out).
- * POST /update/check is not: it's the one call that reaches the release
- * feed, so it only ever fires from check(), in response to the user
- * clicking "Check for updates" — never on mount, never on a timer (§14.3's
- * "no auto-phone-home" guarantee).
+ * Settings → About's update flow (docs/RELEASES-DESIGN.md decisions 15-16).
+ *
+ * POST /update/check reaches the release manifest, so it runs only when the
+ * section opens (once) and on the button — never on a timer. GET
+ * /update/status is local; it is read on open, after each action, and every
+ * 2s only while a download or a switch is in progress. A poll that fails
+ * while a switch is under way means the Router is restarting: that is shown
+ * as "restarting", and polling continues until it answers.
  */
-export function useUpdateCheck(): UseUpdateCheck {
+export function useUpdateCheck(opts: { checkOnOpen?: boolean } = {}): UseUpdateCheck {
+  const { checkOnOpen = true } = opts;
   const [currentVersion, setCurrentVersion] = useState("");
+  const [status, setStatusState] = useState<UpdateStatus | null>(null);
   const [result, setResult] = useState<UpdateCheckResult | null>(null);
   const [checking, setChecking] = useState(false);
+  const [restarting, setRestarting] = useState(false);
+  const [acting, setActing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
+  const started = useRef(false);
 
-  useEffect(() => {
-    mounted.current = true;
-    router.getVersion().then((info) => {
-      if (mounted.current) setCurrentVersion(info.version);
-    });
-    return () => {
-      mounted.current = false;
-    };
+  const applyStatus = useCallback((s: UpdateStatus) => {
+    // An older Router without the route answers something else; ignore it.
+    if (!mounted.current || !s?.stage || !s.supervisor) return;
+    setStatusState(s);
+    setUpdateStatus(s);
+    setRestarting(false);
   }, []);
+
+  const refresh = useCallback(async () => {
+    try {
+      applyStatus(await router.getUpdateStatus());
+    } catch {
+      /* the status is a convenience; the check's own result still shows */
+    }
+  }, [applyStatus]);
 
   const check = useCallback(() => {
     setChecking(true);
-    router.checkForUpdate().then((r) => {
-      if (mounted.current) {
-        setResult(r);
-        setChecking(false);
-      }
-    });
-  }, []);
+    setError(null);
+    router
+      .checkForUpdate()
+      .then((r) => {
+        if (mounted.current) setResult(r);
+      })
+      .catch((e: unknown) => {
+        if (mounted.current) setError(e instanceof Error ? e.message : "Couldn’t reach the Router to check.");
+      })
+      .then(refresh)
+      .finally(() => {
+        if (mounted.current) setChecking(false);
+      });
+  }, [refresh]);
 
-  return { currentVersion, result, checking, check };
+  useEffect(() => {
+    mounted.current = true;
+    router
+      .getVersion()
+      .then((info) => {
+        if (mounted.current) setCurrentVersion(info.version);
+      })
+      .catch(() => {});
+    if (!started.current) {
+      started.current = true;
+      if (checkOnOpen) check();
+      else void refresh();
+    }
+    return () => {
+      mounted.current = false;
+    };
+  }, [check, refresh, checkOnOpen]);
+
+  // Poll only while something is in progress.
+  const polling = needsPolling(status, restarting);
+  const wasSwitching = useRef(false);
+  wasSwitching.current = Boolean(status?.pending_request) || status?.supervisor.switch?.phase === "switching";
+  useEffect(() => {
+    if (!polling) return;
+    const id = setInterval(() => {
+      router
+        .getUpdateStatus()
+        .then(applyStatus)
+        .catch(() => {
+          if (mounted.current && wasSwitching.current) setRestarting(true);
+        });
+    }, UPDATE_POLL_MS);
+    return () => clearInterval(id);
+  }, [polling, applyStatus]);
+
+  const act = useCallback(
+    (run: () => Promise<UpdateStatus>) => {
+      setActing(true);
+      setError(null);
+      run()
+        .then(applyStatus)
+        .catch((e: unknown) => {
+          if (mounted.current) setError(e instanceof Error ? e.message : "That didn’t work.");
+        })
+        .finally(() => {
+          if (mounted.current) setActing(false);
+        });
+    },
+    [applyStatus],
+  );
+
+  const download = useCallback(() => act(() => router.stageUpdate()), [act]);
+  const restart = useCallback((mode: UpdateMode) => act(() => router.applyUpdate(mode)), [act]);
+  const later = useCallback(() => act(() => router.cancelUpdate()), [act]);
+
+  return { currentVersion, status, result, checking, restarting, acting, error, check, download, restart, later };
 }

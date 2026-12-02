@@ -357,9 +357,10 @@ type Config struct {
 	// wizard's last step finishes.
 	OnboardingComplete bool `json:"onboarding_complete"`
 
-	// UpdateFeedURL is the release feed checked on user request (§14.3, W7.5).
-	// Empty means the update-check feature is off — no releases exist yet, so
-	// an empty default is the honest starting state.
+	// UpdateFeedURL is the update manifest URL (the stored name predates the
+	// signed manifest; docs/RELEASES-DESIGN.md decision 17). Empty means the
+	// default, the latest release's manifest.json; point it at one release's
+	// manifest.json to try a prerelease.
 	UpdateFeedURL string `json:"update_feed_url,omitempty"`
 
 	// ActiveProfileID is the currently active profile, empty if none

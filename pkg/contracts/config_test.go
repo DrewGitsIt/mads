@@ -122,7 +122,7 @@ func TestValidateConfigUpdateFeedURL(t *testing.T) {
 
 	base.UpdateFeedURL = ""
 	if verr := ValidateConfig(&base); !verr.Empty() {
-		t.Fatalf("empty update_feed_url should be valid (feature off): %+v", verr.Errors)
+		t.Fatalf("empty update_feed_url should be valid (the default manifest): %+v", verr.Errors)
 	}
 
 	base.UpdateFeedURL = "https://example.com/feed.json"

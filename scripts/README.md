@@ -71,23 +71,19 @@ about to delete before deleting anything.
 ## Update
 
 ```sh
-mads update check                          # asks the Router to check the release feed
-mads update apply -yes                     # download, verify, swap, restart, health-check
+mads update check                          # asks the Router to check the signed manifest
+mads update stage                          # download and unpack the release, without switching
+mads update apply [--now]                  # ask mads up to switch when nothing is working
+mads update cancel                         # withdraw that request
+mads update status
 ```
 
-Both subcommands talk to a running Router (`-router http://localhost:17373` by
-default), sending the install token from `$MADS_HOME/local.token` like every
-`mads` subcommand (docs/LOCAL-FRONT-DOOR-DESIGN.md). `check` proxies `POST /update/check` (`pkg/update.Check`, spec
-§14.3): it never fires on its own — no polling, no phone-home — only in
-response to this explicit command, hitting `Config.UpdateFeedURL` (empty by
-default; no release feed exists yet). `apply` fetches the manifest itself,
-confirms the platform artifact and its version unless `-yes`, gracefully
-stops a locally-running Router via its PID file
-(`$MADS_HOME/router.pid`), then calls `pkg/update.Apply`: download to a
-staging dir, verify the sha256 from the feed, swap the binary in place,
-restart, and run a post-swap health check (`mads --version`). A failed
-health check rolls the previous binary back automatically and reports it —
-nothing is left half-swapped.
+These talk to a running Router (`-router http://localhost:17373` by default,
+or `MADS_ROUTER_URL`), sending the install token from `$MADS_HOME/local.token`
+like every `mads` subcommand. The Router checks and downloads (`pkg/update`:
+signature, sha256, `versions/<v>/`); `mads up` does the switching and rolls
+back if the new version doesn't come up (docs/RELEASES-DESIGN.md, R4). A check
+only happens when asked; nothing polls or phones home.
 
 ## Smoke test
 
@@ -110,9 +106,9 @@ cost about 10x Linux; work item B3 in
 cross-builds `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`
 (build-only for every combo except the runner's native platform), health-
 checks the native candidate (`mads --version` must exit 0 — the same
-convention `pkg/update.Apply` uses to decide rollback), then runs this
-directory's install/first-run/uninstall smoke and `cmd/mads`'s update-apply
-smoke against that candidate.
+convention a switch uses to decide rollback), then runs this
+directory's install/first-run/uninstall smoke against that candidate and the
+`mads update` smoke (the CLI against a real Router and a signed test release).
 
 ```sh
 make release-gate

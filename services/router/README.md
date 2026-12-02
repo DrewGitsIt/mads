@@ -133,17 +133,22 @@ pattern lookup.
   started from a different checkout (it would serve that checkout's UI and backend).
   Builds before these fields existed report only `service`/`status`.
 - `GET /version` — `{"version": "..."}`, the linker-set build version (`-ldflags
-  -X main.version=...`, `"dev"` in local builds). `cmd/mads update apply`'s health check
-  after a binary swap calls the *binary* directly (`mads --version`), not this route — this
-  one is what the Settings panel reads to show "you're on vX.Y.Z" without a network call.
-- `POST /update/check` — the only place a release feed is ever contacted (spec §14.3): no
-  polling, no auto-phone-home, this route only runs when the UI/CLI calls it. Reads
-  `Config.UpdateFeedURL`; empty (the default — no release feed exists yet) short-circuits
-  to `{"current_version", "detail": "no update feed configured"}` without any outbound
-  request. Otherwise fetches and parses the feed via `pkg/update.Check`; a fetch/parse
-  failure never turns into an HTTP error — same "never a hard error, always data"
-  philosophy as `/preflight` — it comes back 200 with a `detail` explaining why. Success:
-  `{"current_version", "latest_version", "update_available", "notes"}` (`pkg/update.CheckResult`).
+  -X main.version=...`, `"dev"` in local builds). The Settings panel reads it to show the running version without a network call.
+- `POST /update/check` — the only place the release manifest is ever contacted (spec §14.3,
+  decision 15): no polling, no auto-phone-home; it runs when the UI (Settings opening, the
+  button) or `mads update check` calls it. Fetches the signed `manifest.json` (URL:
+  `Config.UpdateFeedURL`, else the latest release's) and verifies it against the built-in
+  release keys. A failure never becomes an HTTP error: it comes back 200 with a `detail`. A dev,
+  unstamped or dirty Router gets `dev_build` and a "dev build" detail. Success:
+  `{current_version, latest_version, update_available, notes, app_update_available,
+  app_release_url, checked_at}`.
+- `GET /update/status` — the last check, the download (`stage`: idle, downloading, staged,
+  failed), the live `mads up` and its switch state, the pending request and `busy`
+  (`{turns, pipeline_tasks}`: agents mid-turn and running pipelines; open idle sessions don't
+  count). `mads up` polls it to decide when a when-idle switch may happen. `POST /update/stage`
+  downloads the checked release in the background (409 while one runs); `POST /update/apply
+  {"mode":"when_idle"|"now"}` and `DELETE /update/apply` write and clear the request `mads up`
+  acts on (`pkg/upctl`). The Router never switches versions itself.
 - `GET /preflight` — per-check environment health (git, Data Service reachability, disk
   space, registered provider binaries + versions against `pkg/preflight`'s compatibility
   matrix), each with `{name, healthy, detail?, fix_hint?}` (spec §14.8-9); no request body,

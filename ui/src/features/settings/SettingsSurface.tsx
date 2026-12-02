@@ -220,7 +220,7 @@ export function SettingsSurface() {
     credentials: <CredentialsSection config={config} profiles={profiles.profiles} />,
     experimental: <ExperimentalSection config={config} />,
     system: <SystemSection config={config} shellsOpen={shellsOpen} onShellsOpenChange={setShellsOpen} />,
-    about: <AboutSection />,
+    about: <AboutSection config={config} />,
   };
 
   return (

@@ -82,6 +82,7 @@ type server struct {
 	signIns  *signin.Runner
 	forwards *signin.Forwards
 	self     *selfHandler
+	upd      *updater
 }
 
 // Options bundles server's dependencies so New takes a single argument —
@@ -159,6 +160,9 @@ type Options struct {
 	Tokens *localauth.Store
 	Scoped *localauth.Registry
 
+	// Update tunes the self-update flow; the zero value is production.
+	Update UpdateOptions
+
 	// Devices serves /devices/... (mesh.Manager.Devices); nil answers 503.
 	Devices http.Handler
 
@@ -203,7 +207,7 @@ func NewMux(opts Options) *http.ServeMux {
 	if opts.StaticHandler == nil {
 		opts.StaticHandler = http.NotFoundHandler()
 	}
-	s := &server{data: opts.Data, sup: opts.Sup, jobs: opts.Jobs, providers: opts.Providers, creds: opts.Creds, preflight: opts.Preflight, installed: opts.Installed, vaultRefs: opts.VaultRefs, vaultSources: opts.VaultSources, version: opts.Version, registry: opts.Registry, runsDir: opts.RunsDir, attachments: opts.Attachments, fastModelFlagBaseURL: opts.FastModelFlagBaseURL, models: opts.Models, routerURL: opts.RouterURL, root: opts.Root, uiDist: opts.UIDist, startedAt: opts.StartedAt, repoState: opts.RepoState, gitState: opts.GitState, home: opts.Home, tokens: opts.Tokens, scoped: opts.Scoped, dirs: opts.Dirs, signIns: opts.SignIns, self: opts.self}
+	s := &server{data: opts.Data, sup: opts.Sup, jobs: opts.Jobs, providers: opts.Providers, creds: opts.Creds, preflight: opts.Preflight, installed: opts.Installed, vaultRefs: opts.VaultRefs, vaultSources: opts.VaultSources, version: opts.Version, registry: opts.Registry, runsDir: opts.RunsDir, attachments: opts.Attachments, fastModelFlagBaseURL: opts.FastModelFlagBaseURL, models: opts.Models, routerURL: opts.RouterURL, root: opts.Root, uiDist: opts.UIDist, startedAt: opts.StartedAt, repoState: opts.RepoState, gitState: opts.GitState, home: opts.Home, tokens: opts.Tokens, scoped: opts.Scoped, dirs: opts.Dirs, signIns: opts.SignIns, self: opts.self, upd: &updater{opts: opts.Update}}
 	if s.dirs == nil {
 		s.dirs = &dircomplete.Completer{}
 	}
@@ -225,6 +229,10 @@ func NewMux(opts Options) *http.ServeMux {
 	mux.HandleFunc("GET /version", s.handleVersion)
 	mux.HandleFunc("GET /children", s.handleListChildren)
 	mux.HandleFunc("POST /update/check", s.handleUpdateCheck)
+	mux.HandleFunc("GET /update/status", s.handleUpdateStatus)
+	mux.HandleFunc("POST /update/stage", s.handleUpdateStage)
+	mux.HandleFunc("POST /update/apply", s.handleUpdateApply)
+	mux.HandleFunc("DELETE /update/apply", s.handleUpdateCancel)
 	mux.HandleFunc("POST /sessions", s.handleCreateSession)
 	mux.HandleFunc("GET /sessions/defaults", s.handleSessionDefaults)
 	mux.HandleFunc("POST /sessions/validate", s.handleValidateSession)

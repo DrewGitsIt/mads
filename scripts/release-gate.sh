@@ -103,7 +103,7 @@ log "health check: $candidate/mads --version"
 log "install/first-run/uninstall smoke (W7.2)"
 MADS_RELEASE_CANDIDATE_DIR="$candidate" go test -count=1 ./scripts/smoketest/... || die "install/first-run/uninstall smoke failed"
 
-log "update-apply smoke (W7.5)"
-go test -count=1 -run TestUpdateApply ./cmd/mads/... || die "update-apply smoke failed"
+log "update smoke (W7.5): mads update check/stage/apply against a real Router and a signed test release"
+go test -count=1 -run 'TestUpdate' ./services/router/internal/api/... ./cmd/mads/... || die "update smoke failed"
 
 log "release gate passed"

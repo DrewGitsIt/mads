@@ -1,26 +1,93 @@
+import { useEffect, useState } from "react";
 import { Button } from "../../../components/Button/Button";
+import { Disclosure } from "../../../components/Disclosure/Disclosure";
 import { SettingRow } from "../SettingRow";
 import { SettingsCard } from "../SettingsCard";
+import { StatusLine } from "../StatusLine";
+import type { UseConfig } from "../state/useConfig";
 import { useUpdateCheck } from "../state/useUpdateCheck";
+import { describeUpdate } from "../state/updateView";
+import input from "../settingInput.module.css";
 import styles from "./AboutSection.module.css";
 
+export const DEFAULT_MANIFEST_URL = "https://github.com/DrewGitsIt/mads/releases/latest/download/manifest.json";
+
+export interface AboutSectionProps {
+  config: UseConfig;
+}
+
 /**
- * Version + Check for updates, then what mads is. Update checking only fires
- * when the user clicks the button — never on mount, never on a timer (§14.3,
- * W7.5). Fuller About content (the sessions → pipelines → synthesis loop,
- * links, where data lives) comes in a later pass.
+ * Version, updates, then what mads is. Opening Settings runs one update check
+ * and the button runs another; nothing checks on a timer (decision 15).
+ * Fuller About content (the sessions → pipelines → synthesis loop, links,
+ * where data lives) comes in a later pass.
  */
-export function AboutSection() {
-  const { currentVersion, result, checking, check } = useUpdateCheck();
+export function AboutSection({ config }: AboutSectionProps) {
+  const update = useUpdateCheck();
+  const { currentVersion, status, result, checking, restarting, acting, error } = update;
+  const view = describeUpdate({ status, check: result, checking, restarting });
+  const has = (a: (typeof view.actions)[number]) => view.actions.includes(a);
 
   return (
     <div className={styles.panel}>
       <SettingsCard>
-        <SettingRow label="Version" help={`${currentVersion || "—"} · ${updateStatusCopy(result)}`}>
-          <Button variant="secondary" size="sm" disabled={checking} onClick={check}>
+        <SettingRow label="Version" help={currentVersion || "—"}>
+          <Button variant="secondary" size="sm" disabled={checking || restarting} onClick={update.check}>
             {checking ? "Checking…" : "Check for updates"}
           </Button>
         </SettingRow>
+        <div className={styles.update} data-testid="update-state">
+          <StatusLine tone={view.tone} testId="update-status">
+            {view.text}
+          </StatusLine>
+          {view.progress && view.progress.total > 0 && (
+            <progress
+              className={styles.progress}
+              value={view.progress.done}
+              max={view.progress.total}
+              aria-label="Download progress"
+            />
+          )}
+          {view.notes && (
+            <Disclosure inline summary="Release notes">
+              <p className={styles.notes}>{view.notes}</p>
+            </Disclosure>
+          )}
+          {view.actions.length > 0 && (
+            <div className={styles.actions}>
+              {has("download") && (
+                <Button variant="primary" size="sm" disabled={acting} onClick={update.download}>
+                  Download
+                </Button>
+              )}
+              {has("restart_when_idle") && (
+                <Button variant="primary" size="sm" disabled={acting} onClick={() => update.restart("when_idle")}>
+                  Restart when idle
+                </Button>
+              )}
+              {has("restart_now") && (
+                <Button variant="secondary" size="sm" disabled={acting} onClick={() => update.restart("now")}>
+                  Restart now
+                </Button>
+              )}
+              {has("later") && (
+                <Button variant="ghost" size="sm" disabled={acting} onClick={update.later}>
+                  Later
+                </Button>
+              )}
+            </div>
+          )}
+          {view.appNotice && (
+            <p className={styles.appNotice}>
+              A new mads app version is available.{" "}
+              <a href={view.appNotice.url} target="_blank" rel="noreferrer">
+                See the release
+              </a>
+            </p>
+          )}
+          {error && <StatusLine tone="bad">{error}</StatusLine>}
+        </div>
+        <ManifestUrlRow config={config} />
       </SettingsCard>
       <SettingsCard>
         <p className={styles.about}>
@@ -32,13 +99,40 @@ export function AboutSection() {
   );
 }
 
-function updateStatusCopy(result: ReturnType<typeof useUpdateCheck>["result"]): string {
-  if (!result) return "Check to see if a newer build is available.";
-  if (result.detail) return result.detail;
-  if (result.update_available) {
-    return result.notes
-      ? `Update available: v${result.latest_version}. ${result.notes}`
-      : `Update available: v${result.latest_version}.`;
-  }
-  return "You’re on the latest build.";
+/** decision 17: point this at one release's manifest.json to try a prerelease. */
+function ManifestUrlRow({ config }: { config: UseConfig }) {
+  const saved = config.draft?.update_feed_url ?? "";
+  const [value, setValue] = useState(saved);
+  useEffect(() => setValue(saved), [saved]);
+  if (!config.draft) return null;
+
+  const commit = () => {
+    const next = value.trim();
+    if (next === saved) return;
+    void config.saveFields({ update_feed_url: next || undefined });
+  };
+
+  return (
+    <SettingRow
+      label="Update manifest URL"
+      htmlFor="update-manifest-url"
+      help="Leave empty for the latest release. To try a prerelease, use that release’s manifest.json."
+      error={config.fieldErrors.update_feed_url}
+      stacked
+    >
+      <input
+        id="update-manifest-url"
+        type="text"
+        spellCheck={false}
+        className={`${input.input} ${input.mono}`}
+        placeholder={DEFAULT_MANIFEST_URL}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+        }}
+      />
+    </SettingRow>
+  );
 }

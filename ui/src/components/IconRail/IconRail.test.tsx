@@ -65,3 +65,18 @@ describe("IconRail", () => {
     expect(nav.getAttribute("data-peek-suppressed")).toBe("false");
   });
 });
+
+describe("IconRail badge", () => {
+  it("shows a labelled dot on an item that has a badge, and not on the others", () => {
+    render(
+      <IconRail
+        items={[
+          { id: "a", label: "Alpha", icon: "A" },
+          { id: "b", label: "Beta", icon: "B", badge: "Update v1 is ready" },
+        ]}
+      />,
+    );
+    expect(screen.getAllByRole("img")).toHaveLength(1);
+    expect(screen.getByRole("img", { name: "Update v1 is ready" })).toBeTruthy();
+  });
+});

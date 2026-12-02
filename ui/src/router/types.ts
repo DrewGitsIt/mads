@@ -2330,15 +2330,71 @@ export interface VersionInfo {
 /** A device's mads version against this one's (pkg/buildinfo Compare). Only "different" warns. */
 export type VersionCompare = "same" | "different" | "peer_active_work" | "local_active_work" | "unknown";
 
-// mirrors pkg/update/check.go CheckResult (W7.5) — Detail carries a
-// human-readable reason when the feed couldn't be reached or isn't
-// configured, never an HTTP error (§14.3's "never a hard error" contract).
+// mirrors the Router's updateCheck (services/router/internal/api/update.go),
+// POST /update/check and GET /update/status's `check`. Detail carries a
+// human-readable reason when the manifest couldn't be reached or checked,
+// never an HTTP error (§14.3's "never a hard error" contract).
 export interface UpdateCheckResult {
   current_version: string;
   latest_version?: string;
   update_available: boolean;
   notes?: string;
   detail?: string;
+  /** This Router is a dev, unstamped or dirty build; updates are for releases. */
+  dev_build?: boolean;
+  /** The manifest lists an app package for this platform (decision 18). */
+  app_update_available?: boolean;
+  app_release_url?: string;
+  checked_at?: string;
+}
+
+export type UpdateStagePhase = "idle" | "downloading" | "staged" | "failed";
+
+export interface UpdateStage {
+  phase: UpdateStagePhase;
+  version?: string;
+  done: number;
+  total: number;
+  detail?: string;
+}
+
+/** mirrors pkg/upctl Busy: what keeps a when-idle switch waiting. */
+export interface UpdateBusy {
+  turns: number;
+  pipeline_tasks: number;
+}
+
+export type UpdateSwitchPhase = "waiting_idle" | "switching" | "done" | "rolled_back" | "failed";
+
+/** mirrors pkg/upctl SwitchState, as `mads up` reports it. */
+export interface UpdateSwitchState {
+  phase: UpdateSwitchPhase;
+  to: string;
+  from?: string;
+  mode?: UpdateMode;
+  busy?: UpdateBusy;
+  detail?: string;
+  at: string;
+}
+
+export type UpdateMode = "when_idle" | "now";
+
+/** mirrors pkg/upctl Request. */
+export interface UpdateRequest {
+  name: string;
+  mode: UpdateMode;
+  requested_at: string;
+}
+
+/** GET /update/status. */
+export interface UpdateStatus {
+  current_version: string;
+  manifest_url: string;
+  check: UpdateCheckResult | null;
+  stage: UpdateStage;
+  supervisor: { present: boolean; version?: string; switch: UpdateSwitchState | null };
+  pending_request: UpdateRequest | null;
+  busy: UpdateBusy;
 }
 
 /**

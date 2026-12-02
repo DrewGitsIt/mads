@@ -85,11 +85,24 @@
 }
 
 .icon {
+  position: relative;
   flex: none;
   width: 20px;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+/* something waits on this item (a staged update): a dot on the icon's corner. */
+.badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg1);
 }
 
 .label {

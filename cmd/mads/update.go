@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"flag"
@@ -9,181 +8,301 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
-	"github.com/drewkidwell/mads/pkg/contracts"
-	"github.com/drewkidwell/mads/pkg/update"
+	"github.com/drewkidwell/mads/pkg/upctl"
 )
 
 const defaultRouterURL = "http://localhost:17373"
 
-// cmdUpdate dispatches `mads update check` / `mads update apply`.
-func cmdUpdate(args []string, stdin io.Reader, out io.Writer) error {
+const updateUsage = `usage: mads update <subcommand> [-router URL]
+
+  check          look for a newer release (reads the signed manifest)
+  stage          download the release found by check and unpack it, without switching
+  apply [--now]  ask mads up to switch to the staged release when nothing is
+                 working; --now switches without waiting
+  cancel         withdraw a pending apply
+  status         what the Router knows: version, download, pending switch, busy
+
+The Router does the work; mads up does the switching. With no mads up running
+(a checkout started by scripts/app.sh), apply only records the request:
+restart mads yourself to finish.
+`
+
+// routerUpdateStatus is GET /update/status, as far as the CLI prints it.
+type routerUpdateStatus struct {
+	CurrentVersion string `json:"current_version"`
+	ManifestURL    string `json:"manifest_url"`
+	Check          *struct {
+		LatestVersion      string `json:"latest_version"`
+		UpdateAvailable    bool   `json:"update_available"`
+		Notes              string `json:"notes"`
+		Detail             string `json:"detail"`
+		AppUpdateAvailable bool   `json:"app_update_available"`
+		AppReleaseURL      string `json:"app_release_url"`
+	} `json:"check"`
+	Stage struct {
+		Phase   string `json:"phase"`
+		Version string `json:"version"`
+		Done    int64  `json:"done"`
+		Total   int64  `json:"total"`
+		Detail  string `json:"detail"`
+	} `json:"stage"`
+	Supervisor struct {
+		Present bool               `json:"present"`
+		Version string             `json:"version"`
+		Switch  *upctl.SwitchState `json:"switch"`
+	} `json:"supervisor"`
+	PendingRequest *upctl.Request `json:"pending_request"`
+	Busy           upctl.Busy     `json:"busy"`
+}
+
+// cmdUpdate dispatches `mads update`.
+func cmdUpdate(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("update: expected a subcommand (check, apply)")
+		return fmt.Errorf("update: expected a subcommand (check, stage, apply, cancel, status)")
 	}
 	switch args[0] {
 	case "check":
 		return cmdUpdateCheck(args[1:], out)
+	case "stage":
+		return cmdUpdateStage(args[1:], out)
 	case "apply":
-		return cmdUpdateApply(args[1:], stdin, out)
+		return cmdUpdateApply(args[1:], out)
+	case "cancel":
+		return cmdUpdateCancel(args[1:], out)
+	case "status":
+		return cmdUpdateStatus(args[1:], out)
+	case "-h", "--help", "help":
+		_, _ = fmt.Fprint(out, updateUsage)
+		return nil
 	default:
-		return fmt.Errorf("update: unknown subcommand %q (want check or apply)", args[0])
+		return fmt.Errorf("update: unknown subcommand %q (want check, stage, apply, cancel or status)", args[0])
 	}
-}
-
-type routerVersionResponse struct {
-	Version string `json:"version"`
 }
 
 func routerGet(ctx context.Context, routerURL, path string, v any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(routerURL, "/")+path, nil)
+	return routerCall(ctx, http.MethodGet, routerURL, path, nil, v)
+}
+
+func routerPost(ctx context.Context, routerURL, path string, body, v any) error {
+	return routerCall(ctx, http.MethodPost, routerURL, path, body, v)
+}
+
+// routerCall sends the install token. Any 2xx is success; a refusal carries
+// the Router's own message.
+func routerCall(ctx context.Context, method, routerURL, path string, body, v any) error {
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rd = strings.NewReader(string(b))
+	}
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(routerURL, "/")+path, rd)
 	if err != nil {
 		return err
 	}
-	return routerDo(req, v)
-}
-
-func routerPost(ctx context.Context, routerURL, path string, v any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(routerURL, "/")+path, nil)
-	if err != nil {
-		return err
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
-	return routerDo(req, v)
-}
-
-func routerDo(req *http.Request, v any) error {
 	resp, err := routerClient().Do(req)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("router %s returned %d", req.URL.Path, resp.StatusCode)
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return fmt.Errorf("router %s returned %d: %s", path, resp.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	if v == nil {
+		return nil
 	}
 	return json.NewDecoder(resp.Body).Decode(v)
 }
 
-// cmdUpdateCheck talks to a running Router (spec §14.3's user-initiated
-// check — this CLI subcommand is itself a user action, same as the
-// Settings button). Checking is never a failure condition: it exits
-// non-zero only on a genuine transport error talking to the Router itself,
-// distinct from "feed unreachable," which the Router already turns into a
-// Detail string, not an HTTP error.
-func cmdUpdateCheck(args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("update check", flag.ContinueOnError)
+func updateFlags(name string, out io.Writer) (*flag.FlagSet, *string) {
+	fs := flag.NewFlagSet("update "+name, flag.ContinueOnError)
 	fs.SetOutput(out)
-	routerURL := fs.String("router", defaultRouterURL, "Router base URL")
+	routerURL := fs.String("router", envOr("MADS_ROUTER_URL", defaultRouterURL), "Router base URL")
+	return fs, routerURL
+}
+
+// cmdUpdateCheck is a user-initiated check, the same as the Settings button
+// (decision 15). A manifest that can't be reached or verified is data, not a
+// failure: it exits non-zero only when the Router itself can't be reached.
+func cmdUpdateCheck(args []string, out io.Writer) error {
+	fs, routerURL := updateFlags("check", out)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-
-	ctx := context.Background()
-	var v routerVersionResponse
-	if err := routerGet(ctx, *routerURL, "/version", &v); err != nil {
-		return fmt.Errorf("update check: reach router: %w", err)
+	var c struct {
+		CurrentVersion     string `json:"current_version"`
+		LatestVersion      string `json:"latest_version"`
+		UpdateAvailable    bool   `json:"update_available"`
+		Notes              string `json:"notes"`
+		Detail             string `json:"detail"`
+		AppUpdateAvailable bool   `json:"app_update_available"`
+		AppReleaseURL      string `json:"app_release_url"`
 	}
-	var result update.CheckResult
-	if err := routerPost(ctx, *routerURL, "/update/check", &result); err != nil {
-		return fmt.Errorf("update check: reach router: %w", err)
+	if err := routerPost(context.Background(), *routerURL, "/update/check", nil, &c); err != nil {
+		return fmt.Errorf("update check: %w", err)
 	}
-
-	_, _ = fmt.Fprintf(out, "current version: %s\n", v.Version)
+	_, _ = fmt.Fprintf(out, "current version: %s\n", c.CurrentVersion)
 	switch {
-	case result.Detail != "":
-		_, _ = fmt.Fprintln(out, result.Detail)
-	case result.UpdateAvailable:
-		_, _ = fmt.Fprintf(out, "update available: %s\n", result.LatestVersion)
-		if result.Notes != "" {
-			_, _ = fmt.Fprintf(out, "\n%s\n", result.Notes)
+	case c.Detail != "":
+		_, _ = fmt.Fprintln(out, c.Detail)
+	case c.UpdateAvailable:
+		_, _ = fmt.Fprintf(out, "update available: %s\n", c.LatestVersion)
+		if c.Notes != "" {
+			_, _ = fmt.Fprintf(out, "\n%s\n", c.Notes)
 		}
+		_, _ = fmt.Fprintln(out, "\nnext: mads update stage")
 	default:
 		_, _ = fmt.Fprintln(out, "up to date")
 	}
+	if c.AppUpdateAvailable {
+		_, _ = fmt.Fprintf(out, "a new mads app is available: %s\n", c.AppReleaseURL)
+	}
 	return nil
 }
 
-// cmdUpdateApply runs the full update lifecycle (spec §14.4) against the
-// running `mads` binary: graceful Router drain (best-effort) -> download ->
-// checksum verify -> swap -> restart -> health check -> automatic rollback
-// on failure. -feed-url overrides the Router's configured feed URL for a
-// one-off apply without needing Settings open (also what CI/the smoke test
-// uses).
-func cmdUpdateApply(args []string, stdin io.Reader, out io.Writer) error {
-	fs := flag.NewFlagSet("update apply", flag.ContinueOnError)
-	fs.SetOutput(out)
-	feedURLFlag := fs.String("feed-url", "", "override the configured update feed URL for this apply")
-	routerURL := fs.String("router", defaultRouterURL, "Router base URL")
-	yes := fs.Bool("yes", false, "skip the confirmation prompt")
+// cmdUpdateStage starts the download and follows it to the end.
+func cmdUpdateStage(args []string, out io.Writer) error {
+	fs, routerURL := updateFlags("stage", out)
+	noWait := fs.Bool("no-wait", false, "start the download and return")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-
 	ctx := context.Background()
-	feedURL := *feedURLFlag
-	if feedURL == "" {
-		var cfg contracts.Config
-		if err := routerGet(ctx, *routerURL, "/config", &cfg); err != nil {
-			return fmt.Errorf("update apply: resolve feed URL: reach router: %w", err)
-		}
-		feedURL = cfg.UpdateFeedURL
+	var st routerUpdateStatus
+	if err := routerPost(ctx, *routerURL, "/update/stage", nil, &st); err != nil {
+		return fmt.Errorf("update stage: %w", err)
 	}
-	if feedURL == "" {
-		return fmt.Errorf("update apply: no update feed configured — pass -feed-url or set one in Settings")
-	}
-
-	manifest, err := (update.HTTPFeed{URL: feedURL}).Fetch(ctx)
-	if err != nil {
-		return fmt.Errorf("update apply: fetch feed: %w", err)
-	}
-	art, ok := manifest.Platforms[update.CurrentPlatform()]
-	if !ok {
-		return fmt.Errorf("update apply: feed has no artifact for platform %s", update.CurrentPlatform())
-	}
-
-	_, _ = fmt.Fprintf(out, "update available: %s\n", manifest.Version)
-	if manifest.Notes != "" {
-		_, _ = fmt.Fprintf(out, "\n%s\n\n", manifest.Notes)
-	}
-	if !*yes {
-		_, _ = fmt.Fprint(out, "Apply this update now? [y/N]: ")
-		line, _ := bufio.NewReader(stdin).ReadString('\n')
-		if !strings.EqualFold(strings.TrimSpace(line), "y") {
-			_, _ = fmt.Fprintln(out, "update cancelled")
+	last := -1
+	for !*noWait {
+		switch st.Stage.Phase {
+		case "staged":
+			_, _ = fmt.Fprintf(out, "staged %s; next: mads update apply\n", st.Stage.Version)
 			return nil
+		case "failed":
+			return fmt.Errorf("update stage: %s", st.Stage.Detail)
+		case "downloading":
+			if st.Stage.Total > 0 {
+				if pct := int(st.Stage.Done * 100 / st.Stage.Total); pct/10 != last {
+					last = pct / 10
+					_, _ = fmt.Fprintf(out, "downloading %s: %d%%\n", st.Stage.Version, pct)
+				}
+			}
+		default:
+			return fmt.Errorf("update stage: the download stopped (phase %q)", st.Stage.Phase)
+		}
+		time.Sleep(500 * time.Millisecond)
+		if err := routerGet(ctx, *routerURL, "/update/status", &st); err != nil {
+			return fmt.Errorf("update stage: %w", err)
 		}
 	}
-
-	bin, err := executablePath()
-	if err != nil {
-		return fmt.Errorf("update apply: locate running binary: %w", err)
-	}
-	if resolved, err := filepath.EvalSymlinks(bin); err == nil {
-		bin = resolved
-	}
-
-	target := update.Target{BinaryPath: bin, StagingDir: os.TempDir()}
-	hooks := routerHooks(defaultMadsHome(), bin, out)
-
-	result, err := update.Apply(ctx, art, target, hooks)
-	if err != nil {
-		if result.RolledBack {
-			_, _ = fmt.Fprintln(out, "update failed and was rolled back to the previous binary")
-		}
-		return fmt.Errorf("update apply: %w", err)
-	}
-	_, _ = fmt.Fprintf(out, "updated to %s\n", manifest.Version)
+	_, _ = fmt.Fprintf(out, "stage: %s %s\n", st.Stage.Phase, st.Stage.Version)
 	return nil
 }
 
+func cmdUpdateApply(args []string, out io.Writer) error {
+	fs, routerURL := updateFlags("apply", out)
+	now := fs.Bool("now", false, "switch now, without waiting for agents and pipelines to finish")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	mode := upctl.ModeWhenIdle
+	if *now {
+		mode = upctl.ModeNow
+	}
+	var st routerUpdateStatus
+	if err := routerPost(context.Background(), *routerURL, "/update/apply", map[string]string{"mode": mode}, &st); err != nil {
+		return fmt.Errorf("update apply: %w", err)
+	}
+	name := ""
+	if st.PendingRequest != nil {
+		name = st.PendingRequest.Name
+	}
+	switch {
+	case !st.Supervisor.Present:
+		_, _ = fmt.Fprintf(out, "recorded the switch to %s, but mads up isn't running (these services weren't started by it). Restart mads to finish.\n", name)
+	case *now:
+		_, _ = fmt.Fprintf(out, "switching to %s now\n", name)
+	default:
+		_, _ = fmt.Fprintf(out, "will switch to %s when nothing is working (%s now)\n", name, busyText(st.Busy))
+	}
+	return nil
+}
+
+func cmdUpdateCancel(args []string, out io.Writer) error {
+	fs, routerURL := updateFlags("cancel", out)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := routerCall(context.Background(), http.MethodDelete, *routerURL, "/update/apply", nil, nil); err != nil {
+		return fmt.Errorf("update cancel: %w", err)
+	}
+	_, _ = fmt.Fprintln(out, "no switch pending")
+	return nil
+}
+
+func cmdUpdateStatus(args []string, out io.Writer) error {
+	fs, routerURL := updateFlags("status", out)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	var st routerUpdateStatus
+	if err := routerGet(context.Background(), *routerURL, "/update/status", &st); err != nil {
+		return fmt.Errorf("update status: %w", err)
+	}
+	_, _ = fmt.Fprintf(out, "current version: %s\nmanifest: %s\n", st.CurrentVersion, st.ManifestURL)
+	switch c := st.Check; {
+	case c == nil:
+		_, _ = fmt.Fprintln(out, "checked: not since the Router started")
+	case c.Detail != "":
+		_, _ = fmt.Fprintf(out, "checked: %s\n", c.Detail)
+	case c.UpdateAvailable:
+		_, _ = fmt.Fprintf(out, "checked: %s is available\n", c.LatestVersion)
+	default:
+		_, _ = fmt.Fprintln(out, "checked: up to date")
+	}
+	_, _ = fmt.Fprintf(out, "download: %s", st.Stage.Phase)
+	if st.Stage.Version != "" {
+		_, _ = fmt.Fprintf(out, " %s", st.Stage.Version)
+	}
+	if st.Stage.Detail != "" {
+		_, _ = fmt.Fprintf(out, " (%s)", st.Stage.Detail)
+	}
+	_, _ = fmt.Fprintln(out)
+	if st.Supervisor.Present {
+		_, _ = fmt.Fprintf(out, "mads up: running %s\n", st.Supervisor.Version)
+	} else {
+		_, _ = fmt.Fprintln(out, "mads up: not running")
+	}
+	if r := st.PendingRequest; r != nil {
+		_, _ = fmt.Fprintf(out, "pending: switch to %s (%s)\n", r.Name, r.Mode)
+	}
+	if sw := st.Supervisor.Switch; sw != nil {
+		_, _ = fmt.Fprintf(out, "switch: %s to %s", sw.Phase, sw.To)
+		if sw.Detail != "" {
+			_, _ = fmt.Fprintf(out, ": %s", sw.Detail)
+		}
+		_, _ = fmt.Fprintln(out)
+	}
+	_, _ = fmt.Fprintf(out, "busy: %s\n", busyText(st.Busy))
+	return nil
+}
+
+func busyText(b upctl.Busy) string {
+	return fmt.Sprintf("%d working, %d pipeline tasks", b.Turns, b.PipelineTasks)
+}
+
 // defaultMadsHome mirrors services/router/main.go's own resolution (same env
-// var family) — intentional small duplication for a handful of lines, same
-// precedent as this file's semver duplication in pkg/update.
+// var family) — intentional small duplication for a handful of lines.
 func defaultMadsHome() string {
 	if dir := os.Getenv("MADS_HOME"); dir != "" {
 		return dir
@@ -193,103 +312,4 @@ func defaultMadsHome() string {
 		return ".mads"
 	}
 	return filepath.Join(home, ".mads")
-}
-
-func routerPIDPath(madsHome string) string {
-	return filepath.Join(madsHome, "router.pid")
-}
-
-// routerHooks builds the real Stop/Start/HealthCheck hooks pkg/update.Apply
-// orchestrates. Every step is best-effort: no running Router (the common
-// case for a bare `mads` CLI install) or no sibling `router` binary
-// degrades to "log guidance, continue" rather than failing the update —
-// updating the CLI binary alone is still fully meaningful.
-func routerHooks(madsHome, binPath string, out io.Writer) update.Hooks {
-	pidPath := routerPIDPath(madsHome)
-	var routerWasRunning bool
-
-	stop := func(ctx context.Context) error {
-		pid, ok := readAlivePID(pidPath)
-		if !ok {
-			_, _ = fmt.Fprintln(out, "no running router detected — nothing to drain")
-			return nil
-		}
-		routerWasRunning = true
-		proc, err := os.FindProcess(pid)
-		if err != nil {
-			return nil
-		}
-		// The exact signal services/router/main.go's own
-		// signal.NotifyContext already handles via sup.Shutdown — this
-		// triggers the real, existing graceful-drain path.
-		if err := proc.Signal(syscall.SIGTERM); err != nil {
-			_, _ = fmt.Fprintf(out, "router: signal pid %d: %v\n", pid, err)
-			return nil
-		}
-		deadline := time.Now().Add(15 * time.Second)
-		for time.Now().Before(deadline) && processAlive(pid) {
-			time.Sleep(200 * time.Millisecond)
-		}
-		return nil
-	}
-
-	start := func(ctx context.Context) error {
-		if !routerWasRunning {
-			return nil
-		}
-		routerBin := filepath.Join(filepath.Dir(binPath), "router")
-		info, statErr := os.Stat(routerBin)
-		if statErr != nil || info.IsDir() || info.Mode()&0o111 == 0 {
-			_, _ = fmt.Fprintln(out, "router binary not found alongside mads — restart it manually")
-			return nil
-		}
-		cmd := exec.Command(routerBin, "-mads-home", madsHome)
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-		if err := cmd.Start(); err != nil {
-			_, _ = fmt.Fprintf(out, "router: relaunch failed: %v\n", err)
-			return nil
-		}
-		if err := os.WriteFile(pidPath, []byte(strconv.Itoa(cmd.Process.Pid)), 0o644); err != nil {
-			_, _ = fmt.Fprintf(out, "router: write pid file: %v\n", err)
-		}
-		return nil
-	}
-
-	healthCheck := func(ctx context.Context) error {
-		var lastErr error
-		for i := 0; i < 5; i++ {
-			if err := exec.CommandContext(ctx, binPath, "--version").Run(); err == nil {
-				return nil
-			} else {
-				lastErr = err
-			}
-			time.Sleep(500 * time.Millisecond)
-		}
-		return lastErr
-	}
-
-	return update.Hooks{Stop: stop, Start: start, HealthCheck: healthCheck}
-}
-
-func readAlivePID(pidPath string) (int, bool) {
-	data, err := os.ReadFile(pidPath)
-	if err != nil {
-		return 0, false
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil {
-		return 0, false
-	}
-	if !processAlive(pid) {
-		return 0, false
-	}
-	return pid, true
-}
-
-func processAlive(pid int) bool {
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	return proc.Signal(syscall.Signal(0)) == nil
 }

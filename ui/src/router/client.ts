@@ -88,6 +88,8 @@ import type {
   TranscriptPage,
   UndoCommitResult,
   UpdateCheckResult,
+  UpdateMode,
+  UpdateStatus,
   VersionInfo,
   Workspace,
   WorktreeStatus,
@@ -394,6 +396,14 @@ export interface RouterClient {
   // --- Update (W7.5 §14.3) ---
   getVersion(): Promise<VersionInfo>;
   checkForUpdate(): Promise<UpdateCheckResult>;
+  /** What the Router knows of the update flow. No network call out; cheap to read. */
+  getUpdateStatus(): Promise<UpdateStatus>;
+  /** Starts the download of the checked release; progress is in getUpdateStatus. */
+  stageUpdate(): Promise<UpdateStatus>;
+  /** Asks mads up to switch to the staged release. */
+  applyUpdate(mode: UpdateMode): Promise<UpdateStatus>;
+  /** Withdraws a pending switch ("Later"). */
+  cancelUpdate(): Promise<UpdateStatus>;
 
   // --- Providers / behaviors / models ---
   listProviders(): Promise<ProviderInfo[]>;
@@ -1503,6 +1513,22 @@ export class FetchRouterClient implements RouterClient {
 
   async checkForUpdate(): Promise<UpdateCheckResult> {
     return routerPost(this.baseUrl, "/update/check");
+  }
+
+  async getUpdateStatus(): Promise<UpdateStatus> {
+    return routerGet(this.baseUrl, "/update/status");
+  }
+
+  async stageUpdate(): Promise<UpdateStatus> {
+    return routerPost(this.baseUrl, "/update/stage");
+  }
+
+  async applyUpdate(mode: UpdateMode): Promise<UpdateStatus> {
+    return routerPost(this.baseUrl, "/update/apply", { mode });
+  }
+
+  async cancelUpdate(): Promise<UpdateStatus> {
+    return routerDelete(this.baseUrl, "/update/apply");
   }
 
   // --- Providers / behaviors / models ---
