@@ -230,10 +230,20 @@ type upProc struct {
 	done  chan error
 }
 
+// upTestEnv is the environment for every mads up a test starts: the
+// services it runs must never reach the user's own state. MADS_HOME alone
+// isn't enough: the Data Service's database defaults to ~/.mads/mads.db
+// (MADS_DATA_DIR), and a test Router pointed at the real database runs its
+// boot sweep on the user's live sessions and its Mesh Service probes their
+// paired devices. HOME goes too, so no other default lands in ~.
+func upTestEnv(home string, env []string) []string {
+	return append(os.Environ(), append([]string{"MADS_HOME=" + home, "MADS_DATA_DIR=" + home, "HOME=" + home}, env...)...)
+}
+
 func startUp(t *testing.T, home string, env []string, args ...string) *upProc {
 	t.Helper()
 	cmd := exec.Command(filepath.Join(home, "current", "bin", "mads"), append([]string{"up"}, args...)...)
-	cmd.Env = append(os.Environ(), append([]string{"MADS_HOME=" + home}, env...)...)
+	cmd.Env = upTestEnv(home, env)
 	p := &upProc{cmd: cmd, ready: make(chan string, 4), errB: &strings.Builder{}, done: make(chan error, 1)}
 	var err error
 	if p.stdin, err = cmd.StdinPipe(); err != nil {
@@ -342,7 +352,7 @@ func TestUpLifecycle(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	second := exec.CommandContext(ctx, filepath.Join(home, "current", "bin", "mads"), "up", "--exit-on-stdin-close")
-	second.Env = append(os.Environ(), append([]string{"MADS_HOME=" + home}, env...)...)
+	second.Env = upTestEnv(home, env)
 	second.Stdin = strings.NewReader("")
 	var sErr strings.Builder
 	second.Stderr = &sErr
