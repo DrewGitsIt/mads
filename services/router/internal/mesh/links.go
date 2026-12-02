@@ -201,7 +201,11 @@ func (m *Manager) requestLinks(peerID string, ids []string) <-chan struct{} {
 		return done
 	}
 	pl := st.peerLinks(m.runCtx)
-	if pl.running != nil && allIn(ids, pl.running.ids) {
+	// Join a refresh only while its read is still in flight. Once its done
+	// is closed, running still names it until the refresh loop takes its
+	// next pass; a request in that gap was handed the closed channel and
+	// served last-known without the peer ever being read.
+	if pl.running != nil && allIn(ids, pl.running.ids) && !closed(pl.running.done) {
 		return pl.running.done
 	}
 	if pl.pending == nil {
@@ -230,6 +234,15 @@ func (m *Manager) bgCtx() context.Context {
 		return m.runCtx
 	}
 	return context.Background()
+}
+
+func closed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
 }
 
 func allIn(ids []string, set map[string]bool) bool {
