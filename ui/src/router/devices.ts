@@ -40,6 +40,8 @@ export interface PeerRemote {
   tailnet_capped?: boolean;
   /** Its Tailscale key's expiry, as its hello last reported it. */
   tailscale_key_expiry?: string;
+  /** The palette chosen in its own Settings, as its hello last reported it: its sigil's colour. */
+  palette?: string;
 }
 
 /** One address, as codes, hellos and the Mesh Service report them (contracts.NetAddress). */

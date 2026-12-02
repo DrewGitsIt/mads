@@ -474,8 +474,9 @@
   flex: none;
   width: 14px;
   height: 14px;
-  /* The title row is align-items: flex-start, so the mark is nudged onto the
-     name's own baseline band rather than sitting on the row's top edge. */
+  /* In a title row that is align-items: flex-start (an inbound message's),
+     the mark is nudged onto the name's baseline band; on the card's status
+     line .ident centres it instead. */
   margin-top: 3px;
   display: inline-flex;
   align-items: center;
@@ -509,8 +510,36 @@
 
 /* ── the status line (mockup §1) ─────────────────────────────────────────
    One row, one clause, ellipsis-truncated — never wraps, so the card's height
-   is the same in every state and the rail can't reflow as states change. */
+   is the same in every state and the rail can't reflow as states change. It
+   ends with who runs the session and where: the agent mark, then another
+   device's sigil ("claude code on tower"). The status gives way (it
+   ellipsizes); the marks keep their width. */
+.statusRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ident {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* On the status line, not the title row: centred, no baseline nudge. */
+.ident .harness {
+  margin-top: 0;
+}
+
+.hostMark {
+  display: inline-flex;
+  line-height: 0;
+}
+
 .status {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1229,26 +1258,8 @@
   color: var(--text2);
 }
 
-/* Mesh mode (docs/MESH-MODE-DESIGN.md D5). The host chip sits in the top
-   row beside the harness mark, so it never adds a line to the card. */
-.hostChip {
-  flex: none;
-  max-width: 9ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: 600 var(--fs-chip) var(--sans);
-  color: var(--text2);
-  border: 1px solid var(--line-soft);
-  border-radius: 999px;
-  padding: 0 6px;
-}
-
-.hostStale {
-  color: var(--text3);
-  border-style: dashed;
-}
-
+/* Mesh mode (docs/MESH-MODE-DESIGN.md D5): a card whose device isn't
+   answering shows its last-known state, dimmed. */
 .hostUnreachable {
   opacity: 0.6;
 }
@@ -1301,22 +1312,100 @@
   background: var(--line-soft);
 }
 
-.deviceDot {
+/* The device row on All devices: the dropdown, then the sigils' key
+   (docs/MESH-MODE-DESIGN.md, "Device identity"). One line, never wrapped:
+   what doesn't fit goes behind +N. */
+.deviceScopeRow {
+  flex-wrap: nowrap;
+}
+
+/* All the room the dropdown leaves, entries to the right: the fit reads
+   its width. */
+.deviceKey {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  min-width: 0;
+}
+
+.deviceKeyItem,
+.deviceKeyMore {
+  position: relative;
   flex: none;
-  width: 7px;
-  height: 7px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: none;
+  color: var(--text3);
+  font: 600 var(--fs-chip) var(--sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.deviceKeyItem {
+  gap: 4px;
+  padding: 2px 6px 2px 3px;
+  border: 1px solid transparent;
+}
+
+.deviceKeyMore {
+  padding: 2px 7px;
+  border: 1px solid var(--line-soft);
+}
+
+.deviceKeyItem:hover,
+.deviceKeyItem:focus-visible,
+.deviceKeyMore:hover,
+.deviceKeyMore:focus-visible {
+  border-color: var(--line);
+  color: var(--text);
+  background: var(--bg2);
+}
+
+/* Can't be read right now: the dot the "pop-os offline" words became. */
+.deviceKeyDown {
+  position: absolute;
+  top: 0;
+  left: 1px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--text3);
-}
-
-.deviceDotOk {
-  background: var(--ok-fg);
-}
-
-.deviceDotWarn {
   background: var(--warn-fg);
+  box-shadow: 0 0 0 1.5px var(--bg0);
 }
 
-.deviceDotBad {
-  background: var(--bad-fg);
+/* The whole key, laid out but unseen and taking no room: what the fit
+   measures. Zero-sized and clipped so it never widens the rail. */
+.deviceKeyMeasure {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  display: flex;
+  gap: 2px;
+}
+
+.deviceOptionCount {
+  margin-left: auto;
+  color: var(--text3);
+  font-size: var(--fs-chip);
+  font-variant-numeric: tabular-nums;
+}
+
+.deviceOptionNote + .deviceOptionCount {
+  margin-left: var(--space-1);
+}
+
+/* A device picked out from the key: every other card steps back, Done's
+   included (it sets its own opacity). Nothing moves; the row's opacity
+   transition makes it a fade. */
+.row.spotDim,
+.doneList .row.spotDim {
+  opacity: 0.28;
+  filter: saturate(0.3);
 }

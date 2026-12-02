@@ -8,6 +8,8 @@ import type { ShellInfo } from "../../../conversation/TerminalRenderer/ptyBridge
 import { SessionDeleteConfirmDialog } from "../actions/SessionDeleteConfirmDialog";
 import { DeviceScopeBar } from "./DeviceScopeBar";
 import { HarnessMark } from "./HarnessMark";
+import { HostMark } from "./HostMark";
+import { effectiveScope, hostKey, useMesh } from "../../../router/mesh";
 import { LinkConnector } from "./LinkConnector";
 import { linkBlockedTag } from "../links/linkDraft";
 import { StatusMark } from "./StatusMark";
@@ -267,6 +269,9 @@ export function SessionRail({
   const { isUnseen, markSeen } = useUnseenSessions(sessions, selectedId, sessionsLoaded);
   const now = useRelativeNow();
   const [filter, setFilter] = useState<RailFilter>("all");
+  const [spotDevice, setSpotDevice] = useState<string>();
+  // Only All devices has a key to pick a device out from.
+  const spot = effectiveScope(useMesh()) === "all" ? spotDevice : undefined;
   const [doneOpen, setDoneOpen] = useDoneOpen();
   const [doneShowAll, setDoneShowAll] = useState(false);
   const [drag, setDrag] = useState<DragState>();
@@ -392,6 +397,15 @@ export function SessionRail({
   };
   const doneArriving = [...leavingDone.values()].some((fromDone) => !fromDone);
   const doneLeaving = [...leavingDone.values()].filter((fromDone) => fromDone).length;
+  // Cards in the list by the other device they're on: the device key's
+  // counts (DeviceScopeBar). This device's aren't keyed: no mark means here.
+  const deviceCounts: Record<string, number> = {};
+  for (const row of visible) {
+    for (const s of [row.session, ...railDescendants(row)]) {
+      const device = hostKey(s.host);
+      if (device) deviceCounts[device] = (deviceCounts[device] ?? 0) + 1;
+    }
+  }
   // While a query is live there is one list: every hit is a result —
   // including the ones checked off, which is the whole point of going looking.
   const listRows = searching ? visible : active;
@@ -563,6 +577,7 @@ export function SessionRail({
     onJump: jumpTo,
     labelContext,
     routerClient,
+    spotDevice: spot,
     showDelegates,
     delegateFadeMs,
     selectedDelegate,
@@ -642,7 +657,7 @@ export function SessionRail({
           </button>
         ))}
       </div>
-      <DeviceScopeBar />
+      <DeviceScopeBar counts={deviceCounts} spotDevice={spot} onSpot={setSpotDevice} />
       <div className={styles.list} data-rail-list="active">
         {listRows.map((row) =>
           canReorder ? (
@@ -780,6 +795,8 @@ interface RailRowContext {
   onJump: (id: string) => void;
   labelContext: RailLabelContext;
   routerClient: RouterClient;
+  /** The device picked out from the device key, or none (SessionRow's spotDevice). */
+  spotDevice?: string;
   showDelegates: boolean;
   delegateFadeMs?: number;
   selectedDelegate?: SelectedDelegate;
@@ -881,6 +898,7 @@ function RailRowGroup({
     <>
       <SessionRow
         session={row.session}
+        spotDevice={ctx.spotDevice}
         openTaskBreakdown={ctx.openTaskCounts[row.session.id] ?? EMPTY_OPEN_TASK_BREAKDOWN}
         agentState={ctx.agentStates[row.session.id] ?? EMPTY_AGENT_STATE}
         shell={ctx.shellBySession.get(row.session.id)}
@@ -952,6 +970,7 @@ function NestedSessionRow({ row, ctx }: { row: RailRow; ctx: RailRowContext }) {
   return (
     <SessionRow
       session={sub}
+      spotDevice={ctx.spotDevice}
       openTaskBreakdown={ctx.openTaskCounts[sub.id] ?? EMPTY_OPEN_TASK_BREAKDOWN}
       agentState={ctx.agentStates[sub.id] ?? EMPTY_AGENT_STATE}
       shell={ctx.shellBySession.get(sub.id)}
@@ -1073,8 +1092,14 @@ function SessionRow({
   onPickForLinks,
   onOpenLinks,
   labelContext = EMPTY_LABEL_CONTEXT,
+  spotDevice,
 }: {
   session: Session;
+  /**
+   * The device picked out from the device key (hover or focus), or none:
+   * while it's set, a card not on it dims, this device's included.
+   */
+  spotDevice?: string;
   openTaskBreakdown: OpenTaskBreakdown;
   agentState: SessionAgentState;
   /** This session's live dock shell, hidden or visible; absent on a plain card. */
@@ -1309,6 +1334,7 @@ function SessionRow({
         linkEdit?.blocked ? styles.linkBlocked : "",
         grip?.dragging ? styles.dragging : "",
         session.host && !session.host.reachable ? styles.hostUnreachable : "",
+        spotDevice !== undefined && hostKey(session.host) !== spotDevice ? styles.spotDim : "",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -1403,37 +1429,30 @@ function SessionRow({
         {linkEdit?.blocked && <span className={styles.linkBlockedTag}>{linkBlockedTag(linkEdit.blocked)}</span>}
         {/* The tint is colour alone; this is the same fact for a screen reader. */}
         {unseen && <span className={styles.srOnly}>New session</span>}
-        {/* Mesh mode: where a session from another device lives. */}
-        {session.host && !session.host.self && (
-          <span
-            className={[styles.hostChip, session.host.reachable ? "" : styles.hostStale].filter(Boolean).join(" ")}
-            title={
-              session.host.reachable
-                ? `Runs on ${session.host.name}`
-                : `${session.host.name} isn't answering — this is its last-known state`
-            }
-            data-rail-host={session.host.name}
-          >
-            {session.host.name}
-          </span>
-        )}
-        <HarnessMark provider={session.provider} />
         <span className={styles.when} title={stampTitle}>
           {stamp}
         </span>
       </div>
       {/* Always rendered, one clause, never wrapped: the card's height must be
           identical in every state so a state change repaints and never reflows. */}
-      <div className={[styles.status, styles[`status-${status.tone}`]].join(" ")} role="status">
-        <StatusMark kind={status.kind} />
-        <span className={styles.statusLabel}>{status.label}</span>
-        {status.since && <StatusElapsed since={status.since} />}
-        {/* Only while resting: a live state's clause is the thing to read. */}
-        {work && RESTING.has(status.kind) && (
-          <span className={styles.workNote} data-work-note={work.kind}>
-            · {workNote(work)}
-          </span>
-        )}
+      <div className={styles.statusRow}>
+        <div className={[styles.status, styles[`status-${status.tone}`]].join(" ")} role="status">
+          <StatusMark kind={status.kind} />
+          <span className={styles.statusLabel}>{status.label}</span>
+          {status.since && <StatusElapsed since={status.since} />}
+          {/* Only while resting: a live state's clause is the thing to read. */}
+          {work && RESTING.has(status.kind) && (
+            <span className={styles.workNote} data-work-note={work.kind}>
+              · {workNote(work)}
+            </span>
+          )}
+        </div>
+        {/* Who runs it, then where: "claude code on tower". Beside the live
+            region, not in it, so a state change doesn't re-announce them. */}
+        <span className={styles.ident} data-rail-ident="">
+          <HarnessMark provider={session.provider} />
+          {session.host && !session.host.self && <HostMark host={session.host} />}
+        </span>
       </div>
       {/* One reason, never an inventory: workspace beats branch beats dir. */}
       {reason && (

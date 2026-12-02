@@ -150,6 +150,9 @@ type Options struct {
 	// HostsSessions is whether this host has mads sessions for other
 	// devices to view; /mesh/hello reports it.
 	HostsSessions bool
+	// Palette is this host's colour palette (Config.Palette) as last read,
+	// for /mesh/hello; nil or "" leaves it out.
+	Palette func() string
 	// Pairing is where pairing codes are redeemed and requests read (the
 	// Data Service, *dataclient.Client); nil turns /mesh/pair off.
 	Pairing Pairing
@@ -917,6 +920,11 @@ func (s *Server) handleHello(w http.ResponseWriter, _ *http.Request, c caller) {
 	if s.opts.TailscaleKeyExpiry != nil {
 		h.TailscaleKeyExpiry = s.opts.TailscaleKeyExpiry()
 	}
+	if s.opts.Palette != nil {
+		if p := s.opts.Palette(); contracts.ValidPalette(p) {
+			h.Palette = p
+		}
+	}
 	writeJSON(w, http.StatusOK, h)
 }
 
@@ -976,6 +984,10 @@ type Hello struct {
 	// TailscaleKeyExpiry is when this host's Tailscale key expires (absent:
 	// off, or not on Tailscale): the viewers' early warning.
 	TailscaleKeyExpiry *time.Time `json:"tailscale_key_expiry,omitempty"`
+	// Palette is this host's colour palette (Config.Palette): viewers draw
+	// its sigil in that palette's accent. Absent: not read yet, or an
+	// older host.
+	Palette string `json:"palette,omitempty"`
 }
 
 // whoisTimeout bounds one LocalAPI call: a hung tailscaled can't hold a

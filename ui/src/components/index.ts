@@ -20,3 +20,4 @@ export * from "./Motion";
 export * from "./NumberField/NumberField";
 export * from "./SegmentedControl/SegmentedControl";
 export * from "./Switch/Switch";
+export * from "./DeviceSigil/DeviceSigil";

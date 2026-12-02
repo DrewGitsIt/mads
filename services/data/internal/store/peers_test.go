@@ -68,6 +68,7 @@ func TestPeerValidation(t *testing.T) {
 		{Name: "ok", MeshURL: "https://a:1"},
 		{Name: "ok", MeshURL: "http://a:1/some/path"},
 		{Name: "ok", MeshURL: "not a url"},
+		{Name: "ok", MeshURL: "http://a:1", Remote: &contracts.PeerRemote{Palette: "Not A Palette"}},
 	} {
 		p := p
 		err := peers.Create(context.Background(), &p, "test")
@@ -75,6 +76,16 @@ func TestPeerValidation(t *testing.T) {
 		if !errors.As(err, &v) {
 			t.Errorf("Create(%+v) = %v, want a ValidationError", p, err)
 		}
+	}
+}
+
+// A palette this build doesn't know (a newer device's) is stored all the
+// same: only its shape is checked.
+func TestPeerRemotePaletteIsShapeChecked(t *testing.T) {
+	peers := NewPeers(openMigratedDB(t))
+	p := contracts.Peer{Name: "ok", MeshURL: "http://a:1", Remote: &contracts.PeerRemote{Palette: "some-future-palette"}}
+	if err := peers.Create(context.Background(), &p, "test"); err != nil {
+		t.Fatalf("an unknown but well-formed palette: %v", err)
 	}
 }
 

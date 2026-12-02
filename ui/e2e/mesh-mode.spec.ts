@@ -17,6 +17,7 @@ import { createSession, createWorkspace, pollTranscriptContains, sendChatMessage
 import { apiFetch } from "./lib/auth";
 import { certFingerprint, deviceFingerprint, newDevice } from "./lib/meshTLS";
 import { startStandIn, type StandIn } from "./lib/standinMesh";
+import { palettes } from "../src/tokens/palettes";
 
 // Mesh mode (docs/MESH-MODE-DESIGN.md): two real stacks — "viewer" and
 // "peer" — with a stand-in Mesh Service in front of the peer's Router. The
@@ -142,7 +143,7 @@ test.describe("mesh mode", () => {
         if (req.url === "/mesh/hello") {
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(
-            JSON.stringify({ node: "peerbox", dns_name: "peerbox.ts.net", mads_commit: "e2e", mesh_api: 2, access: ["view", "chat", "control"], device: device.fingerprint }),
+            JSON.stringify({ node: "peerbox", dns_name: "peerbox.ts.net", mads_commit: "e2e", mesh_api: 2, access: ["view", "chat", "control"], device: device.fingerprint, palette: "lagoon" }),
           );
           return;
         }
@@ -258,6 +259,11 @@ test.describe("mesh mode", () => {
     const card = rail.locator(`[data-rail-id="${peerSessionId}"]`);
     await expect(card).toBeVisible();
     await expect(card.locator('[data-rail-host="peerbox"]')).toHaveText("peerbox");
+    // Its sigil is in the peer's own palette (its hello's), in this window's
+    // light or dark; and the device key lists it.
+    const theme = await page.evaluate(() => document.documentElement.dataset.theme);
+    await expect(card.locator('[data-rail-host="peerbox"] svg > rect')).toHaveAttribute("fill", palettes.lagoon[theme === "light" ? "light" : "dark"].accent);
+    await expect(page.locator('[data-device-key="peerbox"]')).toBeVisible();
     // Labels resolve against the peer's library, never a raw id.
     await expect(card).not.toContainText("wsp_");
 
@@ -266,6 +272,8 @@ test.describe("mesh mode", () => {
     const composer = page.getByPlaceholder("Message the agent — @ to mention, / for commands");
     await expect(composer).toBeVisible();
     await expect(page.getByText("you said hello-from-peer")).toBeVisible();
+    // Framed in its device's colour, its name on the frame's tab.
+    await expect(page.locator('[data-device-frame="peerbox"]')).toBeVisible();
 
     // Chat: the message runs on the peer, and the reply streams back here.
     await composer.fill("echo hi-from-viewer");
@@ -640,7 +648,8 @@ test.describe("mesh mode", () => {
       // barrier) loads, with a note that nothing live will follow.
       await expect(page.getByText("you said hello-from-peer")).toBeVisible();
       await expect(page.locator('[data-live-updates="unavailable"]')).toContainText("Live updates unavailable from peerbox");
-      await expect(page.locator("[data-devices-down]")).toHaveText("peerbox needs update", { timeout: 15_000 });
+      // On All devices the trouble is on the device's key entry (a warning dot, the state in its label).
+      await expect(page.locator('[data-device-key="peerbox"]')).toHaveAttribute("data-devices-down", "peerbox needs update", { timeout: 15_000 });
       await expect(page.getByText("Restart mads (scripts/app.sh --restart)")).toHaveCount(0);
       // This device's bus still delivers: a session created here shows up.
       const here = await createSession(viewer.routerURL, { name: `still live ${Date.now()}`, provider: "fake" });

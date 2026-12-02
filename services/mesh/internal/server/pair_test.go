@@ -137,6 +137,19 @@ func TestHelloPlatformAndDeviceHeader(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"hosts_sessions":true`) {
 		t.Fatalf("hello body = %s", w.Body)
 	}
+	if strings.Contains(w.Body.String(), `"palette"`) {
+		t.Fatalf("a palette not read yet is in the hello: %s", w.Body)
+	}
+	// The palette as last read; one this build doesn't register is left out.
+	for palette, want := range map[string]string{"synthwave": "synthwave", "not-registered": "", "": ""} {
+		f.srv.opts.Palette = func() string { return palette }
+		w = f.do(t, "100.0.0.1", "GET", "/mesh/hello", nil)
+		h = Hello{}
+		_ = json.Unmarshal(w.Body.Bytes(), &h)
+		if h.Palette != want {
+			t.Fatalf("palette %q: hello says %q", palette, h.Palette)
+		}
+	}
 	f.serve(t, req{from: "100.0.0.1", as: f.ids.mac, method: "GET", target: "/sessions",
 		header: map[string]string{contracts.MeshDeviceHeader: "SPOOFED"}})
 	seen := f.seenRequests()

@@ -31,6 +31,7 @@ import { GitUpdatingIndicator } from "./GitUpdatingIndicator";
 import { toWorkspaceTabId, WORKSPACE_TABS, type WorkspaceTabId } from "./tabRegistry";
 import { RUN_EVENT_TYPES } from "./usePipelineRunning";
 import { useLiveRunTaskCount } from "./useLiveRunTaskCount";
+import { useDeviceFrame } from "./useDeviceFrame";
 import styles from "./SessionWorkspace.module.css";
 
 export interface SessionWorkspaceProps {
@@ -123,6 +124,7 @@ export function SessionWorkspace({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const remoteHost = useIsRemoteHost();
+  const frame = useDeviceFrame();
   const liveShells = useLiveShells();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [actionError, setActionError] = useState<string>();
@@ -312,9 +314,20 @@ export function SessionWorkspace({
   }
 
   return (
-    <div className={styles.workspace}>
+    <div
+      className={[styles.workspace, frame && styles.deviceFramed].filter(Boolean).join(" ")}
+      style={frame?.style}
+      data-device-frame={frame?.name}
+    >
       <LiveUpdatesNote sessionId={sessionId} />
       <div className={styles.bar}>
+        {/* Another device's session: its frame's name tab, under the bar. */}
+        {frame && (
+          <span className={styles.frameTab}>
+            {frame.name}
+            {!frame.reachable && " · not answering"}
+          </span>
+        )}
         <span className={styles.name}>
           {editingName && session ? (
             <input
