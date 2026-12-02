@@ -1,0 +1,13 @@
+# aider: detect-only (PTY-only). Sources: research §1-4 (aider.sh:1108-1181, args.py:631).
+schema: 1
+id: aider
+display_name: aider
+bin: aider
+locations:
+  - ~/.local/bin/aider           # uv tool install via aider.chat/install.sh
+version:
+  args: [--version]              # "aider 0.86.2"
+  parse: semverish
+channels:
+  - { match: /uv/tools/aider-chat/, channel: uv-tool }
+  - { match: /pipx/venvs/aider-chat/, channel: pipx }

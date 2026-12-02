@@ -3,8 +3,10 @@ package preflight
 import (
 	"context"
 	"os"
+	"strings"
 
 	"github.com/drewkidwell/mads/pkg/binlocate"
+	"github.com/drewkidwell/mads/pkg/harnesscatalog"
 	"github.com/drewkidwell/mads/pkg/hermesinstall"
 )
 
@@ -33,63 +35,55 @@ type providerBinary struct {
 	Ready func(path string) error
 }
 
-// knownProviderBinaries is deliberately small and honest: one entry per
-// provider adapter this repo actually ships (providers/claudecode,
-// providers/kirocli, providers/goosecli, providers/hermescli,
-// providers/codexcli).
-var knownProviderBinaries = map[string]providerBinary{
-	"claude-code": {
-		Bin:            "claude",
-		VersionArgs:    []string{"--version"},
-		ParseVersion:   parseSemverish,
-		InstallHint:    "install Claude Code and ensure `claude` is on PATH",
-		InstallURL:     "https://code.claude.com/docs/en/setup",
-		InstallCommand: "curl -fsSL https://claude.ai/install.sh | bash",
-	},
-	"kiro-cli": {
-		Bin:            "kiro-cli",
-		VersionArgs:    []string{"--version"},
-		ParseVersion:   parseSemverish,
-		InstallHint:    "install Kiro CLI and ensure `kiro-cli` is on PATH",
-		InstallURL:     "https://kiro.dev/docs/cli/",
-		InstallCommand: "curl -fsSL https://cli.kiro.dev/install | bash",
-	},
-	"goose": {
-		Bin:         "goose",
-		VersionArgs: []string{"--version"},
-		// `goose --version` prints the bare version with a leading space
-		// (" 1.46.0" / " 1.48.0" / " 1.50.1" — docs/GOOSE-ADAPTER-DESIGN.md);
-		// parseSemverish tolerates that.
-		ParseVersion:   parseSemverish,
-		InstallHint:    "install goose Desktop, or the goose CLI with `goose` on PATH",
-		InstallURL:     "https://goose-docs.ai/docs/getting-started/installation",
-		InstallCommand: "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash",
-	},
-	"hermes": {
-		// The adapter spawns hermes-acp, not the `hermes` CLI, so that is
-		// the binary probed. `hermes-acp --version` prints the bare version
-		// ("0.22.2", acp_adapter/entry.py _print_version).
-		Bin:            "hermes-acp",
-		VersionArgs:    []string{"--version"},
-		ParseVersion:   parseSemverish,
-		InstallHint:    "install Hermes Agent and ensure `hermes-acp` is on PATH (the installer puts it in ~/.local/bin)",
-		InstallURL:     "https://hermes-agent.nousresearch.com/docs/getting-started/installation",
-		InstallCommand: "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash",
-		Ready: func(path string) error {
-			return hermesinstall.Check(path, os.Environ())
-		},
-	},
-	"codex": {
-		Bin:         "codex",
-		VersionArgs: []string{"--version"},
-		// `codex --version` prints "codex-cli 0.154.0" (the ChatGPT app's
-		// bundled copy "codex-cli 0.154.0-alpha.6.2"); parseSemverish takes
-		// the first N.N.N.
-		ParseVersion:   parseSemverish,
-		InstallHint:    "install the Codex CLI and ensure `codex` is on PATH (signing in with ChatGPT happens in codex itself)",
-		InstallURL:     "https://github.com/openai/codex",
-		InstallCommand: "npm install -g @openai/codex",
-	},
+// knownProviderBinaries has one entry per shipped adapter, keyed by its
+// provider.Registry name, built from pkg/harnesscatalog: the binary, its
+// version probe and the vendor's install guidance all come from the
+// catalog's YAML (docs/HARNESS-DETECTION-DESIGN.md D2). What YAML can't
+// express stays here: readyChecks.
+var knownProviderBinaries = fromCatalog()
+
+// readyChecks are the Go-side Ready hooks, by adapter name. hermes:
+// running hermes-acp under a home with no dependency install starts a
+// ~600 MB one (pkg/hermesinstall). Even `--version`, which hermes exempts
+// from that today (venv_sync.py:363), isn't relied on.
+var readyChecks = map[string]func(path string) error{
+	"hermes": func(path string) error { return hermesinstall.Check(path, os.Environ()) },
+}
+
+// versionParsers maps a catalog version.parse value to its parser.
+var versionParsers = map[string]func(string) (string, bool){
+	"semverish": parseSemverish,
+	"raw":       parseRaw,
+}
+
+func fromCatalog() map[string]providerBinary {
+	out := map[string]providerBinary{}
+	for _, h := range harnesscatalog.All() {
+		if h.Adapter == "" {
+			continue
+		}
+		out[h.Adapter] = providerBinary{
+			Bin:            h.Bin,
+			VersionArgs:    h.Version.Args,
+			ParseVersion:   versionParsers[h.Version.Parse],
+			InstallHint:    h.Install.Hint,
+			InstallURL:     h.Install.URL,
+			InstallCommand: h.Install.Command,
+			Ready:          readyChecks[h.Adapter],
+		}
+	}
+	return out
+}
+
+// parseRaw takes the first non-empty line as it is, for versions that
+// aren't semver (Cursor's date-based ones).
+func parseRaw(output string) (string, bool) {
+	for _, line := range strings.Split(output, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			return line, true
+		}
+	}
+	return "", false
 }
 
 func checkProviderBinary(ctx context.Context, name string, spec providerBinary) Check {

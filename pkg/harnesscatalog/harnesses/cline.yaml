@@ -1,0 +1,13 @@
+# Cline CLI: detect-only. Sources: research §1-4 (DISTRIBUTION.md, paths.ts:162-200).
+schema: 1
+id: cline
+display_name: Cline CLI
+bin: cline
+version:
+  args: [--version]
+  parse: semverish
+config:
+  home: ${CLINE_DIR:-~/.cline}
+channels:
+  - { match: /node_modules/cline/, channel: npm }
+  - { match: /node_modules/@cline/, channel: npm }

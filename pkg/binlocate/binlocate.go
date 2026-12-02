@@ -1,8 +1,8 @@
 // Package binlocate resolves an agent harness's executable the same way for
 // every caller — the provider adapter that spawns it and pkg/preflight that
 // reports on it — so the two can never disagree about whether a harness is
-// installed. PATH wins; after that, a short list of known install locations
-// that deliberately aren't on PATH. The motivating case: goose Desktop on
+// installed. PATH wins; after that, the harness's known install locations
+// from pkg/harnesscatalog, which deliberately aren't on PATH. The motivating case: goose Desktop on
 // macOS ships the full goose CLI inside its app bundle
 // (Goose.app/Contents/Resources/bin/goose, per goose's own
 // remote-goose-server docs) and never links it onto PATH.
@@ -24,74 +24,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/drewkidwell/mads/pkg/harnesscatalog"
 )
 
-// knownLocations is the per-binary fallback list, tried in order after PATH.
-// A leading "~/" expands to the user's home directory. Only add a location
-// a vendor actually documents or ships — a guessed path that happens to
-// hold some other "goose" would be exec'd as a harness.
+// knownLocations is the fallback list for binaries that aren't agent
+// harnesses, tried in order after PATH. Harnesses' own install locations
+// live in pkg/harnesscatalog (locations, below). A leading "~/" expands to
+// the user's home directory. Only add a location a vendor actually
+// documents or ships: a guessed path that happens to hold some other
+// program would be exec'd.
 var knownLocations = map[string][]string{
-	// goose: the macOS app bundle, the Linux deb/rpm's bundled CLI (the
-	// package's /usr/bin/goose is the Electron app itself — see
-	// isDesktopApp), the CLI installer's ~/.local/bin, then Homebrew.
-	"goose": {
-		"/Applications/Goose.app/Contents/Resources/bin/goose",
-		"~/Applications/Goose.app/Contents/Resources/bin/goose",
-		"/usr/lib/goose/resources/bin/goose",
-		"~/.local/bin/goose",
-		"/opt/homebrew/bin/goose",
-	},
-	// kiro-cli: its installer's default (cli.kiro.dev/install → kiro.sh,
-	// ~/.local/bin unless --global).
-	"kiro-cli": {
-		"~/.local/bin/kiro-cli",
-	},
-	// hermes-acp: hermes's installer links its entry points into
-	// ~/.local/bin (setup-hermes.sh:216, bin_dir="$HOME/.local/bin") and
-	// only offers to add that to the shell's PATH — a desktop-launched mads
-	// often doesn't have it.
-	"hermes-acp": {
-		"~/.local/bin/hermes-acp",
-	},
-	// codex (providers/codexcli): the standalone installer's link and the
-	// release it points at, then the CLI the ChatGPT desktop app ships
-	// inside its bundle (the app, the CLI and the IDE extension share one
-	// sign-in under $CODEX_HOME, so an app-only user needs no codex login),
-	// then the copy codex's own app-server daemon keeps. Homebrew's cask
-	// last. None is on a desktop app's PATH by default.
-	// docs/research/harness-install-landscape.md has the sources.
-	//   - {CODEX_HOME} is $CODEX_HOME, else ~/.codex (codex's own rule,
-	//     utils/home-dir/src/lib.rs), so a relocated home is honoured.
-	//   - ChatGPT builds since ~26.924 (Sept 2026) moved the CLI to
-	//     Contents/Resources/codex-cli/bin/codex (openai/codex#48214);
-	//     the old Contents/Resources/codex is kept for older builds.
-	//     Codex.app is the pre-rename name of the same app (bundle id
-	//     com.openai.codex).
-	"codex": {
-		"~/.local/bin/codex",
-		"{CODEX_HOME}/packages/standalone/current/bin/codex",
-		"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
-		"~/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
-		"/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex",
-		"~/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex",
-		"/Applications/ChatGPT.app/Contents/Resources/codex",
-		"~/Applications/ChatGPT.app/Contents/Resources/codex",
-		"{CODEX_HOME}/packages/app-server-daemon/current/bin/codex",
-		"/opt/homebrew/bin/codex",
-		"/usr/local/bin/codex",
-	},
-	// claude (providers/claudecode): the native installer's link
-	// (~/.local/bin/claude → ~/.local/share/claude/versions/<v>), the
-	// legacy local install, then Homebrew's cask. Claude Desktop's own
-	// bundled copy (~/.config/Claude/claude-code/<v>/claude) is
-	// deliberately absent: it has a separate sign-in, so driving it would
-	// not be the claude the user runs.
-	"claude": {
-		"~/.local/bin/claude",
-		"~/.claude/local/claude",
-		"/opt/homebrew/bin/claude",
-		"/usr/local/bin/claude",
-	},
 	// mergiraf (pkg/mergedriver): Homebrew's documented prefixes (Apple
 	// silicon, Intel macOS, Linuxbrew) and cargo's install directory. An
 	// app launched from the desktop often has none of them on PATH.
@@ -101,6 +44,26 @@ var knownLocations = map[string][]string{
 		"/home/linuxbrew/.linuxbrew/bin/mergiraf",
 		"~/.cargo/bin/mergiraf",
 	},
+}
+
+// locations returns name's fallback paths, resolved: knownLocations' when
+// it has an entry (non-harness tools, and tests' stand-ins), else the
+// harness catalog's for the harness whose binary is name, its ${VAR}
+// expansions read from the current environment.
+func locations(name string) []string {
+	if locs, ok := knownLocations[name]; ok {
+		var out []string
+		for _, loc := range locs {
+			if p, ok := harnesscatalog.Expand(loc, nil); ok {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	if h, ok := harnesscatalog.ByBin(name); ok {
+		return h.ExpandedLocations(nil)
+	}
+	return nil
 }
 
 // EnvAgentBinDir names the environment variable that, when non-empty,
@@ -152,9 +115,8 @@ func Find(name string) (string, error) {
 	if lookErr == nil {
 		return path, nil
 	}
-	for _, loc := range knownLocations[name] {
-		loc, ok := expandLocation(loc)
-		if ok && isExecutable(loc) && !isDesktopApp(loc) {
+	for _, loc := range locations(name) {
+		if isExecutable(loc) && !isDesktopApp(loc) {
 			return loc, nil
 		}
 	}
@@ -198,26 +160,6 @@ func lookPath(name string) (path, desktop string, err error) {
 		return p, desktop, nil
 	}
 	return "", desktop, &exec.Error{Name: name, Err: exec.ErrNotFound}
-}
-
-// expandLocation resolves a knownLocations entry: a leading "~/" is the
-// home directory, a leading "{CODEX_HOME}" is $CODEX_HOME else ~/.codex.
-// ok is false when the home directory can't be found.
-func expandLocation(loc string) (string, bool) {
-	if rest, ok := strings.CutPrefix(loc, "{CODEX_HOME}"); ok {
-		if h := os.Getenv("CODEX_HOME"); h != "" {
-			return h + rest, true
-		}
-		loc = "~/.codex" + rest
-	}
-	if rest, ok := strings.CutPrefix(loc, "~/"); ok {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", false
-		}
-		return filepath.Join(home, rest), true
-	}
-	return loc, true
 }
 
 // isDesktopApp reports whether path (after symlinks) is an Electron

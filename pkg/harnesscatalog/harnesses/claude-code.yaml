@@ -1,0 +1,41 @@
+# Claude Code. Sources: docs/research/harness-install-landscape.md §1-4
+# (code.claude.com/docs/en/setup); observed on a 2.1.322 machine.
+schema: 1
+id: claude-code
+display_name: Claude Code
+adapter: claude-code
+bin: claude
+locations:
+  - ~/.local/bin/claude          # native installer's link → ~/.local/share/claude/versions/<v>
+  - ~/.claude/local/claude       # legacy local install
+  - /opt/homebrew/bin/claude     # brew cask claude-code (Apple silicon)
+  - /usr/local/bin/claude        # brew cask (Intel macOS)
+copies:
+  # Claude Desktop bundles and auto-updates its own Claude Code. It shares
+  # ~/.claude settings but has its own sign-in, so it is never chosen.
+  - glob: ~/.config/Claude/claude-code/*/claude
+    role: claude-desktop
+    note: Claude Desktop's own copy (separate sign-in)
+  - glob: ~/Library/Application Support/Claude/claude-code/*/claude
+    role: claude-desktop
+    note: Claude Desktop's own copy (separate sign-in)
+  - glob: ~/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude
+    role: vscode-extension
+version:
+  args: [--version]              # "2.1.322 (Claude Code)"
+  parse: semverish
+config:
+  home: ${CLAUDE_CONFIG_DIR:-~/.claude}
+auth:
+  - file: .credentials.json
+    means: signed_in
+    note: Linux and Windows; macOS keeps the credential in the Keychain instead
+channels:
+  - { match: /.local/share/claude/versions/, channel: claude-native }
+  - { match: /.claude/local/, channel: claude-local-legacy }
+  - { match: /node_modules/@anthropic-ai/claude-code, channel: npm }
+  - { match: /Caskroom/claude-code, channel: homebrew-cask }
+install:
+  url: https://code.claude.com/docs/en/setup
+  command: curl -fsSL https://claude.ai/install.sh | bash
+  hint: install Claude Code and ensure `claude` is on PATH

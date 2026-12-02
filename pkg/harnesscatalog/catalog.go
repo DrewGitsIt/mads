@@ -1,0 +1,396 @@
+// Package harnesscatalog is mads's built-in knowledge of agent harnesses:
+// for each one, how to find it (binary name and install locations), how
+// to version it, where its config and sign-in live, and how to tell its
+// install channels apart. It covers the harnesses mads has an adapter for
+// and, as detect-only entries, the ones it can only find and report
+// (docs/HARNESS-DETECTION-DESIGN.md D2, decision 3).
+//
+// The data is one YAML file per harness under harnesses/, embedded in the
+// binary and validated at load. Every fact there traces to
+// docs/research/harness-install-landscape.md or a capture; a file's
+// comments say which. These are the `detect` fields of the descriptor in
+// docs/DECLARATIVE-PROVIDERS-DESIGN.md, landed first: when providers/load
+// is built they move into it unchanged.
+//
+// This package is a leaf. It reads files and environment variables only:
+// it never execs anything and never imports binlocate or preflight, which
+// both read it.
+package harnesscatalog
+
+import (
+	"bytes"
+	"embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+
+	"gopkg.in/yaml.v3"
+)
+
+// SchemaVersion is the schema the embedded files are written against. A
+// file declaring a higher one is refused ("mads too old"), the stance
+// DECLARATIVE-PROVIDERS-DESIGN.md takes for descriptors.
+const SchemaVersion = 1
+
+// Harness is one catalog entry.
+type Harness struct {
+	Schema int `yaml:"schema"`
+	// ID is the catalog's key: [a-z0-9-], unique.
+	ID          string `yaml:"id"`
+	DisplayName string `yaml:"display_name"`
+	// RegistryID links the ACP registry entry (github.com/
+	// agentclientprotocol/registry) for latest-version and ACP launch
+	// data. It can't seed detection: it has no binary names or paths.
+	RegistryID string `yaml:"registry_id,omitempty"`
+	// Adapter is the provider.Registry name of the mads adapter that
+	// drives this harness; empty for a detect-only entry.
+	Adapter string `yaml:"adapter,omitempty"`
+	// Bin is the executable name looked up on PATH.
+	Bin string `yaml:"bin"`
+	// Locations are tried, in order, after PATH: vendor install paths a
+	// desktop-launched process usually doesn't have on PATH. Each is a Path
+	// (see Expand). Only add one a vendor documents or ships: a guessed
+	// path that holds some other program would be exec'd as the harness.
+	Locations []string `yaml:"locations,omitempty"`
+	// Copies are other installs worth reporting (a desktop app's own copy
+	// with a separate sign-in, a daemon's private copy) that are never
+	// chosen as the harness. Glob patterns allowed.
+	Copies  []Copy  `yaml:"copies,omitempty"`
+	Version Version `yaml:"version"`
+	Config  Config  `yaml:"config,omitempty"`
+	// Auth markers are files, relative to the config home unless they are
+	// a Path, whose presence suggests a sign-in. Never a network call.
+	Auth []AuthMarker `yaml:"auth,omitempty"`
+	// Channels map a realpath substring to an install channel name, first
+	// match wins. The channel decides who owns updates (next increment).
+	Channels []Channel `yaml:"channels,omitempty"`
+	Install  Install   `yaml:"install,omitempty"`
+}
+
+// Copy is a reported, never-chosen install.
+type Copy struct {
+	Glob string `yaml:"glob"`
+	Role string `yaml:"role"`
+	Note string `yaml:"note,omitempty"`
+}
+
+// Version says how to read a binary's version.
+type Version struct {
+	Args []string `yaml:"args"`
+	// Parse is "semverish" (the first N.N.N, tolerating a leading v,
+	// prefixes and suffixes) or "raw" (the first line as it is: Cursor's
+	// date-based versions).
+	Parse string `yaml:"parse"`
+	// Avoid documents a version command that must not be used, and why.
+	Avoid string `yaml:"avoid,omitempty"`
+}
+
+// Config is where a harness keeps its settings and sign-in.
+type Config struct {
+	// Home is a Path, typically "${VAR:-~/.default}".
+	Home string `yaml:"home,omitempty"`
+}
+
+// AuthMarker is one offline sign-in signal.
+type AuthMarker struct {
+	File  string `yaml:"file"`
+	Means string `yaml:"means"`
+	Note  string `yaml:"note,omitempty"`
+}
+
+// Channel maps a realpath substring to an install channel.
+type Channel struct {
+	Match   string `yaml:"match"`
+	Channel string `yaml:"channel"`
+}
+
+// Install is the vendor's own install guidance, verbatim.
+type Install struct {
+	URL     string `yaml:"url,omitempty"`
+	Command string `yaml:"command,omitempty"`
+	Hint    string `yaml:"hint,omitempty"`
+}
+
+//go:embed harnesses/*.yaml
+var files embed.FS
+
+var (
+	loadOnce sync.Once
+	all      []Harness
+	loadErr  error
+)
+
+// All returns every catalog entry, sorted by ID. The embedded files are
+// validated by this package's tests, so a load error here is a build that
+// shipped a broken file; it panics rather than run with a partial catalog.
+func All() []Harness {
+	loadOnce.Do(func() { all, loadErr = Load(files) })
+	if loadErr != nil {
+		panic("harnesscatalog: " + loadErr.Error())
+	}
+	return all
+}
+
+// ByID returns the entry with id.
+func ByID(id string) (Harness, bool) {
+	for _, h := range All() {
+		if h.ID == id {
+			return h, true
+		}
+	}
+	return Harness{}, false
+}
+
+// ByAdapter returns the entry driven by the provider registered as name.
+func ByAdapter(name string) (Harness, bool) {
+	for _, h := range All() {
+		if h.Adapter != "" && h.Adapter == name {
+			return h, true
+		}
+	}
+	return Harness{}, false
+}
+
+// ByBin returns the entry whose executable is bin.
+func ByBin(bin string) (Harness, bool) {
+	for _, h := range All() {
+		if h.Bin == bin {
+			return h, true
+		}
+	}
+	return Harness{}, false
+}
+
+// Load parses and validates every harnesses/*.yaml in fsys.
+func Load(fsys fs.FS) ([]Harness, error) {
+	names, err := fs.Glob(fsys, "harnesses/*.yaml")
+	if err != nil {
+		return nil, err
+	}
+	var out []Harness
+	var errs []error
+	seen := map[string]string{}
+	for _, name := range names {
+		data, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		h, err := parse(data)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+			continue
+		}
+		if want := strings.TrimSuffix(path.Base(name), ".yaml"); h.ID != want {
+			errs = append(errs, fmt.Errorf("%s: id %q must match the file name", name, h.ID))
+		}
+		for _, key := range []string{"id:" + h.ID, "bin:" + h.Bin, "adapter:" + h.Adapter} {
+			if key == "adapter:" {
+				continue
+			}
+			if prev, dup := seen[key]; dup {
+				errs = append(errs, fmt.Errorf("%s: duplicate %s (also %s)", name, key, prev))
+			}
+			seen[key] = name
+		}
+		out = append(out, h)
+	}
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+var (
+	idRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+	binRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	parseSet = map[string]bool{"semverish": true, "raw": true}
+)
+
+func parse(data []byte) (Harness, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true) // a typo must not silently become a missing field
+	var h Harness
+	if err := dec.Decode(&h); err != nil {
+		return h, err
+	}
+	return h, h.validate()
+}
+
+func (h Harness) validate() error {
+	var errs []error
+	bad := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	switch {
+	case h.Schema == 0:
+		bad("schema is required")
+	case h.Schema > SchemaVersion:
+		bad("schema %d is newer than this mads understands (%d): update mads", h.Schema, SchemaVersion)
+	}
+	if !idRe.MatchString(h.ID) {
+		bad("id %q must be [a-z0-9-]", h.ID)
+	}
+	if h.DisplayName == "" {
+		bad("display_name is required")
+	}
+	if !binRe.MatchString(h.Bin) {
+		bad("bin %q must be a bare executable name", h.Bin)
+	}
+	if len(h.Version.Args) == 0 {
+		bad("version.args is required")
+	}
+	if !parseSet[h.Version.Parse] {
+		bad("version.parse %q must be semverish or raw", h.Version.Parse)
+	}
+	for _, loc := range h.Locations {
+		if err := checkPath(loc, false); err != nil {
+			bad("location %q: %v", loc, err)
+		}
+		if path.Base(loc) != h.Bin {
+			bad("location %q must end in the binary name %q", loc, h.Bin)
+		}
+	}
+	for _, c := range h.Copies {
+		if err := checkPath(c.Glob, true); err != nil {
+			bad("copy %q: %v", c.Glob, err)
+		}
+		if _, err := path.Match(c.Glob, ""); err != nil {
+			bad("copy %q: bad glob: %v", c.Glob, err)
+		}
+		if c.Role == "" {
+			bad("copy %q needs a role", c.Glob)
+		}
+	}
+	if h.Config.Home != "" {
+		if err := checkPath(h.Config.Home, false); err != nil {
+			bad("config.home %q: %v", h.Config.Home, err)
+		}
+	}
+	for _, a := range h.Auth {
+		if a.File == "" || a.Means == "" {
+			bad("auth marker needs file and means")
+		}
+		if h.Config.Home == "" && !isPathLike(a.File) {
+			bad("auth %q is relative but there is no config.home", a.File)
+		}
+	}
+	for _, c := range h.Channels {
+		if c.Match == "" || c.Channel == "" {
+			bad("channel needs match and channel")
+		}
+	}
+	if h.Adapter != "" && h.Install.Hint == "" {
+		bad("a harness with an adapter needs install.hint (preflight shows it)")
+	}
+	return errors.Join(errs...)
+}
+
+var expansionRe = regexp.MustCompile(`^\$\{([A-Z_][A-Z0-9_]*)(?::-([^}]*))?\}`)
+
+func isPathLike(p string) bool {
+	return strings.HasPrefix(p, "/") || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "${")
+}
+
+// checkPath accepts "/abs", "~/rel", or "${VAR}" / "${VAR:-default}"
+// followed by "/…", where default is "/abs", "~/rel" or "~" (a variable
+// that stands in for the home directory, like GEMINI_CLI_HOME).
+func checkPath(p string, glob bool) error {
+	if m := expansionRe.FindStringSubmatch(p); m != nil {
+		rest := p[len(m[0]):]
+		if rest != "" && !strings.HasPrefix(rest, "/") {
+			return errors.New("an expansion must be followed by / or nothing")
+		}
+		if d := m[2]; d != "" && d != "~" && !strings.HasPrefix(d, "/") && !strings.HasPrefix(d, "~/") {
+			return errors.New("an expansion's default must be absolute, ~ or ~/")
+		}
+		return nil
+	}
+	if strings.Contains(p, "$") {
+		return errors.New("only a leading ${VAR} or ${VAR:-default} expansion is allowed")
+	}
+	if !strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "~/") {
+		return errors.New("must be absolute, ~/, or start with ${VAR}")
+	}
+	if !glob && strings.ContainsAny(p, "*?[") {
+		return errors.New("globs are only allowed in copies")
+	}
+	return nil
+}
+
+// EnvVars returns the variables a Path expression reads.
+func EnvVars(p string) []string {
+	if m := expansionRe.FindStringSubmatch(p); m != nil {
+		return []string{m[1]}
+	}
+	return nil
+}
+
+// Expand resolves a catalog Path: a leading "${VAR:-default}" is $VAR when
+// set and non-empty, else default ("${VAR}" with no default yields ok=false
+// when unset); then a leading "~/" is the home directory. getenv nil means
+// os.Getenv. ok is false when the path can't be resolved.
+func Expand(p string, getenv func(string) string) (string, bool) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if m := expansionRe.FindStringSubmatch(p); m != nil {
+		rest := p[len(m[0]):]
+		if v := getenv(m[1]); v != "" {
+			return filepath.Clean(v + rest), true
+		}
+		if m[2] == "" {
+			return "", false
+		}
+		p = m[2] + rest
+	}
+	if rest, ok := strings.CutPrefix(p, "~/"); ok {
+		home := getenv("HOME")
+		if home == "" {
+			var err error
+			if home, err = os.UserHomeDir(); err != nil {
+				return "", false
+			}
+		}
+		return filepath.Join(home, rest), true
+	}
+	return p, p != ""
+}
+
+// ExpandedLocations returns h's Locations resolved against getenv, in
+// order, skipping any that can't be resolved.
+func (h Harness) ExpandedLocations(getenv func(string) string) []string {
+	var out []string
+	for _, loc := range h.Locations {
+		if p, ok := Expand(loc, getenv); ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// ConfigHome resolves h's config home ("" when it has none).
+func (h Harness) ConfigHome(getenv func(string) string) string {
+	if h.Config.Home == "" {
+		return ""
+	}
+	p, _ := Expand(h.Config.Home, getenv)
+	return p
+}
+
+// ChannelOf names the install channel of a binary at realpath, "" when no
+// pattern matches.
+func (h Harness) ChannelOf(realpath string) string {
+	for _, c := range h.Channels {
+		if strings.Contains(realpath, c.Match) {
+			return c.Channel
+		}
+	}
+	return ""
+}

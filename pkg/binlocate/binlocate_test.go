@@ -233,7 +233,7 @@ func TestCodexHomeLocationHonoursEnv(t *testing.T) {
 	home, codexHome := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", t.TempDir())
-	loc := "{CODEX_HOME}/packages/standalone/current/bin/harness"
+	loc := "${CODEX_HOME:-~/.codex}/packages/standalone/current/bin/harness"
 	withLocations(t, "harness", loc)
 
 	inDefault := filepath.Join(home, ".codex", "packages", "standalone", "current", "bin", "harness")
@@ -250,5 +250,27 @@ func TestCodexHomeLocationHonoursEnv(t *testing.T) {
 	writeExe(t, inRelocated)
 	if got, err := Find("harness"); err != nil || got != inRelocated {
 		t.Errorf("CODEX_HOME set: Find = %q, %v; want %q", got, err, inRelocated)
+	}
+}
+
+// Harness locations come from pkg/harnesscatalog: with nothing on PATH, a
+// claude in the native installer's ~/.local/bin (a catalog location) is
+// found, and CODEX_HOME relocates codex's.
+func TestFindUsesCatalogLocations(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir())
+	claude := filepath.Join(home, ".local", "bin", "claude")
+	writeExe(t, claude)
+	if got, err := Find("claude"); err != nil || got != claude {
+		t.Errorf("Find(claude) = %q, %v; want the catalog location %q", got, err, claude)
+	}
+
+	codexHome := t.TempDir()
+	t.Setenv("CODEX_HOME", codexHome)
+	codex := filepath.Join(codexHome, "packages", "standalone", "current", "bin", "codex")
+	writeExe(t, codex)
+	if got, err := Find("codex"); err != nil || got != codex {
+		t.Errorf("Find(codex) = %q, %v; want %q under $CODEX_HOME", got, err, codex)
 	}
 }

@@ -1,0 +1,15 @@
+# Factory droid: detect-only. Sources: research §1-4 (droid.sh:74,115).
+schema: 1
+id: droid
+display_name: Factory droid
+bin: droid
+locations:
+  - ~/.local/bin/droid
+version:
+  args: [--version]              # bare "1.20.0"
+  parse: semverish
+config:
+  home: ~/.factory
+channels:
+  - { match: /node_modules/droid/, channel: npm }
+  - { match: /node_modules/@factory/, channel: npm }

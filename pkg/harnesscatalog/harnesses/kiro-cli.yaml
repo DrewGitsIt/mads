@@ -1,0 +1,23 @@
+# Kiro CLI. Sources: research §1-4 (kiro.sh:19,517-631; settings.md:377).
+schema: 1
+id: kiro-cli
+display_name: Kiro CLI
+adapter: kiro-cli
+bin: kiro-cli
+locations:
+  - ~/.local/bin/kiro-cli                               # installer default
+  - /usr/local/bin/kiro-cli                             # installer --global
+  - /Applications/Kiro CLI.app/Contents/MacOS/kiro-cli  # legacy macOS DMG
+version:
+  args: [--version]
+  parse: semverish
+config:
+  home: ${KIRO_HOME:-~/.kiro}
+channels:
+  - { match: Kiro CLI.app/, channel: kiro-app }
+  - { match: /Caskroom/kiro-cli/, channel: homebrew-cask }
+  - { match: /.local/bin/kiro-cli, channel: kiro-installer }
+install:
+  url: https://kiro.dev/docs/cli/
+  command: curl -fsSL https://cli.kiro.dev/install | bash
+  hint: install Kiro CLI and ensure `kiro-cli` is on PATH

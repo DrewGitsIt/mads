@@ -141,7 +141,7 @@ research tables:
 ```yaml
 id: codex
 display_name: Codex (ChatGPT)
-registry_id: codex-acp        # ACP registry link, for latest-version + ACP launch data
+registry_id: …                # ACP registry link, for latest-version + ACP launch data
 supported_by: codexcli        # adapter package, or empty = detect-only
 bins: [codex]
 locations:                    # tried after shell PATH and process PATH, in order
@@ -303,9 +303,21 @@ The inventory provides what those need:
      capture.
    - New preflight row `shell_env`, which says where PATH came from; no row
      for hermetic runs. `MADS_SHELL_ENV=off` disables capture.
-3. `pkg/harnesscatalog`: embedded YAML, validation, the 5 supported plus
-   ~12 detect-only entries from the research tables; fold in
-   `knownLocations` and `knownProviderBinaries`.
+3. ✅ `pkg/harnesscatalog`. As built:
+   - 17 YAML files in `pkg/harnesscatalog/harnesses/`: the 5 with adapters
+     plus 12 detect-only (Gemini, Qwen, OpenCode, Crush, Cline, Cursor,
+     Copilot, Amp, droid, aider, and the two official ACP adapters).
+   - Validated at load: unknown keys, schema version, path shape, binary
+     names and duplicates are all refused. A test requires every variable
+     an adapter's paths read to be in `agentenv.HarnessHomeVars`.
+   - Paths use shell syntax, `${CODEX_HOME:-~/.codex}/…`, and replace the
+     one-off `{CODEX_HOME}` from the quick wins.
+   - binlocate's harness locations and preflight's `knownProviderBinaries`
+     are now built from the catalog. The preflight table is unchanged
+     field for field; only hermes's `Ready` hook stays in Go.
+   - `tools/harnessscan` reads the catalog too.
+   - `registry_id` is left empty everywhere: the research didn't record
+     the ACP registry's ids, and guessed ones would be wrong data.
 4. `pkg/harnessinv`: collect, classify, fingerprint, version, auth, the
    choice and pins (graduating `tools/harnessscan`); `binlocate.Find`
    reads it.

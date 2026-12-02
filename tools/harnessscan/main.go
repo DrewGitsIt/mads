@@ -36,75 +36,9 @@ import (
 	"time"
 
 	"github.com/drewkidwell/mads/pkg/binlocate"
+	"github.com/drewkidwell/mads/pkg/harnesscatalog"
 	"github.com/drewkidwell/mads/pkg/shellenv"
 )
-
-// harness is one catalog entry. Locations may contain "~/" and globs.
-// Facts here are best-known for the spike; the research pass
-// (docs/research/harness-install-landscape.md) is what a real catalog
-// would cite.
-type harness struct {
-	ID        string
-	Display   string
-	Bin       string
-	Supported bool // mads ships an adapter
-	Locations []string
-	// ConfigEnv relocates ConfigDefault; AuthFiles are relative to the
-	// resolved config home unless absolute/"~/".
-	ConfigEnv     string
-	ConfigDefault string
-	AuthFiles     []string
-	AuthNote      string
-}
-
-var nvmGlob = func(bin string) string { return "~/.nvm/versions/node/*/bin/" + bin }
-
-var catalog = []harness{
-	{ID: "claude-code", Display: "Claude Code", Bin: "claude", Supported: true,
-		Locations: []string{"~/.local/bin/claude", "~/.claude/local/claude", nvmGlob("claude"),
-			"/opt/homebrew/bin/claude", "/usr/local/bin/claude",
-			// Claude Desktop's own bundled Claude Code (separate sign-in, shared ~/.claude settings)
-			"~/.config/Claude/claude-code/*/claude", "~/Library/Application Support/Claude/claude-code/*/claude"},
-		ConfigEnv: "CLAUDE_CONFIG_DIR", ConfigDefault: "~/.claude",
-		AuthFiles: []string{".credentials.json"}, AuthNote: "macOS: keychain item instead of file"},
-	{ID: "codex", Display: "Codex (ChatGPT)", Bin: "codex", Supported: true,
-		Locations: []string{"~/.local/bin/codex", "~/.codex/packages/standalone/current/bin/codex", nvmGlob("codex"),
-			"/opt/homebrew/bin/codex", "/usr/local/bin/codex",
-			"~/.codex/packages/app-server-daemon/current/bin/codex",
-			"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex", "~/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
-			"/Applications/ChatGPT.app/Contents/Resources/codex", "/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex"},
-		ConfigEnv: "CODEX_HOME", ConfigDefault: "~/.codex", AuthFiles: []string{"auth.json"}},
-	{ID: "goose", Display: "goose", Bin: "goose", Supported: true,
-		Locations: []string{"~/.local/bin/goose", "/usr/lib/goose/resources/bin/goose",
-			"/Applications/Goose.app/Contents/Resources/bin/goose", "~/Applications/Goose.app/Contents/Resources/bin/goose",
-			"/opt/homebrew/bin/goose", "/usr/local/bin/goose"},
-		ConfigEnv: "GOOSE_CONFIG_DIR", ConfigDefault: "~/.config/goose", AuthFiles: []string{"config.yaml"},
-		AuthNote: "provider keys may live in the OS keyring"},
-	{ID: "kiro-cli", Display: "Kiro CLI", Bin: "kiro-cli", Supported: true,
-		Locations:     []string{"~/.local/bin/kiro-cli", "/Applications/Kiro CLI.app/Contents/MacOS/kiro-cli"},
-		ConfigDefault: "~/.kiro"},
-	{ID: "hermes", Display: "Hermes Agent", Bin: "hermes-acp", Supported: true,
-		Locations: []string{"~/.local/bin/hermes-acp"}, ConfigEnv: "HERMES_HOME", ConfigDefault: "~/.hermes"},
-	{ID: "gemini", Display: "Gemini CLI", Bin: "gemini",
-		Locations:     []string{nvmGlob("gemini"), "/opt/homebrew/bin/gemini", "/usr/local/bin/gemini"},
-		ConfigDefault: "~/.gemini", AuthFiles: []string{"oauth_creds.json"}},
-	{ID: "opencode", Display: "OpenCode", Bin: "opencode",
-		Locations:     []string{"~/.opencode/bin/opencode", nvmGlob("opencode"), "/opt/homebrew/bin/opencode"},
-		ConfigDefault: "~/.local/share/opencode", AuthFiles: []string{"auth.json"}},
-	{ID: "cursor-agent", Display: "Cursor CLI", Bin: "cursor-agent",
-		Locations: []string{"~/.local/bin/cursor-agent"}, ConfigDefault: "~/.cursor"},
-	{ID: "copilot", Display: "GitHub Copilot CLI", Bin: "copilot",
-		Locations: []string{nvmGlob("copilot"), "/opt/homebrew/bin/copilot"}, ConfigDefault: "~/.copilot"},
-	{ID: "amp", Display: "Amp", Bin: "amp",
-		Locations: []string{"~/.local/bin/amp", "~/.amp/bin/amp", nvmGlob("amp")}, ConfigDefault: "~/.config/amp"},
-	{ID: "qwen", Display: "Qwen Code", Bin: "qwen", Locations: []string{nvmGlob("qwen")}, ConfigDefault: "~/.qwen"},
-	{ID: "droid", Display: "Factory droid", Bin: "droid", Locations: []string{"~/.local/bin/droid"}, ConfigDefault: "~/.factory"},
-	{ID: "cline", Display: "Cline CLI", Bin: "cline", Locations: []string{nvmGlob("cline")}, ConfigDefault: "~/.cline"},
-	{ID: "crush", Display: "Crush", Bin: "crush", Locations: []string{"/opt/homebrew/bin/crush", "~/go/bin/crush"}, ConfigDefault: "~/.config/crush"},
-	{ID: "aider", Display: "aider", Bin: "aider", Locations: []string{"~/.local/bin/aider"}, ConfigDefault: "~"},
-	{ID: "claude-agent-acp", Display: "Claude Code ACP adapter", Bin: "claude-agent-acp", Locations: []string{nvmGlob("claude-agent-acp")}},
-	{ID: "codex-acp", Display: "Codex ACP adapter", Bin: "codex-acp", Locations: []string{nvmGlob("codex-acp")}},
-}
 
 // install is one concrete binary on disk.
 type install struct {
@@ -153,7 +87,7 @@ func main() {
 	wraps := shellWraps(ctx, shell)
 
 	var results []result
-	for _, h := range catalog {
+	for _, h := range harnesscatalog.All() {
 		r := scan(ctx, h, splitPath(shellPath), splitPath(procPath))
 		if w := wraps[h.Bin]; w != "" {
 			r.ShellWrap = w
@@ -225,7 +159,7 @@ func loginShellPATH(ctx context.Context, shell string) (string, error) {
 // the user's "claude" is not the bare binary.
 func shellWraps(ctx context.Context, shell string) map[string]string {
 	var b strings.Builder
-	for _, h := range catalog {
+	for _, h := range harnesscatalog.All() {
 		fmt.Fprintf(&b, "printf '%s%s\\t'; type %s 2>/dev/null | head -1; ", marker, h.Bin, h.Bin)
 	}
 	out, err := runShell(ctx, shell, []string{"-ic"}, b.String())
@@ -297,8 +231,13 @@ func realpath(p string) string {
 	return p
 }
 
-func scan(ctx context.Context, h harness, shellDirs, procDirs []string) result {
-	r := result{ID: h.ID, Display: h.Display, Supported: h.Supported, AuthNote: h.AuthNote}
+func scan(ctx context.Context, h harnesscatalog.Harness, shellDirs, procDirs []string) result {
+	r := result{ID: h.ID, Display: h.DisplayName, Supported: h.Adapter != ""}
+	for _, a := range h.Auth {
+		if a.Note != "" {
+			r.AuthNote = a.Note
+		}
+	}
 	byReal := map[string]*install{}
 	var order []string
 	add := func(p, source string, onShell, onProc bool) {
@@ -327,10 +266,15 @@ func scan(ctx context.Context, h harness, shellDirs, procDirs []string) result {
 	for _, d := range procDirs {
 		add(filepath.Join(d, h.Bin), "proc-path", contains(shellDirs, d), true)
 	}
-	for _, loc := range h.Locations {
-		matches, _ := filepath.Glob(expand(loc))
-		for _, m := range matches {
-			add(m, "known-location", false, false)
+	for _, loc := range h.ExpandedLocations(nil) {
+		add(loc, "known-location", false, false)
+	}
+	for _, c := range h.Copies {
+		if g, ok := harnesscatalog.Expand(c.Glob, nil); ok {
+			matches, _ := filepath.Glob(g)
+			for _, m := range matches {
+				add(m, "copy:"+c.Role, false, false)
+			}
 		}
 	}
 	if p, err := binlocate.Find(h.Bin); err == nil {
@@ -338,7 +282,9 @@ func scan(ctx context.Context, h harness, shellDirs, procDirs []string) result {
 	}
 	for _, rp := range order {
 		in := byReal[rp]
-		in.Channel = channel(rp)
+		if in.Channel = h.ChannelOf(rp); in.Channel == "" {
+			in.Channel = channel(rp)
+		}
 		in.GUI = isGUIApp(rp)
 		if in.GUI {
 			in.Version = "(desktop app — not exec'd)"
@@ -348,18 +294,20 @@ func scan(ctx context.Context, h harness, shellDirs, procDirs []string) result {
 		r.Installs = append(r.Installs, *in)
 	}
 
-	home := expand(h.ConfigDefault)
-	if h.ConfigEnv != "" && os.Getenv(h.ConfigEnv) != "" {
-		home = os.Getenv(h.ConfigEnv)
-	}
-	if home != "" && h.ConfigDefault != "~" {
+	if home := h.ConfigHome(nil); home != "" {
 		r.ConfigHome = home
 		if info, err := os.Stat(home); err == nil && info.IsDir() {
 			r.ConfigFound = true
 		}
-		for _, a := range h.AuthFiles {
-			if _, err := os.Stat(filepath.Join(home, a)); err == nil {
-				r.AuthFound = append(r.AuthFound, a)
+		for _, a := range h.Auth {
+			p := filepath.Join(home, a.File)
+			if strings.HasPrefix(a.File, "/") || strings.HasPrefix(a.File, "~/") || strings.HasPrefix(a.File, "${") {
+				if ap, ok := harnesscatalog.Expand(a.File, nil); ok {
+					p = ap
+				}
+			}
+			if _, err := os.Stat(p); err == nil {
+				r.AuthFound = append(r.AuthFound, a.File+" ("+a.Means+")")
 			}
 		}
 	}
@@ -494,7 +442,7 @@ func findings(r result) []string {
 	versions := map[string]bool{}
 	cli := 0
 	for _, in := range r.Installs {
-		if !in.GUI {
+		if !in.GUI && !strings.HasPrefix(in.Source, "copy:") {
 			cli++
 			if v := semverRe.FindString(in.Version); v != "" {
 				versions[v] = true
@@ -512,6 +460,10 @@ func findings(r result) []string {
 	for _, in := range r.Installs {
 		if in.OnShell && !in.OnProc {
 			f = append(f, "only reachable via the login shell's PATH: "+in.Path+" (a desktop-launched mads won't see it without shell-PATH capture)")
+		}
+		if strings.HasPrefix(in.Source, "copy:") {
+			f = append(f, "reported, never chosen ("+strings.TrimPrefix(in.Source, "copy:")+"): "+in.Path)
+			continue
 		}
 		if !in.OnShell && !in.OnProc && in.Source == "known-location" && !in.GUI {
 			f = append(f, "off-PATH install only binlocate-style known locations find: "+in.Path)
