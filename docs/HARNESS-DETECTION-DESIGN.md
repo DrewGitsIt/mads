@@ -430,19 +430,83 @@ nothing here makes a network call, so it isn't an update check (spec §14.3).
   and a scratch stack on this device (baseline, then `switched` events
   from a real pin and unpin).
 
-### Open decisions for the next steps
+### Decisions (Drew, 2026-12-02)
 
-- **Compatibility (spec §14.9).** The spec wants a mads-version ↔
-  harness-version mapping with a warning *before* use. Decision 5 says
-  the hand-kept windows in `compat.go` aren't worth maintaining.
-  Candidates:
-  - drop the windows and show versions only;
-  - record evidence: each session start's (harness, version, outcome),
-    then warn when the chosen version has never had a successful session
-    on this device but an earlier one has;
-  - keep windows but make them catalog YAML.
-- **Latest available versions** (needed for the local update experience).
-  Sources differ by install channel: npm registry, GitHub releases,
-  Homebrew, codex's own update cache, the ACP registry for adapters. Spec
-  §14.3 makes checks user-initiated. Open: does opening Settings count, or
-  only an explicit "Check for updates"?
+6. **Compatibility is learned, not maintained (spec §14.9, option b).**
+   - Every session start records (harness, version, outcome) on this
+     device.
+   - Warn when the version mads would run has never started a session
+     here but an earlier one has, worded more strongly if it has failed.
+   - The hand-kept windows in `pkg/preflight/compat.go` are removed.
+7. **Update checks: Settings may check asynchronously; running an update
+   is always explicit.** Opening Settings fetches the latest versions in
+   the background (cached; no blocking). Nothing is ever installed without
+   a click on Update.
+
+## Increment 3: learned compatibility and local updates (design)
+
+### Evidence of what works (decision 6)
+
+- **Recording.** The session runner appends one line per start to
+  `$MADS_HOME/harness-starts.jsonl`: harness, version, ok or failed
+  (with the error), time. A success is the `provider_ready` it already
+  stamps. A failure is a provider Start error, identified the same way.
+  Lines are small, appended (atomic for a local append), and written by
+  whichever session process started.
+- **Judging.** Only the chosen copy of a harness with an adapter is
+  judged.
+  - If this harness has a successful start at some version but none at
+    the chosen version, there's a notice. `version_failing` when the
+    chosen version has failures: "goose 1.58.0 failed to start 2 sessions
+    on this device; 1.57.1 last worked on Dec 1". `version_untried`
+    otherwise: "goose 1.58.0 hasn't started a session on this device yet;
+    1.57.1 has".
+  - No evidence at all (a fresh install) says nothing.
+- **Shown** on the Installed agents card, and as preflight's provider row
+  warning in place of the old compat window.
+
+### Latest versions (decision 7)
+
+- **Sources**, per catalog entry (`updates.latest`), all verified
+  2026-12-02:
+  - npm registry `dist-tags.latest`: claude (`@anthropic-ai/claude-code`),
+    codex (`@openai/codex`);
+  - GitHub releases, highest non-prerelease `vN.N.N` tag: goose
+    (`aaif-goose/goose`), hermes (`NousResearch/hermes-agent`; its canary
+    builds are prereleases);
+  - kiro: no public source found, so "can't check".
+- `GET /harnesses/updates` answers from a one-hour cache and refreshes in
+  the background. The UI calls it when the card mounts: the async check
+  on opening Settings. Anonymous requests that carry nothing about the
+  device.
+
+### Running an update (always explicit)
+
+- **Per install channel** (catalog `updates.channels`): either the copy's
+  own update command, another command, or a manual note. Never per
+  harness:
+  - claude, every channel: `claude update`. It routes package-manager
+    installs through the package manager itself.
+  - codex: `codex update`, which detects its own install method. The
+    ChatGPT app's copy is manual: the app updates it.
+  - goose:
+    - installer copy: `goose update`;
+    - Homebrew: `brew upgrade block-goose-cli`;
+    - Goose Desktop: manual. `goose update` would overwrite an app- or
+      brew-owned binary (research §4).
+  - kiro: installer copy `kiro-cli update`; the app and Homebrew copies
+    are manual or brew.
+  - hermes: `hermes update`, the sibling of `hermes-acp`.
+  - A copy whose channel isn't known: manual ("update it the way you
+    installed it").
+- **Routes:** `POST /harnesses/{id}/update` starts it for the chosen
+  copy, one at a time per harness. `GET /harnesses/{id}/update` reports
+  state and an output tail. The command runs with the user's shell
+  environment and stdin closed, in its own process group, with a
+  10-minute limit and no sudo.
+- **Afterwards:** a rescan, so the change lands as a `harness.changed`
+  `updated` event, and any session still on the old version shows its
+  banner.
+- **The UI** shows "Update to X" only when a command exists. The confirm
+  step names the exact command and how many running sessions use the
+  harness (they keep the old version until restarted).

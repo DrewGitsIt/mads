@@ -44,6 +44,13 @@ func TestProviderRowsFromInventory(t *testing.T) {
 			harnessinv.Harness{Adapter: "goose", Copies: []harnessinv.Copy{{Path: "/x/goose", Chosen: true, VersionError: harnessinv.NoVersionInOutput}}},
 			func(c Check) bool { return c.Healthy && strings.Contains(c.Detail, "could not be parsed") },
 		},
+		"learned: never started a session here": {
+			harnessinv.Harness{Adapter: "goose", Copies: []harnessinv.Copy{{Path: "/x/goose", Chosen: true, Version: "1.58.0"}},
+				Notices: []harnessinv.Notice{{Code: harnessinv.NoticeVersionUntried, Text: "goose 1.58.0 hasn't started a session on this device yet; 1.57.1 has"}}},
+			func(c Check) bool {
+				return !c.Healthy && c.Warning && c.Version == "1.58.0" && strings.Contains(c.FixHint, "1.57.1 has")
+			},
+		},
 		"healthy": {
 			harnessinv.Harness{Adapter: "goose", Copies: []harnessinv.Copy{{Path: "/other/goose", Version: "1.40.0"}, {Path: "/x/goose", Chosen: true, Version: "1.48.0"}}},
 			func(c Check) bool { return c.Healthy && c.Version == "1.48.0" && c.Path == "/x/goose" },

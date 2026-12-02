@@ -589,6 +589,12 @@ func (r *Runner) Start(ctx context.Context) error {
 	spawnedAt := time.Now()
 	provSess, err := p.Start(ctx, opts)
 	if err != nil {
+		// Evidence for learned compatibility (harnessinv, decision 6): this
+		// harness version failed to start. A cancelled start says nothing
+		// about the version.
+		if ctx.Err() == nil {
+			recordHarnessStart(ctx, sess.Provider, false, err)
+		}
 		return fmt.Errorf("runner: start provider session: %w", err)
 	}
 	r.appendProvisioning(ctx, contracts.SessionProvisioningPayload{Step: "agent_starting"})
@@ -641,7 +647,7 @@ func (r *Runner) Start(ctx context.Context) error {
 	// Which binary the agent runs, and its version: the copy binlocate
 	// resolved for this spawn, versioned from the inventory's probe cache
 	// (an exec only for a binary never seen before).
-	if id, ok := harnessinv.NewScanner(harnessinv.Options{MadsHome: harnesspin.Home()}).Identify(ctx, sess.Provider); ok {
+	if id, ok := recordHarnessStart(ctx, sess.Provider, true, nil); ok {
 		ready.HarnessPath, ready.HarnessVersion = id.Path, id.Version
 	}
 	r.appendProvisioning(ctx, ready)
@@ -2409,4 +2415,26 @@ func mustJSON(v any) json.RawMessage {
 		panic(err) // v is always a static map[string]string literal
 	}
 	return raw
+}
+
+// recordHarnessStart identifies the harness binary a start just used (the
+// copy binlocate resolved, versioned from the inventory's probe cache) and
+// appends the start's outcome to the device's evidence log, which
+// harnessinv judges compatibility from (docs/HARNESS-DETECTION-DESIGN.md
+// decision 6). False for a provider outside the harness catalog (fake).
+// Best effort: a failed write is logged.
+func recordHarnessStart(ctx context.Context, provider string, ok bool, startErr error) (harnessinv.Identity, bool) {
+	home := harnesspin.Home()
+	id, found := harnessinv.NewScanner(harnessinv.Options{MadsHome: home}).Identify(ctx, provider)
+	if !found {
+		return id, false
+	}
+	rec := harnessinv.StartRecord{Harness: id.Harness, Version: id.Version, OK: ok}
+	if startErr != nil {
+		rec.Error = startErr.Error()
+	}
+	if err := harnessinv.RecordStart(home, rec); err != nil {
+		log.Printf("runner: record harness start: %v", err)
+	}
+	return id, true
 }

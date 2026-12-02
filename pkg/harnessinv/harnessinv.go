@@ -248,8 +248,20 @@ func (s *Scanner) Scan(ctx context.Context) Inventory {
 	wg.Wait()
 	s.saveCache(seen)
 
+	evidence := LoadEvidence(s.opts.MadsHome)
 	for i := range inv.Harnesses {
-		inv.Harnesses[i].Notices = notices(inv.Harnesses[i])
+		h := &inv.Harnesses[i]
+		h.Notices = notices(*h)
+		if h.Adapter == "" {
+			continue
+		}
+		for _, c := range h.Copies {
+			if c.Chosen {
+				if n, ok := evidence.judge(h.ID, h.DisplayName, c.Version); ok {
+					h.Notices = append(h.Notices, n)
+				}
+			}
+		}
 	}
 	return inv
 }

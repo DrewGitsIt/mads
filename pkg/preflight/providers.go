@@ -91,11 +91,6 @@ func checkProviderBinary(ctx context.Context, name string, spec providerBinary) 
 	if !ok {
 		return Check{Name: checkName, Healthy: true, Detail: "found at " + path + "; version could not be parsed from output"}
 	}
-	if compat, known := compatMatrix[name]; known {
-		if ok, unproven, guidance := compat.evaluate(version); !ok {
-			return Check{Name: checkName, Healthy: false, Warning: unproven, Detail: name + " v" + version + " detected", FixHint: guidance, Version: version}
-		}
-	}
 	return Check{Name: checkName, Healthy: true, Detail: name + " v" + version, Version: version}
 }
 
@@ -170,9 +165,11 @@ func checkFromInventory(name string, spec providerBinary, inv harnessinv.Invento
 		return Check{Name: checkName, Healthy: false, Detail: "found at " + path + " but version check failed: " + chosen.VersionError, FixHint: spec.InstallHint, Path: path}
 	}
 	version := chosen.Version
-	if compat, known := compatMatrix[name]; known {
-		if ok, unproven, guidance := compat.evaluate(version); !ok {
-			return Check{Name: checkName, Healthy: false, Warning: unproven, Detail: name + " v" + version + " detected", FixHint: guidance, Version: version, Path: path}
+	// Learned compatibility (decision 6): a version that has never started a
+	// session on this device, when an earlier one has, is a caution.
+	for _, n := range h.Notices {
+		if n.Code == harnessinv.NoticeVersionUntried || n.Code == harnessinv.NoticeVersionFailing {
+			return Check{Name: checkName, Healthy: false, Warning: true, Detail: name + " v" + version + " detected", FixHint: n.Text, Version: version, Path: path}
 		}
 	}
 	return Check{Name: checkName, Healthy: true, Detail: name + " v" + version, Version: version, Path: path}
