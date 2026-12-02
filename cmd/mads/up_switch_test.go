@@ -224,7 +224,7 @@ func switchEnv(t *testing.T) (home string, env []string, dataAddr, routerAddr st
 	home = t.TempDir()
 	dataAddr, routerAddr = freeAddr(t), freeAddr(t)
 	env = []string{"MADS_DATA_ADDR=" + dataAddr, "MADS_ROUTER_ADDR=" + routerAddr,
-		"MADS_APP_LOG_DIR=" + t.TempDir(), "MADS_DATA_DIR=" + home}
+		"MADS_APP_LOG_DIR=" + t.TempDir()}
 	return
 }
 

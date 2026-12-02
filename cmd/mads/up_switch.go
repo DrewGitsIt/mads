@@ -289,7 +289,9 @@ func (u *upRun) doSwitch(ctx context.Context, req upctl.Request) error {
 		return bringBack("could not stop the running services: %v", err)
 	}
 
-	backup, err := backupDatabase(u.home, upDataDir(), u.name, to, time.Now())
+	// The Data Service keeps mads.db in the mads home (aa9e150f), the same
+	// MADS_HOME this mads up passes it.
+	backup, err := backupDatabase(u.home, u.home, u.name, to, time.Now())
 	if err != nil {
 		// Decision 9 relies on the backup: no backup, no switch.
 		return bringBack("database backup failed: %v", err)
@@ -391,18 +393,6 @@ func schemaChange(before, added string) (from, to int, ok bool) {
 	from, _ = strconv.Atoi(all[len(all)-1][1])
 	to, _ = strconv.Atoi(first[1])
 	return from, to, true
-}
-
-// upDataDir is where the Data Service keeps its database: its own default
-// (MADS_DATA_DIR, else ~/.mads), which is not always $MADS_HOME.
-func upDataDir() string {
-	if d := os.Getenv("MADS_DATA_DIR"); d != "" {
-		return d
-	}
-	if h, err := os.UserHomeDir(); err == nil {
-		return filepath.Join(h, ".mads")
-	}
-	return ".mads"
 }
 
 const backupStamp = "20060102T150405Z"

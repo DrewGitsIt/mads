@@ -231,13 +231,12 @@ type upProc struct {
 }
 
 // upTestEnv is the environment for every mads up a test starts: the
-// services it runs must never reach the user's own state. MADS_HOME alone
-// isn't enough: the Data Service's database defaults to ~/.mads/mads.db
-// (MADS_DATA_DIR), and a test Router pointed at the real database runs its
-// boot sweep on the user's live sessions and its Mesh Service probes their
-// paired devices. HOME goes too, so no other default lands in ~.
+// services it runs must never reach the user's own state. A test Router on
+// the real database runs its boot sweep on the user's live sessions, and its
+// Mesh Service probes their paired devices (2026-12-02). mads.db follows
+// MADS_HOME now; HOME goes too, so no other default lands in ~.
 func upTestEnv(home string, env []string) []string {
-	return append(os.Environ(), append([]string{"MADS_HOME=" + home, "MADS_DATA_DIR=" + home, "HOME=" + home}, env...)...)
+	return append(os.Environ(), append([]string{"MADS_HOME=" + home, "HOME=" + home}, env...)...)
 }
 
 func startUp(t *testing.T, home string, env []string, args ...string) *upProc {
@@ -325,7 +324,7 @@ func TestUpLifecycle(t *testing.T) {
 	instDir, _ = filepath.EvalSymlinks(instDir)
 	dataAddr, routerAddr := freeAddr(t), freeAddr(t)
 	logs := t.TempDir()
-	env := []string{"MADS_DATA_ADDR=" + dataAddr, "MADS_ROUTER_ADDR=" + routerAddr, "MADS_APP_LOG_DIR=" + logs, "MADS_DATA_DIR=" + home}
+	env := []string{"MADS_DATA_ADDR=" + dataAddr, "MADS_ROUTER_ADDR=" + routerAddr, "MADS_APP_LOG_DIR=" + logs}
 
 	p := startUp(t, home, env, "--exit-on-stdin-close")
 	if got, want := p.waitReady(t), "mads up: ready http://"+routerAddr; got != want {

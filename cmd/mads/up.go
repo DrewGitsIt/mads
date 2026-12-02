@@ -73,8 +73,7 @@ Environment:
   MADS_DATA_ADDR    Data Service address (default localhost:17374).
   MADS_ROUTER_ADDR  Router address (default localhost:17373).
   MADS_APP_LOG_DIR  Where the service logs go (default $MADS_HOME/logs).
-  MADS_DATA_DIR     Where the Data Service keeps mads.db (default ~/.mads);
-                    the switch backs it up from there.
+                    mads.db lives in MADS_HOME; a switch backs it up first.
 `
 
 const (
