@@ -230,8 +230,10 @@ func switchEnv(t *testing.T) (home string, env []string, dataAddr, routerAddr st
 
 // TestUpSwitch: a request in mode now switches versions in place: same
 // pid, current and previous moved, database backed up, new services.
-// A when_idle request against a Router with no /update/status (this
-// build has none yet) must wait, not switch.
+// A when_idle request switches once the Router's /update/status says
+// nothing is working (here: no sessions at all). The not-idle paths,
+// including a Router that can't say, are covered against a fake status
+// server in the unit tests.
 func TestUpSwitch(t *testing.T) {
 	home, env, dataAddr, routerAddr := switchEnv(t)
 	buildInstall(t, home, "v0.0.1-a")
@@ -247,23 +249,6 @@ func TestUpSwitch(t *testing.T) {
 		t.Fatalf("state at start: %+v", s)
 	}
 
-	// when_idle: the Router can't say, so it is not idle.
-	if err := upctl.WriteRequest(home, upctl.Request{Name: b, Mode: upctl.ModeWhenIdle}); err != nil {
-		t.Fatal(err)
-	}
-	s = waitState(t, home, func(s *upctl.State) bool { return s.Switch != nil && s.Switch.Phase == upctl.PhaseWaitingIdle })
-	if s.Switch.To != b || !strings.Contains(s.Switch.Detail, "can't say whether it is busy") || s.Switch.Busy != nil {
-		t.Errorf("waiting state: %+v", s.Switch)
-	}
-	if cur, _ := st.Current(); cur.Name != a.Name {
-		t.Fatalf("switched blind to %s", cur.Name)
-	}
-	// Later: the Router deletes the request.
-	if err := upctl.ClearRequest(home); err != nil {
-		t.Fatal(err)
-	}
-	waitState(t, home, func(s *upctl.State) bool { return s.Switch == nil })
-
 	// A request for something that can't work is refused and cleared.
 	if err := upctl.WriteRequest(home, upctl.Request{Name: "v9", Mode: upctl.ModeNow}); err != nil {
 		t.Fatal(err)
@@ -276,8 +261,8 @@ func TestUpSwitch(t *testing.T) {
 		t.Errorf("request not cleared: %+v", r)
 	}
 
-	// Now.
-	if err := upctl.WriteRequest(home, upctl.Request{Name: b, Mode: upctl.ModeNow}); err != nil {
+	// When idle, and nothing is working.
+	if err := upctl.WriteRequest(home, upctl.Request{Name: b, Mode: upctl.ModeWhenIdle}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := p.waitReady(t), "mads up: ready http://"+routerAddr; got != want {
