@@ -22,7 +22,7 @@ cd "$ROOT"
 PLATFORMS="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64"
 # The programs a release ships (scripts/releasegate/devtools_test.go reads
 # this line too).
-RELEASE_PKGS="cmd/mads services/data services/router services/session services/pipeline"
+RELEASE_PKGS="cmd/mads services/data services/router services/session services/pipeline services/mesh"
 # Package trees no release program may link (dev-only: the perf harness's
 # tools, its seeder, the UI's e2e suites). Keep in step with devOnlyTrees
 # in scripts/releasegate/devtools_test.go.
@@ -75,10 +75,9 @@ check_no_perf_strings() {
 }
 
 # Dev-only code must never reach a release: no release program's dependency
-# graph (as released: no build tags) may contain a dev-only package. Plus
-# services/mesh, which `make build` builds too.
+# graph (as released: no build tags) may contain a dev-only package.
 check_no_dev_deps() {
-    for pkg in $RELEASE_PKGS services/mesh; do
+    for pkg in $RELEASE_PKGS; do
         deps="$(go list -deps -f '{{.ImportPath}}' "./$pkg")" || die "go list -deps ./$pkg failed"
         bad="$(printf '%s\n' "$deps" | grep -E "$DEV_ONLY_PKGS" || true)"
         if [ -n "$bad" ]; then

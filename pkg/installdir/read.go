@@ -96,3 +96,9 @@ func runningExecutables() ([]string, error) {
 	}
 	return out, nil
 }
+
+// Describe is the VERSION.json content (less the install time) for the
+// programs in bin, read from their build info. Release tooling
+// (tools/release) writes VERSION.json with it, so the file in a tarball
+// is what `mads versions install` would compute itself.
+func Describe(bin string) (Info, error) { return buildInfo(bin) }

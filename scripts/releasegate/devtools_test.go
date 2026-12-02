@@ -29,10 +29,6 @@ var devOnlyTrees = []string{
 	module + "/ui/e2e",
 }
 
-// extraPrograms are built by `make build` but not by the release gate's
-// matrix; checked anyway, so nothing built from this repo links dev code.
-var extraPrograms = []string{"services/mesh"}
-
 func devOnly(pkg string) bool {
 	for _, tree := range devOnlyTrees {
 		if pkg == tree || strings.HasPrefix(pkg, tree+"/") {
@@ -54,7 +50,7 @@ func releasePrograms(t *testing.T, root string) []string {
 	if m == nil {
 		t.Fatal(`scripts/release-gate.sh has no RELEASE_PKGS="..." line`)
 	}
-	return append(strings.Fields(string(m[1])), extraPrograms...)
+	return strings.Fields(string(m[1]))
 }
 
 func TestDevOnlyMatcher(t *testing.T) {
@@ -153,6 +149,12 @@ func TestPerfCodeIsTagged(t *testing.T) {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(p string, d os.DirEntry, err error) error {
 			if err != nil {
 				return err
+			}
+			// tools/release is the release pipeline's own helper: it is
+			// never linked into a release program (the test above), but
+			// it is not perf code and runs untagged in `go test ./...`.
+			if d.IsDir() && p == filepath.Join(root, "tools", "release") {
+				return filepath.SkipDir
 			}
 			if !d.IsDir() && strings.HasSuffix(p, ".go") {
 				files = append(files, p)

@@ -11,6 +11,7 @@ endif
 GO_LDFLAGS   := -X github.com/drewkidwell/mads/pkg/buildinfo.version=$(MADS_VERSION)
 
 .PHONY: build test lint check tidy ui-deps app e2e-smoke ui-smoke ui-perf perf-tools-test release-gate check-migrations
+.PHONY: release-dry-run
 .PHONY: services ui mads data router session pipeline mesh install-local
 
 build: ui-deps
@@ -196,6 +197,23 @@ perf-tools-test:
 release-gate:
 	sh scripts/release-gate.sh
 	go test -tags release_gate -count=1 -v ./scripts/releasegate/...
+
+# Everything a release does short of publishing, with a throwaway key: build
+# the tarballs and manifest, sign, verify, then show that one flipped byte in
+# the manifest fails verification. Needs ui/node_modules (make ui-deps) and a
+# clean tree. The gate is skipped (it is its own target and CI job).
+release-dry-run:
+	@set -eu; \
+	d="$$(mktemp -d)"; trap 'rm -rf "$$d"' EXIT; \
+	openssl genpkey -algorithm ed25519 -out "$$d/key.pem" 2>/dev/null; \
+	openssl pkey -in "$$d/key.pem" -pubout -out "$$d/pub.pem"; \
+	MADS_RELEASE_ALLOW_UNTAGGED=1 sh scripts/build-release.sh --skip-gate -o "$$d/out"; \
+	MADS_RELEASE_SIGNING_KEY_FILE="$$d/key.pem" MADS_RELEASE_PUBLIC_KEYS="$$d/pub.pem" sh scripts/sign-release.sh "$$d/out"; \
+	cp "$$d/out/manifest.json" "$$d/tampered.json"; \
+	printf 'X' | dd of="$$d/tampered.json" bs=1 seek=10 conv=notrunc 2>/dev/null; \
+	if go run ./tools/release verify -keys "$$d/pub.pem" "$$d/tampered.json" "$$d/out/manifest.json.sig"; then \
+		echo "release-dry-run: a tampered manifest VERIFIED" >&2; exit 1; \
+	else echo "release-dry-run: tampered manifest correctly rejected"; fi
 
 # Data-store migrations must number above latest main's and never share a
 # version — see scripts/check-migrations.sh.

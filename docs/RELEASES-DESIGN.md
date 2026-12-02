@@ -1,7 +1,8 @@
 # Releases, version stamping, self-update and version checks across the mesh
 
-**Status:** R0 (CI green, 891f4da3) and R1 (version stamping and reporting)
-built; the rest is the agreed design.
+**Status:** R0 (CI green, 891f4da3), R1 (version stamping and reporting),
+R2a (the Go release pipeline: tarballs, manifest, signing, workflow) and R3a
+(install layout) built; the rest is the agreed design.
 **Date:** 2026-12-01.
 **Driver:** Drew.
 **Builds on:** `docs/REBUILD-SPEC.md` §14 (installation and updates),
@@ -343,6 +344,51 @@ Pushing a `v*` tag runs one workflow:
 | Bad | A second build definition alongside the Makefile. Taking in prebuilt binaries (`prebuilt`) needs Pro. Electron stays a separate step either way. | Reinvents archiving and uploading. |
 
 Either way, electron-builder is a separate step, and one tag drives both.
+
+#### As built (R2a)
+
+The Go services layer only. Not built: electron-builder (R2b), macOS signing
+and notarization (R2c), the signing key itself.
+
+- **`scripts/build-release.sh [-o OUTDIR] [--skip-gate] [--notes FILE]`**
+  stamps the version from `scripts/version.sh`, refuses a `-dirty` one, and
+  refuses anything but an exact tag unless `MADS_RELEASE_ALLOW_UNTAGGED=1`.
+  It runs the gate, runs `vite build` (not `npm run build`, which also
+  type-checks and compiles the Electron shell), cross-builds the six
+  programs (`RELEASE_PKGS`, which now includes `services/mesh`) for
+  linux/darwin x amd64/arm64 with `CGO_ENABLED=0`, and writes
+  `mads-services_<v>_<os>_<arch>.tar.gz` (`bin/`, `ui/`, `VERSION.json`),
+  `manifest.json` and `SHA256SUMS`. Tarballs are deterministic (sorted
+  entries, root owner, the commit time as mtime).
+- **No `-trimpath`.** With it Go leaves `-ldflags` out of the binary's build
+  info, and `installdir` reads each program's version from there, so every
+  program would read as `unstamped`. `versionjson -expect` fails the build if
+  any program's version isn't the release's.
+- **`tools/release`** (dev-only tree, never linked by a release program):
+  `versionjson` (`installdir.Describe`, without `installed_at`), `pack`,
+  `manifest` and `verify`. `mesh_api` in the manifest is read from the mesh
+  server's `MeshAPI` constant; `shell_api` is 1 until the shell contract
+  exists.
+- **`pkg/update`** gains `Manifest`/`Artifact` (the old single-binary feed
+  type is now `FeedManifest`), `Verify` (raw Ed25519 over the exact manifest
+  bytes; JSON is parsed only after the signature checks; no trusted keys
+  fails closed), `ParsePublicKeys`, `TrustedKeys` (every `keys/*.pem`,
+  embedded) and `CheckNotOlder` (refuses an older manifest unless rollback is
+  allowed, and refuses to update from or to a dirty or unstamped version).
+  `pkg/update/keys/` holds no key yet: until one is added `Verify` refuses
+  everything, and `sign-release.sh` fails its own check.
+- **`scripts/sign-release.sh OUTDIR`** signs with `openssl pkeyutl -sign
+  -rawin` using `MADS_RELEASE_SIGNING_KEY` (base64 of the PEM) or
+  `MADS_RELEASE_SIGNING_KEY_FILE`, from a 0700 temp dir removed on exit, then
+  verifies with `tools/release verify` against `MADS_RELEASE_PUBLIC_KEYS` or
+  the embedded keys, and deletes the signature if that fails.
+- **`.github/workflows/release.yml`**: a `v*` tag runs `build` (gate, build,
+  upload) then `sign-publish` (environment `release`: sign, attest
+  provenance, `gh release create --draft --verify-tag`). A manual run is a
+  dry run: throwaway key, no attestation, no release. Unrun until a tag or a
+  dispatch exists.
+- **`make release-dry-run`** does the build, signs with a throwaway key,
+  verifies, and shows that a manifest with a changed byte is rejected.
 
 ### R3: installer and dev-layout adoption
 

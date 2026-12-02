@@ -1,0 +1,96 @@
+# Release pipeline (docs/RELEASES-DESIGN.md, R2a): a v* tag builds the
+# services tarballs and the manifest unsigned, then a second job in the
+# protected `release` environment signs it, attests provenance and opens a
+# draft GitHub Release. Run by hand (workflow_dispatch) it is a dry run: it
+# signs with a throwaway key, skips the attestation and publishes nothing.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # version.sh reads `git describe`, which needs the tags.
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: npm --prefix ui ci
+      - name: Release notes
+        run: |
+          prev="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "${GITHUB_SHA}^" 2>/dev/null || true)"
+          git log --no-merges -n 200 --pretty='- %s' ${prev:+"$prev..$GITHUB_SHA"} > "$RUNNER_TEMP/notes.md"
+      - name: Build (the gate runs first)
+        env:
+          # A manual run is not on a tag; a tag push must be.
+          MADS_RELEASE_ALLOW_UNTAGGED: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+        run: sh scripts/build-release.sh -o "$RUNNER_TEMP/release" --notes "$RUNNER_TEMP/notes.md"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+
+  sign-publish:
+    needs: build
+    runs-on: ubuntu-latest
+    # The signing key is a secret of this environment, which can require
+    # approval before the job starts.
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: out
+
+      - name: Sign
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          MADS_RELEASE_SIGNING_KEY: ${{ secrets.MADS_RELEASE_SIGNING_KEY }}
+        run: sh scripts/sign-release.sh out
+
+      # Dry run: prove the signing path with a key made here and thrown away.
+      - name: Sign with a throwaway key (dry run)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          openssl genpkey -algorithm ed25519 -out "$RUNNER_TEMP/dry.key"
+          openssl pkey -in "$RUNNER_TEMP/dry.key" -pubout -out "$RUNNER_TEMP/dry.pub"
+          MADS_RELEASE_SIGNING_KEY_FILE="$RUNNER_TEMP/dry.key" MADS_RELEASE_PUBLIC_KEYS="$RUNNER_TEMP/dry.pub" sh scripts/sign-release.sh out
+          rm -f "$RUNNER_TEMP/dry.key"
+
+      - name: Attest build provenance
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            out/mads-services_*.tar.gz
+            out/manifest.json
+            out/manifest.json.sig
+            out/SHA256SUMS
+
+      # A draft until someone has looked at it; --verify-tag refuses a tag
+      # that isn't on the remote.
+      - name: Draft the release
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes \
+            out/mads-services_*.tar.gz out/manifest.json out/manifest.json.sig out/SHA256SUMS

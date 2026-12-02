@@ -12,9 +12,11 @@ type PlatformArtifact struct {
 	SHA256 string `json:"sha256"`
 }
 
-// Manifest is the feed's response shape. Notes is release-notes markdown/
-// plaintext, shown verbatim in Settings.
-type Manifest struct {
+// FeedManifest is the response shape of the legacy single-binary feed
+// (Check, Apply). The signed release manifest is Manifest, in release.go.
+//
+// Notes is release-notes markdown/plaintext, shown verbatim in Settings.
+type FeedManifest struct {
 	Version   string                      `json:"version"`
 	Notes     string                      `json:"notes"`
 	Platforms map[string]PlatformArtifact `json:"platforms"`
