@@ -1,0 +1,306 @@
+# Harness detection — design (agreed 2026-12-01)
+
+First increment of the Provider story: **how mads knows which agent
+harnesses are on a device, and that the one it drives is the one the user
+actually uses.** Version tracking, the local update experience and the
+remote (mesh) update experience build on the inventory defined here; they
+are previewed at the end and designed next.
+
+Evidence base:
+- `docs/research/harness-install-landscape.md`: install channels, paths,
+  version output, config/auth homes and self-update mechanisms for 15
+  harnesses, every fact marked sourced, inferred or observed locally.
+- `tools/harnessscan` (spike): lists every copy of every catalog harness on
+  this device. It compares the copy the user's login shell runs with the
+  copy `pkg/binlocate` picks, under both a terminal environment and a
+  desktop-launch one (`env -i HOME=… PATH=/usr/bin:/bin…`).
+
+Boundary: the "Mesh sync and updates" session owns mads's *own* version,
+`pkg/buildinfo`, `/version`, `/mesh/hello` and the install layout
+(`docs/RELEASES-DESIGN.md`). This design owns harnesses. Where it touches
+`/mesh/hello`, the change is proposed to that session, not made unilaterally.
+
+## The user story
+
+> I have ChatGPT (or Claude Code, or goose…) installed and signed in. I
+> install mads. mads drives *that* agent, the same copy, version, settings
+> and sign-in I use, with no extra setup. mads also shows me every other
+> agent on this machine, including ones it can't drive yet.
+
+"Matches the user's experience" means four things line up between what
+mads spawns and what the user runs:
+
+| Axis | What must match | How it goes wrong today |
+|---|---|---|
+| Binary | the same file the user's terminal or app runs | mads's PATH differs from the login shell's; several copies exist |
+| Version | follows from the binary | stale CLI on PATH while the app's bundled copy auto-updates |
+| Config home | `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GOOSE_CONFIG_DIR`, `HERMES_HOME`… | relocation vars set in the shell rc, not in mads's env |
+| Sign-in | the auth that home holds | Claude Desktop's bundled claude has a separate sign-in from the CLI |
+
+## What the spike found (this machine, 2026-12-01)
+
+Desktop-launch environment, before the quick wins:
+
+1. **Claude Code not found at all.** `~/.local/bin` isn't on a
+   GUI-launched PATH, and binlocate had no fallback for `claude`.
+2. **goose resolved to the Goose Desktop Electron app.** The Goose Desktop
+   deb installs `/usr/bin/goose → /usr/lib/goose/Goose`. Running it opens
+   a window. The Desktop app's real CLI, `/usr/lib/goose/resources/bin/goose`
+   1.57.1, was in no known location.
+3. **npm/nvm installs can be found but not run.** `#!/usr/bin/env node`
+   needs `node` on the *spawn* PATH, not just a resolved binary path.
+
+In any environment:
+
+4. **Several copies of one harness is the normal case.**
+   - claude: 2.1.322 (native installer) and 2.1.215 (Claude Desktop's
+     bundled copy, separate sign-in).
+   - codex: 0.172.0 (standalone install) and 0.173.0 (app-server daemon
+     copy, which updated itself *during the spike session*).
+   - goose: 1.45.0 (old CLI install, below mads's compat floor) and 1.57.1
+     (Desktop's bundled CLI).
+5. **The user's shell wraps the name:** `alias claude='claude
+   --dangerously-skip-permissions'`. mads must not adopt alias flags,
+   since trust is mads's own axis, but should show them.
+6. **Config homes exist without binaries** (OpenCode, Copilot): uninstalled,
+   or installed where the catalog doesn't look.
+
+ChatGPT specifically (research §ChatGPT): Codex.app was renamed ChatGPT
+(bundle id `com.openai.codex`). The app, CLI and IDE extension share
+sign-in in `$CODEX_HOME` (default `~/.codex`), so **a user signed into the
+ChatGPT app is already signed in for `codex app-server`**. The exceptions
+are a custom `CODEX_HOME`, or `cli_auth_credentials_store=keyring`, whose
+keyring account is hashed from the CODEX_HOME path (inferred). The app
+bundles the CLI at `Contents/Resources/codex-cli/bin/codex` (builds since
+~Sept 2026) and updates it itself (Sparkle; Store/MSIX on Windows).
+
+## Quick wins (landed with this draft, `pkg/binlocate`)
+
+- codex: the current ChatGPT.app path (`codex-cli/bin/codex`) and the
+  `Codex.app` name; the app-server daemon's copy; Homebrew cask paths.
+  `{CODEX_HOME}` in a location means `$CODEX_HOME`, else `~/.codex`.
+- claude: the native installer's `~/.local/bin/claude`, the legacy
+  `~/.claude/local/claude`, Homebrew. Claude Desktop's copy deliberately
+  excluded (separate sign-in).
+- goose: the Linux Desktop package's bundled CLI, `~/.local/bin`, Homebrew.
+- kiro-cli: its installer's `~/.local/bin`.
+- **Never exec a desktop app.** `Find` walks PATH itself and skips Electron
+  executables. On Linux these sit next to `chrome-sandbox` or
+  `resources/app.asar`; on macOS they are `X.app/Contents/MacOS/*` beside
+  an `Electron Framework.framework`. Native CLIs packaged as an `.app`
+  (codex's `CodexCLI.app`) stay eligible. When a desktop app is the only
+  hit, `Find` returns a `DesktopAppError`, and `Resolve` returns a path
+  that can't exist and says why, so exec fails instead of opening a window.
+
+These fix the "not found" and "GUI app" bugs. They don't fix "mads picks a
+different copy than the shell". Under a desktop launch, goose now resolves
+to Desktop's 1.57.1 while the terminal runs 1.45.0. Fixing that needs the
+design below.
+
+## Design
+
+### D1. Capture the user's environment, once, off the hot path
+
+On router start, and on demand (Settings "Rescan"), run the user's login
+shell non-interactively, the same technique VS Code uses:
+
+```
+$SHELL -ilc 'printf "\n<marker>%s<marker>\n" "$PATH"; env -0'   # stdin /dev/null, own pgid, 10 s timeout
+```
+
+- **Shell:** `$SHELL`, else the passwd entry, since a GUI launch can leave
+  `$SHELL` unset.
+- **What is kept:** `PATH` plus an allowlist of harness-relevant variables
+  that the catalog declares (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`,
+  `GOOSE_*`, `HERMES_HOME`, `NVM_BIN`, `XDG_*_HOME`, …). The full
+  environment is never adopted wholesale: rc files export secrets and
+  junk, and the isolated-env rules in `pkg/agentenv` still govern spawns.
+- **Cache:** `$MADS_HOME/shellenv.json`, with the shell, the time and a
+  hash of the rc files' mtimes. It is re-captured when that hash changes
+  or on Rescan.
+- **Use 1, finding:** `binlocate` searches the captured PATH *before* the
+  process's own PATH. With `$MADS_AGENT_BIN_DIR` set, capture is skipped
+  entirely, so hermetic tests stay hermetic.
+- **Use 2, spawning:** the adapter's child env gets the captured PATH
+  (fixes the `env node` shebang) and the captured relocation vars (fixes
+  config-home drift). This lives in `pkg/agentenv`, the one place that
+  builds child envs.
+- **Failure:** fall back to process PATH + known locations (today's
+  behaviour) and show a warning row ("couldn't read your shell's PATH —
+  using defaults").
+
+This must not depend on how `mads up` launches the services. launchd,
+systemd and `.desktop` launchers all give minimal PATHs, and the
+supervisor belongs to the releases session.
+
+### D2. A harness catalog, including harnesses mads can't drive
+
+One entry per known harness, embedded in the binary. Fields come from the
+research tables:
+
+```yaml
+id: codex
+display_name: Codex (ChatGPT)
+registry_id: codex-acp        # ACP registry link, for latest-version + ACP launch data
+supported_by: codexcli        # adapter package, or empty = detect-only
+bins: [codex]
+locations:                    # tried after shell PATH and process PATH, in order
+  - ~/.local/bin/codex
+  - "{CODEX_HOME}/packages/standalone/current/bin/codex"
+  - /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex
+  - …
+copies:                       # copies to *report* but never pick by default
+  - { glob: "{CODEX_HOME}/packages/app-server-daemon/releases/*/bin/codex", role: daemon }
+version:
+  args: [--version]           # or file: codex-package.json — no exec needed
+  parse: semverish
+config:
+  env: CODEX_HOME
+  default: ~/.codex
+auth:                         # file-only probes; never a network call
+  - { file: auth.json, means: signed_in }
+channels:                     # realpath pattern → install channel (drives updates later)
+  - { match: "/packages/standalone/", channel: codex-standalone }
+  - { match: "ChatGPT.app/", channel: chatgpt-app }
+  - { match: "/node_modules/@openai/codex/", channel: npm }
+  - { match: "/Caskroom/codex/", channel: homebrew-cask }
+```
+
+- This is the `detect:` half of the descriptor in
+  `docs/DECLARATIVE-PROVIDERS-DESIGN.md`, landed first. When `providers/load`
+  is built, these fields move into the descriptor unchanged.
+  `knownProviderBinaries` (preflight) and `knownLocations` (binlocate)
+  are folded into the catalog, giving one source of truth.
+- **Detect-only entries** (Gemini CLI, OpenCode, Cursor, Copilot, Amp,
+  Qwen, droid, Cline, Crush, aider, the ACP adapters) are what lets mads
+  show "every other harness on this device".
+- **The ACP registry cannot seed this catalog.** It has no binary names,
+  paths, version commands or config homes. It is linked by `registry_id`
+  only, for latest-version and ACP launch data.
+
+### D3. The inventory: every copy, then one choice
+
+For each catalog entry, `pkg/harnessinv` (spike: `tools/harnessscan`):
+
+1. **Collect** candidates from the captured shell PATH, the process PATH,
+   `locations` and `copies`, all deduped by realpath.
+2. **Classify** each copy:
+   - channel, from the realpath patterns;
+   - desktop-app guard (binlocate's `isDesktopApp`);
+   - fingerprint: realpath + size + mtime.
+3. **Version** each non-GUI copy whose fingerprint changed since the last
+   scan. The probe is the catalog's command, run with a timeout and in its
+   own process group, or a file read where the catalog says so. Hermes
+   keeps its `hermesinstall` readiness gate, and `hermes --version` is
+   never run.
+4. **Config/auth:** resolve the config home with the captured env, then
+   check that it exists and which auth markers are present.
+   - Files only, so mads never phones home.
+   - macOS keychain items are checked by existence only
+     (`security find-generic-password -s <service>` without `-w`, which
+     doesn't prompt). The item names are unverified per the research.
+5. **Shell wraps:** record any alias or function in front of the name (one
+   `$SHELL -ic 'type …'` per scan), for display only.
+6. **Choose the primary copy** (decision 1: the copy mads can talk to):
+   - a per-device user **pin**, if set and still present;
+   - else the first *drivable* non-GUI hit on the **captured shell PATH**,
+     which is what the user's terminal runs (drivable = not below the
+     compat floor);
+   - else the first drivable non-GUI `location`, which covers app-bundled
+     CLIs (ChatGPT-only and Goose-Desktop-only users);
+   - else the first copy at all, shown with its compat failure;
+   - `copies` (Claude Desktop's claude, codex's daemon) are never chosen
+     automatically.
+7. **Flag ambiguity:** more than one non-GUI copy with *different*
+   versions produces a notice, not an error. For example: "Your terminal's
+   goose is 1.45.0, Goose Desktop's is 1.57.1. mads uses the terminal's ·
+   Use Desktop's".
+
+`binlocate.Find` becomes a thin read of the inventory's primary choice,
+keeping its `$MADS_AGENT_BIN_DIR` contract. Preflight rows are generated
+from inventory entries. The compat window check stays as is, against the
+primary copy's version.
+
+### D4. Surfaces
+
+- **Preflight, the wizard and Settings → Providers** show, per harness:
+  the primary copy (path, version, install channel, signed-in state), the
+  other copies behind a disclosure, the ambiguity notice with a pin
+  control, and any shell-wrap note.
+- **A "Detected on this device" section** lists detect-only harnesses with
+  their versions, and links to "attach via ACP" where the declarative
+  providers work makes that possible.
+- **API:** `GET /harnesses` (the inventory, which needs no new data store:
+  in memory plus a cache file) and `POST /harnesses/rescan`. Pins are
+  stored per device in the Data Service, keyed by device id + harness id.
+- **Mesh:** each device's inventory summary (id, version, channel,
+  signed-in, compat state) is what remote views and remote updates need.
+  The proposal is a `harnesses` field on `/mesh/hello`, or a separate
+  `/mesh/harnesses` if the releases session prefers to keep hello small.
+  Their call.
+
+## Preview: versions and updates (next increments)
+
+The inventory provides what those need:
+
+- **Change detection:** the fingerprint changes when a self-updater swaps
+  the binary. Codex's daemon does this hourly; claude, goose, gemini,
+  OpenCode, Copilot and Kiro update in place. A cheap stat on a timer, or
+  before a session spawn, catches it without re-running `--version` each
+  time.
+- **Running sessions vs. installed copy:** a session keeps the binary it
+  was spawned with. Recording the spawned copy's fingerprint on the
+  session lets the UI say "this session runs codex 0.172.0; 0.173.0 is now
+  installed" and offer a restart.
+- **Update ownership follows the install channel.**
+  - Self-updating channels (claude native, codex standalone and daemon,
+    the ChatGPT app, Goose Desktop): mads observes and reports; it may
+    trigger the harness's own `update` command but never overwrites files.
+  - Package-manager channels (npm, brew, apt): mads runs the documented
+    package-manager command with the user's consent.
+  - The research flags that goose's self-updater overwrites
+    Homebrew-owned and app-owned binaries, so mads must not cause that.
+- **Compat gating:** `pkg/preflight/compat.go` windows become per catalog
+  entry, and later per mads version (releases session). An update that
+  would leave the proven window gets a warning before it runs, not after.
+- **Remote:** a harness update on another device reuses the sign-in-
+  anywhere host-runner pattern at admin level, as the releases session
+  proposed for mads's own updates (their R6). One pattern, not two.
+
+## Decisions (Drew, 2026-12-01)
+
+1. **The choice follows what mads can talk to, not which app the user
+   opens.** mads drives a CLI, never a desktop app. When the user's
+   terminal CLI is drivable, it is the primary copy and the desktop app
+   doesn't matter. A desktop app's bundled CLI is chosen only when no
+   terminal copy is drivable: none exists, or it sits below the compat
+   floor (a known incompatibility). Above the proven ceiling is
+   "unproven", not undrivable, so it doesn't change the choice. D3.6 reads:
+   pin → first *drivable* shell-PATH copy → first drivable `location` →
+   first copy at all (reported with its compat failure). For goose here,
+   the terminal's 1.45.0 is below the 1.46 floor, so Desktop's 1.57.1 is
+   chosen and flagged unproven.
+2. **Shell environment capture is silent** (D1), with a Settings line
+   naming where PATH came from.
+3. **The catalog is embedded YAML** (D2), detection fields only, validated
+   at load.
+4. **Windows is deferred indefinitely.** Recorded paths stay in the
+   research doc.
+
+## Tasks (proposed order)
+
+1. ✅ binlocate quick wins + tests (this draft).
+2. `pkg/shellenv`: capture, cache, allowlist; binlocate reads the captured
+   PATH; `pkg/agentenv` applies it to spawns. Tests: fake shells (rc
+   noise, a hang killed by the timeout, a failure falling back).
+3. `pkg/harnesscatalog`: embedded YAML, validation, the 5 supported plus
+   ~12 detect-only entries from the research tables; fold in
+   `knownLocations` and `knownProviderBinaries`.
+4. `pkg/harnessinv`: collect, classify, fingerprint, version, auth, the
+   choice and pins (graduating `tools/harnessscan`); `binlocate.Find`
+   reads it.
+5. Router `GET /harnesses`, `POST /harnesses/rescan`, pin storage; preflight
+   rows generated from the inventory.
+6. UI: Settings → Providers copies/pin/notice, the "Detected on this device"
+   section, and the wizard step (Playwright journey).
+7. Mesh summary field (coordinate with the releases session).
