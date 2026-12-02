@@ -34,6 +34,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/preflight"
 	"github.com/drewkidwell/mads/pkg/registryclient"
 	"github.com/drewkidwell/mads/pkg/repostate"
+	"github.com/drewkidwell/mads/pkg/shellenv"
 	"github.com/drewkidwell/mads/pkg/vault"
 	"github.com/drewkidwell/mads/providers/claudecode"
 	"github.com/drewkidwell/mads/providers/codexcli"
@@ -413,6 +414,15 @@ func main() {
 		log.Printf("router: this device is %s", deviceID.Fingerprint().Short())
 	}
 
+	// The user's login-shell PATH and harness config homes, applied to this
+	// process before anything resolves a harness binary: the registry's
+	// adapters fix their binary paths at construction, and the session and
+	// pipeline children inherit this environment
+	// (docs/HARNESS-DETECTION-DESIGN.md D1). Skipped under
+	// $MADS_AGENT_BIN_DIR, so hermetic runs never execute a real shell.
+	shellEnv := shellenv.Apply(context.Background(), shellenv.Options{MadsHome: *madsHome})
+	log.Printf("router: %s", shellEnv.Summary())
+
 	providers, err := buildProviderRegistry(*madsHome, os.Getenv(envTestProviders) == "1", *fakeSignInCLI)
 	if err != nil {
 		log.Fatalf("router: %v", err)
@@ -473,7 +483,7 @@ func main() {
 		vault.NewAWSSecretsManager(vault.AWSSecretsManagerConfig{}),
 	}
 
-	pf := preflight.New(preflight.Deps{Data: data, Providers: providers, MadsHome: *madsHome})
+	pf := preflight.New(preflight.Deps{Data: data, Providers: providers, MadsHome: *madsHome, ShellEnv: &shellEnv})
 
 	extraOrigins, err := localguard.ParseOrigins(*allowedOrigins)
 	if err != nil {

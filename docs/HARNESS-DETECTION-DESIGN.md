@@ -289,9 +289,20 @@ The inventory provides what those need:
 ## Tasks (proposed order)
 
 1. ✅ binlocate quick wins + tests (this draft).
-2. `pkg/shellenv`: capture, cache, allowlist; binlocate reads the captured
-   PATH; `pkg/agentenv` applies it to spawns. Tests: fake shells (rc
-   noise, a hang killed by the timeout, a failure falling back).
+2. ✅ `pkg/shellenv`. As built:
+   - `Apply` runs `$SHELL -i -l -c` once at router start and in
+     `mads run`. Session and pipeline children inherit the router's
+     environment, so they don't capture again.
+   - It edits the process environment itself, so binlocate, preflight and
+     every adapter's `agentenv.Build(…, os.Environ(), …)` pick it up with
+     no per-adapter changes.
+   - The variable list is `agentenv.HarnessHomeVars`. Isolated mode now
+     lets those variables through too: without `CODEX_HOME`, an isolated
+     codex would read `~/.codex` and look signed out.
+   - Env is run as `/usr/bin/env`, so a mangled rc PATH can't break the
+     capture.
+   - New preflight row `shell_env`, which says where PATH came from; no row
+     for hermetic runs. `MADS_SHELL_ENV=off` disables capture.
 3. `pkg/harnesscatalog`: embedded YAML, validation, the 5 supported plus
    ~12 detect-only entries from the research tables; fold in
    `knownLocations` and `knownProviderBinaries`.

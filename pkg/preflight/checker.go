@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/drewkidwell/mads/pkg/shellenv"
 )
 
 // DataHealth is satisfied by *dataclient.Client. A separate interface here —
@@ -32,6 +34,9 @@ type Deps struct {
 	// defaultMadsHome()). Disk space is checked against this path, not the
 	// binary's own filesystem.
 	MadsHome string
+	// ShellEnv is the router's shellenv.Apply result, reported as the
+	// shell_env row; nil has no row.
+	ShellEnv *shellenv.Result
 }
 
 // New returns the real environment-health Checker (spec §14.8/14.9).
@@ -49,6 +54,9 @@ func (c *realChecker) Run(ctx context.Context) ([]Check, error) {
 		checkDiskSpace(c.deps.MadsHome),
 		checkDataService(ctx, c.deps.Data),
 		checkMergiraf(ctx),
+	}
+	if c, ok := checkShellEnv(c.deps.ShellEnv); ok {
+		checks = append(checks, c)
 	}
 	for _, name := range c.deps.Providers.Names() {
 		if bin, ok := knownProviderBinaries[name]; ok {

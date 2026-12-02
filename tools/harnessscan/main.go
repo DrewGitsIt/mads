@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"github.com/drewkidwell/mads/pkg/binlocate"
+	"github.com/drewkidwell/mads/pkg/shellenv"
 )
 
 // harness is one catalog entry. Locations may contain "~/" and globs.
@@ -136,8 +137,15 @@ type result struct {
 
 func main() {
 	asJSON := flag.Bool("json", false, "emit JSON")
+	applyShellEnv := flag.Bool("shellenv", false, "first apply pkg/shellenv as the router does at start (cache under a temp MADS_HOME), so 'mads drives' shows post-D1 behaviour")
 	flag.Parse()
 	ctx := context.Background()
+	if *applyShellEnv {
+		home, _ := os.MkdirTemp("", "harnessscan")
+		defer os.RemoveAll(home)
+		r := shellenv.Apply(ctx, shellenv.Options{MadsHome: home})
+		fmt.Fprintln(os.Stderr, "shellenv:", r.Summary())
+	}
 
 	shell := loginShell()
 	shellPath, shellErr := loginShellPATH(ctx, shell)
