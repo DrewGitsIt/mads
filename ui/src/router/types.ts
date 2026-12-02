@@ -2346,6 +2346,29 @@ export interface Harness {
   config_found: boolean;
   auth?: HarnessAuthMarker[];
   notices?: HarnessNotice[];
+  /** How the chosen copy is updated: a command (an explicit Update), or a note. */
+  update?: { argv?: string[]; manual?: string };
+}
+
+/** GET /harnesses/updates: the newest released version per harness id. */
+export interface HarnessLatest {
+  version?: string;
+  checked_at?: string;
+  error?: string;
+  source?: string;
+}
+
+/** POST/GET /harnesses/{id}/update: one explicit update of the chosen copy. */
+export interface HarnessUpdateJob {
+  harness: string;
+  argv: string[];
+  state: "running" | "succeeded" | "failed";
+  started_at: string;
+  finished_at?: string;
+  from_version?: string;
+  to_version?: string;
+  output?: string;
+  error?: string;
 }
 
 export interface HarnessCopy {
@@ -2379,7 +2402,14 @@ export interface HarnessAuthMarker {
 }
 
 export interface HarnessNotice {
-  code: "versions_differ" | "pin_missing" | "only_desktop_app" | "config_without_binary" | string;
+  code:
+    | "versions_differ"
+    | "pin_missing"
+    | "only_desktop_app"
+    | "config_without_binary"
+    | "version_untried"
+    | "version_failing"
+    | string;
   text: string;
 }
 

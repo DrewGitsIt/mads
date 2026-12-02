@@ -49,3 +49,10 @@ install:
   url: https://github.com/openai/codex
   command: npm install -g @openai/codex
   hint: install the Codex CLI and ensure `codex` is on PATH (signing in with ChatGPT happens in codex itself)
+updates:
+  latest: { npm: "@openai/codex" }   # verified 2026-12-02
+  # `codex update` detects its own install method (CODEX_MANAGED_BY_*, the
+  # standalone dir, brew prefix) and runs npm/brew/install.sh (research §4).
+  channels:
+    chatgpt-app: { manual: "The ChatGPT app keeps its own copy of codex up to date: update the app." }
+    "*": { run: [update] }

@@ -21,3 +21,9 @@ install:
   url: https://kiro.dev/docs/cli/
   command: curl -fsSL https://cli.kiro.dev/install | bash
   hint: install Kiro CLI and ensure `kiro-cli` is on PATH
+updates:
+  # No public latest-version source found; updating still works.
+  channels:
+    kiro-installer: { run: [update] }
+    homebrew-cask: { command: [brew, upgrade, --cask, kiro-cli] }
+    kiro-app: { manual: "Update Kiro CLI from its app." }

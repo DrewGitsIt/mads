@@ -39,3 +39,9 @@ install:
   url: https://code.claude.com/docs/en/setup
   command: curl -fsSL https://claude.ai/install.sh | bash
   hint: install Claude Code and ensure `claude` is on PATH
+updates:
+  latest: { npm: "@anthropic-ai/claude-code" }   # verified 2026-12-02
+  # `claude update` routes package-manager installs through the package
+  # manager itself (its --help), so one action covers every channel.
+  channels:
+    "*": { run: [update] }

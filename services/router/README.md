@@ -180,6 +180,12 @@ pattern lookup.
 - `PUT /harnesses/{id}/pin` `{"path": …}` / `DELETE /harnesses/{id}/pin` —
   drive a specific found copy on this device (`pkg/harnesspin`); only a copy
   the scan found that isn't a desktop app is accepted.
+- `GET /harnesses/updates[?refresh=1]` — the newest released version of each
+  harness mads drives (npm registry / GitHub releases per the catalog),
+  cached an hour; never contacted in hermetic runs.
+- `POST /harnesses/{id}/update` / `GET /harnesses/{id}/update` — run the
+  chosen copy's update command for its install channel (always an explicit
+  request; 202 with the job), and read that job's state and output.
 - `GET /children` — the live session and pipeline children this Router supervises:
   `[{"id","kind":"session"|"pipeline","session_id","pid","socket","started_at"}]`. What
   `mads ps` reads.

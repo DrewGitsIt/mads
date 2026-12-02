@@ -83,16 +83,21 @@ func TestValidation(t *testing.T) {
 		t.Fatalf("valid file refused: %v", err)
 	}
 	cases := map[string]struct{ file, body, want string }{
-		"unknown key":        {"demo.yaml", valid + "locatoins: []\n", "locatoins"},
-		"newer schema":       {"demo.yaml", strings.Replace(valid, "schema: 1", "schema: 2", 1), "update mads"},
-		"id vs file name":    {"other.yaml", valid, "match the file name"},
-		"relative location":  {"demo.yaml", strings.Replace(valid, "~/.local/bin/demo", "bin/demo", 1), "absolute"},
-		"glob location":      {"demo.yaml", strings.Replace(valid, "~/.local/bin/demo", "/opt/*/demo", 1), "globs"},
-		"wrong binary name":  {"demo.yaml", strings.Replace(valid, "~/.local/bin/demo", "~/.local/bin/other", 1), "binary name"},
-		"mid-path variable":  {"demo.yaml", strings.Replace(valid, "~/.local/bin/demo", "/opt/$X/demo", 1), "leading"},
-		"bad parse":          {"demo.yaml", strings.Replace(valid, "semverish", "fancy", 1), "semverish or raw"},
-		"adapter needs hint": {"demo.yaml", valid + "adapter: demo\n", "install.hint"},
-		"relative auth":      {"demo.yaml", valid + "auth: [{file: a.json, means: signed_in}]\n", "no config.home"},
+		"unknown key":                   {"demo.yaml", valid + "locatoins: []\n", "locatoins"},
+		"newer schema":                  {"demo.yaml", strings.Replace(valid, "schema: 1", "schema: 2", 1), "update mads"},
+		"id vs file name":               {"other.yaml", valid, "match the file name"},
+		"relative location":             {"demo.yaml", strings.Replace(valid, "~/.local/bin/demo", "bin/demo", 1), "absolute"},
+		"glob location":                 {"demo.yaml", strings.Replace(valid, "~/.local/bin/demo", "/opt/*/demo", 1), "globs"},
+		"wrong binary name":             {"demo.yaml", strings.Replace(valid, "~/.local/bin/demo", "~/.local/bin/other", 1), "binary name"},
+		"mid-path variable":             {"demo.yaml", strings.Replace(valid, "~/.local/bin/demo", "/opt/$X/demo", 1), "leading"},
+		"bad parse":                     {"demo.yaml", strings.Replace(valid, "semverish", "fancy", 1), "semverish or raw"},
+		"adapter needs hint":            {"demo.yaml", valid + "adapter: demo\n", "install.hint"},
+		"relative auth":                 {"demo.yaml", valid + "auth: [{file: a.json, means: signed_in}]\n", "no config.home"},
+		"update for an unknown channel": {"demo.yaml", valid + "updates: {channels: {nope: {run: [update]}}}\n", "not one of this harness's channels"},
+		"update with two actions":       {"demo.yaml", valid + "updates: {channels: {\"*\": {run: [update], manual: x}}}\n", "exactly one of"},
+		"two latest sources":            {"demo.yaml", valid + "updates: {latest: {npm: a, github: b/c}}\n", "one source"},
+		"bad github repo":               {"demo.yaml", valid + "updates: {latest: {github: nope}}\n", "owner/repo"},
+		"command path":                  {"demo.yaml", valid + "updates: {channels: {\"*\": {command: [/usr/bin/brew, upgrade]}}}\n", "bare program name"},
 	}
 	for name, c := range cases {
 		err := loadOne(t, c.file, c.body)
@@ -171,5 +176,22 @@ func TestParseVersion(t *testing.T) {
 	raw := Version{Parse: "raw"}
 	if got, ok := raw.ParseVersion("\n2026.11.30-ab12cd\n"); !ok || got != "2026.11.30-ab12cd" {
 		t.Errorf("raw = %q, %v", got, ok)
+	}
+}
+
+func TestUpdateFor(t *testing.T) {
+	goose, _ := ByID("goose")
+	if a, ok := goose.UpdateFor("goose-desktop"); !ok || a.Manual == "" {
+		t.Errorf("goose-desktop = %+v, %v; want a manual note (never goose update)", a, ok)
+	}
+	if a, ok := goose.UpdateFor("homebrew"); !ok || a.Command[0] != "brew" {
+		t.Errorf("homebrew = %+v, %v", a, ok)
+	}
+	if _, ok := goose.UpdateFor("something-else"); ok {
+		t.Error("goose has no fallback: an unknown channel must not get goose update")
+	}
+	codex, _ := ByID("codex")
+	if a, ok := codex.UpdateFor(""); !ok || a.Run[0] != "update" {
+		t.Errorf("codex unknown channel = %+v, %v; want the * fallback", a, ok)
 	}
 }

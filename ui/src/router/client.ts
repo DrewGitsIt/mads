@@ -62,6 +62,8 @@ import type {
   PipelineRun,
   PreflightCheck,
   HarnessInventory,
+  HarnessLatest,
+  HarnessUpdateJob,
   Profile,
   Proposal,
   Provider,
@@ -402,6 +404,11 @@ export interface RouterClient {
   pinHarness(id: string, path: string): Promise<HarnessInventory>;
   /** Back to the default choice (the copy the terminal runs). */
   clearHarnessPin(id: string): Promise<HarnessInventory>;
+  /** Newest released version per harness (cached an hour by the Router; refresh forces). */
+  getHarnessLatest(refresh?: boolean): Promise<Record<string, HarnessLatest>>;
+  /** Runs the chosen copy's update command: always an explicit user action. */
+  startHarnessUpdate(id: string): Promise<HarnessUpdateJob>;
+  getHarnessUpdate(id: string): Promise<HarnessUpdateJob>;
 
   // --- Update (W7.5 §14.3) ---
   getVersion(): Promise<VersionInfo>;
@@ -1533,6 +1540,18 @@ export class FetchRouterClient implements RouterClient {
 
   async clearHarnessPin(id: string): Promise<HarnessInventory> {
     return routerDelete(this.baseUrl, `/harnesses/${encodeURIComponent(id)}/pin`);
+  }
+
+  async getHarnessLatest(refresh?: boolean): Promise<Record<string, HarnessLatest>> {
+    return routerGet(this.baseUrl, "/harnesses/updates", refresh ? { refresh: "1" } : undefined);
+  }
+
+  async startHarnessUpdate(id: string): Promise<HarnessUpdateJob> {
+    return routerPost(this.baseUrl, `/harnesses/${encodeURIComponent(id)}/update`);
+  }
+
+  async getHarnessUpdate(id: string): Promise<HarnessUpdateJob> {
+    return routerGet(this.baseUrl, `/harnesses/${encodeURIComponent(id)}/update`);
   }
 
   // --- Update (W7.5 §14.3) ---

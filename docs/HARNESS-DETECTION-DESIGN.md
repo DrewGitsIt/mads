@@ -443,7 +443,7 @@ nothing here makes a network call, so it isn't an update check (spec §14.3).
    the background (cached; no blocking). Nothing is ever installed without
    a click on Update.
 
-## Increment 3: learned compatibility and local updates (design)
+## Increment 3: learned compatibility and local updates (built 2026-12-02)
 
 ### Evidence of what works (decision 6)
 
@@ -510,3 +510,26 @@ nothing here makes a network call, so it isn't an update check (spec §14.3).
 - **The UI** shows "Update to X" only when a command exists. The confirm
   step names the exact command and how many running sessions use the
   harness (they keep the old version until restarted).
+
+### As built (increment 3)
+
+- **Evidence:** as designed (`harnessinv.RecordStart` / `LoadEvidence`,
+  judged during each scan). Preflight's provider row takes its warning
+  from the notice. `compat.go` and `semver.go` are gone.
+- **Latest:** `harnessinv.LatestChecker`, with an hour's cache. A failed
+  refresh keeps the last good version and notes the error. It makes no
+  network calls under `$MADS_AGENT_BIN_DIR`, so CI and e2e never reach
+  npm or GitHub. Verified against the real registries on this device:
+  claude 2.1.334, codex 0.173.0, goose 1.61.1, hermes 0.23.6.
+- **Update:** each harness carries its `update` plan (argv or note).
+  `Service.StartUpdate` runs one job per harness, then rescans. An update
+  that exits 0 without changing anything reads "The update ran; still
+  vX".
+- **UI:** a "vX available" tag; "Update to vX" only when there is a
+  command; a confirm step showing the exact command and the count of
+  running sessions on that harness; then "Updated to vY", or the failure
+  with its output. Self-updating copies show their note instead of a
+  button.
+- **Not exercised for real:** no update was actually run on this
+  device's harnesses, because that would change your installed tools.
+  The job path is covered by tests with self-rewriting stand-ins.

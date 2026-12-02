@@ -78,6 +78,10 @@ type Harness struct {
 	ConfigFound bool         `json:"config_found"`
 	Auth        []AuthMarker `json:"auth,omitempty"`
 	Notices     []Notice     `json:"notices,omitempty"`
+	// Update is how the chosen copy is updated, for harnesses mads drives
+	// whose catalog entry says: a command (an explicit Update button) or a
+	// note. Absent when nothing is chosen or the catalog has no update data.
+	Update *UpdatePlan `json:"update,omitempty"`
 }
 
 // Copy is one install on disk.
@@ -154,6 +158,8 @@ type Options struct {
 	// Parallel bounds concurrent probes (default 4).
 	Parallel int
 	Now      func() time.Time
+	// Latest configures the Service's latest-version checker.
+	Latest LatestOptions
 }
 
 // Scanner scans the device, remembering probe results by fingerprint.
@@ -325,6 +331,9 @@ func (s *Scanner) collect(entry harnesscatalog.Harness) Harness {
 		if i, ok := byReal[rp]; ok {
 			h.Copies[i].Chosen = true
 			h.Chosen = chosen
+			if entry.Adapter != "" {
+				h.Update = planFor(entry, h.Copies[i])
+			}
 			switch {
 			case h.Pin != "" && realpath(h.Pin) == rp:
 				h.ChosenBy = "pin"

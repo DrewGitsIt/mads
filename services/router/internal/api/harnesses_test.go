@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/drewkidwell/mads/pkg/binlocate"
 	"github.com/drewkidwell/mads/pkg/dataclient"
@@ -46,7 +47,18 @@ func harnessServer(t *testing.T) (srv *httptest.Server, onPath, installer string
 	sup := supervisor.New(data, []string{testChildBin}, []string{testChildBin}, nil)
 	t.Cleanup(func() { sup.Shutdown(context.Background()) })
 	opts := testOptions(t, data, sup)
-	opts.Harnesses = harnessinv.NewService(madsHome, harnessinv.Options{})
+	// Latest versions come from a local stub registry, never the network.
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/aaif-goose/goose/releases" {
+			_, _ = w.Write([]byte(`[{"tag_name":"v1.61.1","prerelease":false}]`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(registry.Close)
+	opts.Harnesses = harnessinv.NewService(madsHome, harnessinv.Options{
+		Latest: harnessinv.LatestOptions{NPMBase: registry.URL, GitHubBase: registry.URL},
+	})
 	srv = httptest.NewServer(api.New(opts))
 	t.Cleanup(srv.Close)
 	return srv, onPath, installer
@@ -147,5 +159,46 @@ func TestHarnessesUnavailableWithoutService(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("status %d; want 503", resp.StatusCode)
+	}
+}
+
+func TestHarnessLatestAndExplicitUpdate(t *testing.T) {
+	srv, _, installer := harnessServer(t)
+
+	latest := decodeJSON[map[string]harnessinv.Latest](t, harnessCall(t, "GET", srv.URL+"/harnesses/updates", ""))
+	if latest["goose"].Version != "1.61.1" {
+		t.Errorf("latest = %+v", latest)
+	}
+
+	// The PATH copy's channel isn't known, and goose has no fallback: no
+	// command, so no update (never `goose update` on a copy mads can't place).
+	resp := harnessCall(t, "POST", srv.URL+"/harnesses/goose/update", "")
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("update of an unplaceable copy: status %d; want 400", resp.StatusCode)
+	}
+
+	// The installer's copy runs `goose update`.
+	decodeJSON[harnessinv.Inventory](t, harnessCall(t, "PUT", srv.URL+"/harnesses/goose/pin", `{"path":"`+installer+`"}`))
+	resp = harnessCall(t, "POST", srv.URL+"/harnesses/goose/update", "")
+	job := decodeJSON[harnessinv.UpdateJob](t, resp)
+	if resp.StatusCode != http.StatusAccepted || job.Argv[0] != installer || job.Argv[1] != "update" {
+		t.Fatalf("POST update = %d, %+v", resp.StatusCode, job)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		j := decodeJSON[harnessinv.UpdateJob](t, harnessCall(t, "GET", srv.URL+"/harnesses/goose/update", ""))
+		if j.State == harnessinv.UpdateSucceeded {
+			break
+		}
+		if j.State == harnessinv.UpdateFailed || time.Now().After(deadline) {
+			t.Fatalf("job = %+v", j)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	resp = harnessCall(t, "GET", srv.URL+"/harnesses/codex/update", "")
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("status of a never-run update: %d; want 404", resp.StatusCode)
 	}
 }

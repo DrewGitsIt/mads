@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/harnesscatalog"
@@ -31,13 +32,103 @@ type Service struct {
 
 	mu      sync.Mutex
 	tracker *changeTracker
+
+	latest *LatestChecker
+	jobMu  sync.Mutex
+	jobs   map[string]*UpdateJob
 }
 
 // NewService returns a Service whose pins and version cache live under
 // madsHome.
 func NewService(madsHome string, opts Options) *Service {
 	opts.MadsHome = madsHome
-	return &Service{scanner: NewScanner(opts), madsHome: madsHome, tracker: newChangeTracker(madsHome)}
+	return &Service{
+		scanner: NewScanner(opts), madsHome: madsHome, tracker: newChangeTracker(madsHome),
+		latest: NewLatestChecker(opts.Latest), jobs: map[string]*UpdateJob{},
+	}
+}
+
+// Latest returns the newest released version of each harness mads drives
+// whose catalog names a source, from a cache refreshed when older than an
+// hour (or now, with force). Opening Settings calls this: the asynchronous
+// check decision 7 allows. It never installs anything.
+func (s *Service) Latest(ctx context.Context, force bool) map[string]Latest {
+	var entries []harnesscatalog.Harness
+	for _, e := range s.scanner.opts.Catalog {
+		if e.Adapter != "" {
+			entries = append(entries, e)
+		}
+	}
+	return s.latest.Check(ctx, entries, force)
+}
+
+// StartUpdate runs the update command for the chosen copy of harness id,
+// in the background: the explicit action decision 7 requires. It returns
+// the job as started. When the command finishes the inventory is
+// rescanned, so the change lands as a harness.changed event and sessions
+// still on the old version say so.
+func (s *Service) StartUpdate(ctx context.Context, id string) (UpdateJob, error) {
+	if _, ok := harnesscatalog.ByID(id); !ok {
+		return UpdateJob{}, fmt.Errorf("%w: %q", ErrUnknownHarness, id)
+	}
+	inv := s.Inventory(ctx)
+	var h *Harness
+	for i := range inv.Harnesses {
+		if inv.Harnesses[i].ID == id {
+			h = &inv.Harnesses[i]
+		}
+	}
+	if h == nil || h.Update == nil || len(h.Update.Argv) == 0 {
+		return UpdateJob{}, ErrNoUpdateCommand
+	}
+	s.jobMu.Lock()
+	if j := s.jobs[id]; j != nil && j.State == UpdateRunning {
+		s.jobMu.Unlock()
+		return UpdateJob{}, ErrUpdateRunning
+	}
+	job := &UpdateJob{Harness: id, Argv: h.Update.Argv, State: UpdateRunning, StartedAt: time.Now().UTC(), FromVersion: chosenVersion(*h)}
+	s.jobs[id] = job
+	started := *job
+	s.jobMu.Unlock()
+
+	go func() {
+		out, err := runUpdate(context.Background(), job.Argv)
+		after := s.Inventory(context.Background())
+		s.jobMu.Lock()
+		defer s.jobMu.Unlock()
+		job.Output, job.FinishedAt = out, time.Now().UTC()
+		for _, x := range after.Harnesses {
+			if x.ID == id {
+				job.ToVersion = chosenVersion(x)
+			}
+		}
+		if err != nil {
+			job.State, job.Error = UpdateFailed, err.Error()
+		} else {
+			job.State = UpdateSucceeded
+		}
+	}()
+	return started, nil
+}
+
+// UpdateStatus returns the latest update job for harness id.
+func (s *Service) UpdateStatus(id string) (UpdateJob, bool) {
+	s.jobMu.Lock()
+	defer s.jobMu.Unlock()
+	j := s.jobs[id]
+	if j == nil {
+		return UpdateJob{}, false
+	}
+	return *j, true
+}
+
+func chosenVersion(h Harness) string {
+	for _, c := range h.Copies {
+		if c.Chosen {
+			return c.Version
+		}
+	}
+	return ""
 }
 
 // Inventory scans the device now, and reports what changed since the last

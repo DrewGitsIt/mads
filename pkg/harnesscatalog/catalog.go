@@ -72,6 +72,38 @@ type Harness struct {
 	// match wins. The channel decides who owns updates (next increment).
 	Channels []Channel `yaml:"channels,omitempty"`
 	Install  Install   `yaml:"install,omitempty"`
+	// Updates says where to read the latest version and how to update a
+	// copy, per install channel (docs/HARNESS-DETECTION-DESIGN.md,
+	// increment 3). Absent: mads neither checks nor updates this harness.
+	Updates Updates `yaml:"updates,omitempty"`
+}
+
+// Updates is a harness's update knowledge.
+type Updates struct {
+	Latest Latest `yaml:"latest,omitempty"`
+	// Channels maps an install channel (a Channels[].Channel value) to how
+	// a copy installed that way is updated. "*" covers a copy whose channel
+	// mads didn't recognise; without it such a copy gets a generic note.
+	Channels map[string]UpdateAction `yaml:"channels,omitempty"`
+}
+
+// Latest is where the newest released version is read. At most one source.
+type Latest struct {
+	// NPM is a package name: the registry's dist-tags.latest.
+	NPM string `yaml:"npm,omitempty"`
+	// GitHub is "owner/repo": the highest non-prerelease vN.N.N release tag.
+	GitHub string `yaml:"github,omitempty"`
+}
+
+// UpdateAction is how one install channel's copy is updated: exactly one of
+// Run (the copy's own binary, or its sibling Bin, with these args),
+// Command (another program, looked up on PATH), or Manual (words, no
+// command: an app that updates itself, a system package).
+type UpdateAction struct {
+	Run     []string `yaml:"run,omitempty"`
+	Bin     string   `yaml:"bin,omitempty"`
+	Command []string `yaml:"command,omitempty"`
+	Manual  string   `yaml:"manual,omitempty"`
 }
 
 // Copy is a reported, never-chosen install.
@@ -254,6 +286,8 @@ var (
 	idRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	binRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	parseSet = map[string]bool{"semverish": true, "raw": true}
+
+	githubRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 )
 
 func parse(data []byte) (Harness, error) {
@@ -325,6 +359,36 @@ func (h Harness) validate() error {
 	for _, c := range h.Channels {
 		if c.Match == "" || c.Channel == "" {
 			bad("channel needs match and channel")
+		}
+	}
+	if h.Updates.Latest.NPM != "" && h.Updates.Latest.GitHub != "" {
+		bad("updates.latest: one source, not both")
+	}
+	if r := h.Updates.Latest.GitHub; r != "" && !githubRepoRe.MatchString(r) {
+		bad("updates.latest.github %q must be owner/repo", r)
+	}
+	known := map[string]bool{"*": true}
+	for _, c := range h.Channels {
+		known[c.Channel] = true
+	}
+	for ch, a := range h.Updates.Channels {
+		if !known[ch] {
+			bad("updates.channels: %q is not one of this harness's channels", ch)
+		}
+		n := 0
+		for _, set := range []bool{len(a.Run) > 0, len(a.Command) > 0, a.Manual != ""} {
+			if set {
+				n++
+			}
+		}
+		if n != 1 {
+			bad("updates.channels.%s: exactly one of run, command or manual", ch)
+		}
+		if a.Bin != "" && (len(a.Run) == 0 || !binRe.MatchString(a.Bin)) {
+			bad("updates.channels.%s: bin is a bare executable name, with run", ch)
+		}
+		if len(a.Command) > 0 && !binRe.MatchString(a.Command[0]) {
+			bad("updates.channels.%s: command[0] must be a bare program name", ch)
 		}
 	}
 	if h.Adapter != "" && h.Install.Hint == "" {
@@ -454,4 +518,14 @@ func (v Version) ParseVersion(output string) (string, bool) {
 	}
 	m := semverishRe.FindString(output)
 	return m, m != ""
+}
+
+// UpdateFor returns how a copy installed through channel is updated:
+// its channel's action, else "*", else false.
+func (h Harness) UpdateFor(channel string) (UpdateAction, bool) {
+	if a, ok := h.Updates.Channels[channel]; ok && channel != "" {
+		return a, true
+	}
+	a, ok := h.Updates.Channels["*"]
+	return a, ok
 }

@@ -174,10 +174,16 @@ var Routes = map[string]Class{
 	// read and rescan like preflight. Changing which installed copy the
 	// host runs stays local until the remote harness-management design
 	// (task 7, with the releases workstream's remote trigger) decides it.
-	"GET /harnesses":                                          Control,
-	"POST /harnesses/rescan":                                  Control,
-	"PUT /harnesses/{id}/pin":                                 Deny,
-	"DELETE /harnesses/{id}/pin":                              Deny,
+	"GET /harnesses":             Control,
+	"POST /harnesses/rescan":     Control,
+	"PUT /harnesses/{id}/pin":    Deny,
+	"DELETE /harnesses/{id}/pin": Deny,
+	// Latest-version checks and update status read like the inventory;
+	// running an update from another device waits for the releases R6
+	// admin host-runner (HARNESS-DETECTION-DESIGN.md task 7, option c).
+	"GET /harnesses/updates":                                  Control,
+	"GET /harnesses/{id}/update":                              Control,
+	"POST /harnesses/{id}/update":                             Deny,
 	"POST /attachment-drafts/{id}/attachments":                Control,
 	"GET /attachment-drafts/{id}/attachments/{aid}":           Control,
 	"GET /attachment-drafts/{id}/attachments/{aid}/thumbnail": Control,

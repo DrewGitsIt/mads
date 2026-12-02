@@ -71,6 +71,8 @@ import type {
   PreflightCheck,
   HarnessInventory,
   Harness,
+  HarnessLatest,
+  HarnessUpdateJob,
   Profile,
   Proposal,
   Provider,
@@ -2260,6 +2262,28 @@ export class FakeRouterClient implements RouterClient {
     return this.getHarnesses();
   }
 
+  async getHarnessLatest(): Promise<Record<string, HarnessLatest>> {
+    return fixtureHarnessLatest;
+  }
+
+  // An update "finishes" at once, landing on the latest version.
+  private harnessJobs = new Map<string, HarnessUpdateJob>();
+
+  async startHarnessUpdate(id: string): Promise<HarnessUpdateJob> {
+    const h = fixtureHarnessInventory.harnesses.find((x) => x.id === id);
+    if (!h?.update?.argv) throw new Error("no update command for this copy");
+    const from = h.copies.find((c) => c.chosen)?.version;
+    const job: HarnessUpdateJob = { harness: id, argv: h.update.argv, state: "running", started_at: new Date().toISOString(), from_version: from };
+    this.harnessJobs.set(id, { ...job, state: "succeeded", to_version: fixtureHarnessLatest[id]?.version ?? from, output: "updated" });
+    return job;
+  }
+
+  async getHarnessUpdate(id: string): Promise<HarnessUpdateJob> {
+    const j = this.harnessJobs.get(id);
+    if (!j) throw new Error("no update of this harness has run");
+    return j;
+  }
+
   // --- Update (W7.5 §14.3) ---
   async getVersion(): Promise<VersionInfo> {
     return fixtureVersionInfo;
@@ -2748,6 +2772,13 @@ export const fixtureConversationImportScan: ConversationImportScan = {
  * CLI on PATH and Goose Desktop's bundled CLI) plus the Desktop app itself,
  * Kiro and Hermes absent, Gemini CLI detect-only, a leftover Copilot config.
  */
+/** GET /harnesses/updates for the fixture device: goose and claude are behind, codex current. */
+export const fixtureHarnessLatest: Record<string, HarnessLatest> = {
+  "claude-code": { version: "2.1.334", checked_at: "2026-12-02T09:00:00Z", source: "npm @anthropic-ai/claude-code" },
+  codex: { version: "0.172.0", checked_at: "2026-12-02T09:00:00Z", source: "npm @openai/codex" },
+  goose: { version: "1.61.1", checked_at: "2026-12-02T09:00:00Z", source: "GitHub aaif-goose/goose" },
+};
+
 export const fixtureHarnessInventory: HarnessInventory = {
   scanned_at: "2026-12-01T22:00:00Z",
   harnesses: [
@@ -2761,6 +2792,7 @@ export const fixtureHarnessInventory: HarnessInventory = {
       config_home: "/home/u/.claude",
       config_found: true,
       auth: [{ file: ".credentials.json", means: "signed_in", found: true }],
+      update: { argv: ["/home/u/.local/bin/claude", "update"] },
       copies: [
         { path: "/home/u/.local/bin/claude", realpath: "/home/u/.local/share/claude/versions/2.1.322", source: "path", channel: "claude-native", size: 1, mod_time: "2026-11-30T10:00:00Z", version: "2.1.322", chosen: true },
         { path: "/home/u/.config/Claude/claude-code/2.1.215/claude", realpath: "/home/u/.config/Claude/claude-code/2.1.215/claude", source: "copy", role: "claude-desktop", size: 1, mod_time: "2026-10-01T10:00:00Z", version: "2.1.215" },
@@ -2797,6 +2829,7 @@ export const fixtureHarnessInventory: HarnessInventory = {
         { path: "/usr/lib/goose/resources/bin/goose", realpath: "/usr/lib/goose/resources/bin/goose", source: "location", channel: "goose-desktop", size: 1, mod_time: "2026-10-31T10:00:00Z", version: "1.57.1" },
       ],
       notices: [{ code: "versions_differ", text: "2 copies at different versions (1.45.0, 1.57.1); mads uses /home/u/.local/bin/goose" }],
+      update: { argv: ["/home/u/.local/bin/goose", "update"] },
     },
     { id: "hermes", display_name: "Hermes Agent", adapter: "hermes", bin: "hermes-acp", copies: [], config_home: "/home/u/.hermes", config_found: false, auth: [{ file: "auth.json", means: "signed_in", found: false }] },
     { id: "kiro-cli", display_name: "Kiro CLI", adapter: "kiro-cli", bin: "kiro-cli", copies: [], config_home: "/home/u/.kiro", config_found: false },

@@ -97,3 +97,43 @@
 .detectedName {
   color: var(--text);
 }
+
+.actions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.job_ok {
+  display: block;
+  color: var(--ok-fg);
+}
+
+.job_bad {
+  display: block;
+  color: var(--bad-fg);
+}
+
+.job_muted {
+  display: block;
+  color: var(--text3);
+}
+
+.output pre {
+  max-height: 12rem;
+  overflow: auto;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2);
+  background: var(--bg1);
+  border-radius: var(--r-sm);
+  font: var(--fs-chip) var(--mono);
+  white-space: pre-wrap;
+}
+
+.confirmLine {
+  display: block;
+}
+
+.confirmLine + .confirmLine {
+  margin-top: var(--space-2);
+}

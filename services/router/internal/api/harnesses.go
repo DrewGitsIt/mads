@@ -74,3 +74,47 @@ func (s *server) writePinResult(w http.ResponseWriter, r *http.Request, path str
 		writeJSON(w, http.StatusOK, inv)
 	}
 }
+
+// Latest versions and explicit updates (docs/HARNESS-DETECTION-DESIGN.md,
+// increment 3, decision 7):
+//
+//	GET  /harnesses/updates[?refresh=1]  newest released version per harness (cached an hour)
+//	POST /harnesses/{id}/update          run the chosen copy's update command (202: started)
+//	GET  /harnesses/{id}/update          that update's state and output
+
+func (s *server) handleHarnessLatest(w http.ResponseWriter, r *http.Request) {
+	if s.harnessesReady(w) {
+		writeJSON(w, http.StatusOK, s.harnesses.Latest(r.Context(), r.URL.Query().Get("refresh") == "1"))
+	}
+}
+
+func (s *server) handleStartHarnessUpdate(w http.ResponseWriter, r *http.Request) {
+	if !s.harnessesReady(w) {
+		return
+	}
+	job, err := s.harnesses.StartUpdate(r.Context(), r.PathValue("id"))
+	switch {
+	case errors.Is(err, harnessinv.ErrUnknownHarness):
+		writeErrMsg(w, http.StatusNotFound, "", err)
+	case errors.Is(err, harnessinv.ErrUpdateRunning):
+		writeErrMsg(w, http.StatusConflict, "", err)
+	case errors.Is(err, harnessinv.ErrNoUpdateCommand):
+		writeErrMsg(w, http.StatusBadRequest, "", err)
+	case err != nil:
+		writeErrMsg(w, http.StatusInternalServerError, "update: ", err)
+	default:
+		writeJSON(w, http.StatusAccepted, job)
+	}
+}
+
+func (s *server) handleGetHarnessUpdate(w http.ResponseWriter, r *http.Request) {
+	if !s.harnessesReady(w) {
+		return
+	}
+	job, ok := s.harnesses.UpdateStatus(r.PathValue("id"))
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no update of this harness has run"})
+		return
+	}
+	writeJSON(w, http.StatusOK, job)
+}

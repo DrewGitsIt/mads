@@ -23,3 +23,8 @@ install:
   url: https://hermes-agent.nousresearch.com/docs/getting-started/installation
   command: curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash
   hint: install Hermes Agent and ensure `hermes-acp` is on PATH (the installer puts it in ~/.local/bin)
+updates:
+  latest: { github: NousResearch/hermes-agent }   # verified 2026-12-02; canary builds are prereleases
+  # `hermes update` (a git pull of the checkout) is hermes-acp's sibling.
+  channels:
+    hermes-installer: { run: [update], bin: hermes }

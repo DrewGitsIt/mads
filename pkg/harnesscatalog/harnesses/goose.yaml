@@ -31,3 +31,11 @@ install:
   url: https://goose-docs.ai/docs/getting-started/installation
   command: curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash
   hint: install goose Desktop, or the goose CLI with `goose` on PATH
+updates:
+  latest: { github: aaif-goose/goose }   # verified 2026-12-02 (block/goose redirects)
+  # Never `goose update` on a Desktop or Homebrew copy: it overwrites a
+  # binary the app or brew owns (research §4).
+  channels:
+    goose-installer: { run: [update] }
+    homebrew: { command: [brew, upgrade, block-goose-cli] }
+    goose-desktop: { manual: "Goose Desktop updates its own CLI: update the app (or its system package)." }
