@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/drewkidwell/mads/pkg/buildinfo"
+	"github.com/drewkidwell/mads/pkg/fdhygiene"
 	"github.com/drewkidwell/mads/pkg/installdir"
 	"github.com/drewkidwell/mads/pkg/localauth"
 	"github.com/drewkidwell/mads/pkg/upctl"
@@ -251,6 +252,11 @@ func (u *upRun) logf(format string, a ...any) {
 
 // cmdUp is `mads up`.
 func cmdUp(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	// Nothing `mads up` starts may inherit a descriptor its own parent leaked
+	// (the Electron shell's DevTools socket reached an agent CLI that way).
+	if _, err := fdhygiene.CloseOnExecInherited(); err != nil {
+		_, _ = fmt.Fprintf(stderr, "mads up: can't check inherited descriptors: %v\n", err)
+	}
 	opts, help, err := parseUpArgs(args)
 	if err != nil {
 		return err
