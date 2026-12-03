@@ -431,3 +431,16 @@
   color: var(--text3);
   font: 400 var(--fs-sm) var(--mono);
 }
+
+/* The progress line of an update asked of another device (remoteUpdate.ts). */
+.updateLine {
+  display: block;
+  margin-top: 4px;
+  color: var(--text2);
+}
+.updateLine[data-tone="ok"] {
+  color: var(--ok-fg);
+}
+.updateLine[data-tone="bad"] {
+  color: var(--bad-fg);
+}

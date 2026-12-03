@@ -921,3 +921,71 @@ describe("update available (R5)", () => {
     expect(document.querySelector("[data-update-available], [data-self-update]")).toBeNull();
   });
 });
+
+describe("updating a device from here (R6)", () => {
+  const behind = { newest_known: { version: "v0.2.0", checked_at: "2026-12-01T08:12:00" }, behind: ["v0.1.0"] };
+  const studio = { ...STUDIO, mads_version: "v0.1.0", version_compare: "different" as const };
+  const ev = (seq: number, type: string, payload: object) => ({ seq, timestamp: new Date().toISOString(), type, actor: "update", payload });
+  const open = async () => {
+    fireEvent.click(await screen.findByText(studio.name));
+    return q("[data-update-button]");
+  };
+
+  it("asks the device after a confirm, follows its long-poll, then its own log", async () => {
+    let polls = 0;
+    let asked = false;
+    const calls = mountSection({ ...meshed(), mads_version: "v0.1.0" }, [studio], {
+      "GET /update/behind": behind,
+      "GET /peers/mac-studio/events/head": { seq: 9 },
+      // The device's log has nothing until it is asked; then it says it waits.
+      "GET /peers/mac-studio/events": () =>
+        asked
+          ? [
+              ev(10, "update.requested", { version: "v0.2.0", by: { device: "FP", name: "pop-os" } }),
+              ev(11, "update.staged", { version: "v0.2.0" }),
+              ev(12, "update.waiting", { version: "v0.2.0", busy: { turns: 1, pipeline_tasks: 0 } }),
+            ]
+          : [],
+      "POST /peers/mac-studio/update/remote": () => {
+        asked = true;
+        return { id: "u1", target: "v0.2.0", state: "downloading", version: 1, done: 0, total: 100 };
+      },
+      "GET /peers/mac-studio/update/remote/u1": () => (++polls === 1 ? { id: "u1", target: "v0.2.0", state: "downloading", version: 2, done: 50, total: 100 } : { id: "u1", target: "v0.2.0", state: "switch_requested", version: 3 }),
+    });
+    const button = await open();
+    expect(button.textContent).toBe("Update to v0.2.0");
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("mac-studio downloads and checks v0.2.0, then installs it when it's idle. Its user can postpone it");
+    expect(calls.some((c) => c.path === "/peers/mac-studio/update/remote")).toBe(false);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Update to v0.2.0" }));
+    await waitFor(() => expect(calls.find((c) => c.method === "POST" && c.path === "/peers/mac-studio/update/remote")?.body).toEqual({ version: "v0.2.0" }));
+    // Then the device's own log says it is waiting for work to finish.
+    await waitFor(() => expect(document.querySelector("[data-update-progress]")?.textContent).toBe("Waiting for mac-studio to be idle (1 working) to switch to v0.2.0."));
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says why when the device refuses", async () => {
+    mountSection({ ...meshed(), mads_version: "v0.1.0" }, [studio], {
+      "GET /update/behind": behind,
+      "GET /peers/mac-studio/events/head": { seq: 9 },
+      "GET /peers/mac-studio/events": [],
+      "POST /peers/mac-studio/update/remote": () => new Response(JSON.stringify({ code: "dev_build", error: "x" }), { status: 409 }),
+    });
+    fireEvent.click(await open());
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Update to v0.2.0" }));
+    expect((await q("[data-update-error]")).textContent).toBe("mac-studio runs a development build, which isn't updated this way.");
+  });
+
+  it("offers nothing below admin there, or with nothing to update to", async () => {
+    mountSection({ ...meshed(), mads_version: "v0.1.0" }, [{ ...studio, remote: { ...studio.remote, level: "control" as const } }], { "GET /update/behind": behind });
+    fireEvent.click(await screen.findByText(studio.name));
+    await q("[data-update-detail]");
+    expect(document.querySelector("[data-update-button]")).toBeNull();
+    cleanup();
+    mountSection({ ...meshed(), mads_version: "v0.1.0" }, [studio], { "GET /update/behind": { newest_known: null, behind: [] } });
+    fireEvent.click(await screen.findByText(studio.name));
+    await q("[data-version-tag]");
+    expect(document.querySelector("[data-update-button]")).toBeNull();
+  });
+});

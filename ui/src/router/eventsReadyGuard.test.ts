@@ -48,7 +48,8 @@ describe("eventsReady guard", () => {
       if (!/\bsubscribeToEvents\(/.test(body)) continue;
       const rel = relative(SRC, file);
       callers.push(rel);
-      if (/\beventsReady/.test(body) || rel in LIVE_ONLY) continue;
+      // peerEventsReady is the same barrier for a peer lane (subscribeToEvents({ peer })).
+      if (/\b(?:eventsReady|peerEventsReady)/.test(body) || rel in LIVE_ONLY) continue;
       failures.push(
         `${rel} calls subscribeToEvents( but never references eventsReady. ` +
           `If it reads state on mount, do subscribe → await eventsReady() → read → merge ` +

@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
+import { useState } from "react";
 import { Button } from "../../../../components/Button/Button";
+import { ConfirmDialog } from "../../../../components/ConfirmDialog/ConfirmDialog";
 import { FingerprintGroups } from "../../../../components/Fingerprint/Fingerprint";
 import { SegmentedControl } from "../../../../components/SegmentedControl/SegmentedControl";
 import { Select } from "../../../../components/Select/Select";
@@ -8,7 +10,9 @@ import { SettingsCard } from "../../SettingsCard";
 import type { DeviceRow, PeerCeilings, SelfMesh } from "../../../../router/devices";
 import { ActivityList } from "./DeviceActivity";
 import { dateTime, hostsSessions, levelOf, updateDetail, versionDetail, type UpdateOffer } from "./model";
+import { confirmCopy } from "./remoteUpdate";
 import { TroubleshootConnection } from "./TroubleshootConnection";
+import { useRemoteUpdate } from "./useRemoteUpdate";
 import styles from "./PairedDevices.module.css";
 
 export const TRUST_OPTIONS = [
@@ -65,6 +69,9 @@ export function DeviceDetails({ row, rows, onCeilings, onRemove, busy, mesh, hos
   const idp = `adv-${row.id}`;
   const version = versionDetail(row, host);
   const updateLine = updateDetail(offer ?? null, host);
+  const remote = useRemoteUpdate(row, offer ?? null);
+  const [confirming, setConfirming] = useState(false);
+  const progressing = remote.starting || ["asking", "downloading", "staged", "requested", "waiting", "restarting"].includes(remote.progress.kind);
   const c1 = ceilings.full_trust_chat === "refused" || ceilings.full_trust_chat === "held" ? "refused" : "allowed";
   return (
     <div className={styles.detail} id={`detail-${row.id}`}>
@@ -123,8 +130,38 @@ export function DeviceDetails({ row, rows, onCeilings, onRemove, busy, mesh, hos
                   <span className={styles.versionValue}>{version.value}</span>
                 </OptRow>
               )}
-              {updateLine && (
-                <OptRow label="Update" help={<span data-update-detail="">{updateLine}</span>} />
+              {(updateLine || remote.line) && (
+                <OptRow
+                  label="Update"
+                  help={
+                    <>
+                      {updateLine && <span data-update-detail="">{updateLine}</span>}
+                      {remote.line && (
+                        <span className={styles.updateLine} data-update-progress={remote.progress.kind} data-tone={remote.line.tone} role="status">
+                          {remote.line.text}
+                        </span>
+                      )}
+                      {remote.error && (
+                        <span className={styles.updateLine} data-tone="bad" role="alert" data-update-error="">
+                          {remote.error}
+                        </span>
+                      )}
+                    </>
+                  }
+                >
+                  {remote.available && (
+                    <>
+                      <Button size="sm" variant="primary" disabled={progressing || busy} onClick={() => setConfirming(true)} data-update-button="">
+                        {offer ? `Update to ${offer.target}` : "Update"}
+                      </Button>
+                      {remote.canStop && (
+                        <Button size="sm" onClick={remote.stop} data-update-stop="">
+                          Stop
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </OptRow>
               )}
               <OptRow
                 stacked
@@ -163,6 +200,20 @@ export function DeviceDetails({ row, rows, onCeilings, onRemove, busy, mesh, hos
           )}
         </SettingsCard>
       </div>
+      {offer && (
+        <ConfirmDialog
+          open={confirming}
+          title={confirmCopy(row.name, offer.target).title}
+          description={confirmCopy(row.name, offer.target).description}
+          confirmLabel={confirmCopy(row.name, offer.target).confirm}
+          confirmTone="primary"
+          onConfirm={() => {
+            setConfirming(false);
+            remote.start();
+          }}
+          onCancel={() => setConfirming(false)}
+        />
+      )}
     </div>
   );
 }

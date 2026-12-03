@@ -5,9 +5,11 @@ import { describeAppUpdate, type AppUpdateAction, type AppUpdateState } from "./
 /**
  * What the app-wide update banner is told, as a small pure type. Today it is
  * derived from GET /update/status plus what this window observed
- * (fromUpdateStatus); decision 26's update.* events (requested, staged,
- * waiting, switched, rolled_back) map onto the same states later. `by` is the
- * device that asked for it, when the source knows (remote updates).
+ * (fromUpdateStatus). `by` is the paired device that asked for the update,
+ * from the status's request and switch state (`mads up` carries who asked
+ * from the request through the switch), so a remote update reads the same as
+ * a local one with one more line. It is the same record decision 26's
+ * update.* events are written from.
  */
 export type UpdateBannerState =
   | { kind: "none" }
@@ -114,6 +116,11 @@ export function withAppUpdate(state: UpdateBannerState, app: AppUpdateState): Up
  * window has seen a switch pending or under way (a rollback from long ago, or
  * from before the window opened, is the About card's to show, not a banner).
  */
+/** The name of the paired device that asked for the update the status shows, if one did. */
+export function askedBy(status: UpdateStatus | null): string | undefined {
+  return status?.pending_request?.by?.name || status?.supervisor?.switch?.by?.name || undefined;
+}
+
 export function fromUpdateStatus(
   status: UpdateStatus | null,
   ctx: { restarting: boolean; sawInFlight: boolean },
@@ -122,8 +129,9 @@ export function fromUpdateStatus(
   const sw = status.supervisor.switch;
   const pending = status.pending_request;
   const version = pending?.name ?? sw?.to ?? status.stage.version ?? "";
+  const by = askedBy(status);
   if (ctx.restarting || sw?.phase === "switching" || (pending && pending.mode === "now" && status.supervisor.present)) {
-    return { kind: "restarting", version };
+    return { kind: "restarting", version, by };
   }
   if (pending) {
     return {
@@ -131,10 +139,11 @@ export function fromUpdateStatus(
       version,
       working: workingCount(sw?.busy ?? status.busy),
       supervised: status.supervisor.present,
+      by,
     };
   }
   if ((sw?.phase === "rolled_back" || sw?.phase === "failed") && ctx.sawInFlight) {
-    return { kind: "rolled_back", version: sw.to ?? "", reason: sw.detail || undefined };
+    return { kind: "rolled_back", version: sw.to ?? "", reason: sw.detail || undefined, by };
   }
   return { kind: "none" };
 }

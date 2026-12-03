@@ -699,7 +699,7 @@ const DEVICES_STORE_EVENTS = [...ROW_EVENTS, ...DEVICE_EVENTS];
 // The setup window, pairings started in it, and where the Mesh Service listens.
 const SELF_STORE_EVENTS = ["device.settings_changed", "device.discoverable", "device.pair_started", "device.pairing_abandoned", "mesh.listening"];
 const PAIR_REQUESTS_STORE_EVENTS = ["device.pair_requested", "device.pair_declined", "device.paired"];
-const DEVICE_ACTIVITY_EVENTS = [...DEVICE_EVENTS, "device.pair_started", "device.pairing_abandoned", "device.level_uncapped", "peer.reachability_changed", "session.device_message", "session.device_sign_in"];
+const DEVICE_ACTIVITY_EVENTS = [...DEVICE_EVENTS, "device.pair_started", "device.pairing_abandoned", "device.level_uncapped", "peer.reachability_changed", "session.device_message", "session.device_sign_in", "update.requested"];
 
 export const devicesStore = liveStore(devicesApi.list, (on) => subscribeToEvents({ types: DEVICES_STORE_EVENTS }, on));
 export const selfStore = liveStore(devicesApi.self, (on) => subscribeToEvents({ types: SELF_STORE_EVENTS }, on));

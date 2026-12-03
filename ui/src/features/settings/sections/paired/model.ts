@@ -1,6 +1,7 @@
 import type { DeviceRow, Level, SelfDevice, UpdateBehind } from "../../../../router/devices";
 import type { Envelope } from "../../../../router/types";
 import { daysUntil, effectiveReachability, inDays, TAILSCALE_ID } from "./network";
+import { showVersion } from "../../state/updateView";
 
 /**
  * Settings → Paired devices' wording and rules, kept out of the components
@@ -353,6 +354,11 @@ interface DevicePayload {
   /** session.device_sign_in: starting, or how it ended. */
   provider?: string;
   state?: string;
+  /** update.*: the release (requested, staged, waiting), or its from and to. */
+  version?: string;
+  from?: string;
+  to?: string;
+  busy?: { turns: number; pipeline_tasks: number };
 }
 
 /** "device:<name>/<short>" → the device's current name (by its short fingerprint), else the name it had. */
@@ -524,9 +530,27 @@ export function activityLine(env: Envelope, rows: DeviceRow[], now?: Date, prev?
       return line("neutral", "Message", [...actor, "sent a message to a session"]);
     case "session.device_sign_in":
       return line(p.state === "signed_in" ? "ok" : "neutral", "Sign-in", [...actor, signInWords(p.state)]);
+    case "update.requested":
+      return line("info", "Update", [...actor, `asked this device to update to ${showVersion(p.version)}`]);
+    case "update.staged":
+      return line("neutral", "Update", [...updateBy(p), `${showVersion(p.version)} is ready on this device`]);
+    case "update.waiting":
+      return line("neutral", "Update", [...updateBy(p), `${showVersion(p.version)} waits for this device to be idle`]);
+    case "update.switched":
+      return line("ok", "Update", [...updateBy(p), `this device now runs ${showVersion(p.to)}`]);
+    case "update.rolled_back":
+      return line("bad", "Update", [...updateBy(p), `${showVersion(p.to)} didn't come up, so this device went back to ${showVersion(p.from)}${p.reason ? `: ${p.reason}` : ""}`]);
     default:
       return line("neutral", "Action", [...actor, humanize(env.type)]);
   }
+}
+
+/** "Asked for by mac: " before an update milestone the log says a device asked for (an admin reads who). */
+function updateBy(p: DevicePayload): ActivityPart[] {
+  // update.*'s `by` is the device that asked (not device.settings_changed's string).
+  const asked = (p as { by?: unknown }).by;
+  const name = asked && typeof asked === "object" ? (asked as { name?: string }).name : undefined;
+  return name ? [{ bold: name }, " asked: "] : [];
 }
 
 /** A device's sign-in to a session's login here, as it started or ended. */

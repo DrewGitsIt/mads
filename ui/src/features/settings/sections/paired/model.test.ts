@@ -210,6 +210,21 @@ describe("mads version (docs/RELEASES-DESIGN.md R1)", () => {
   });
 });
 
+describe("update events in the activity log (R6)", () => {
+  const dev = "device:mac/ABCD-EFGH";
+  it("words what a device asked, and the host's own milestones", () => {
+    expect(text({ ...env("update.requested", { version: "v0.2.0", by: { device: "FP", name: "mac" } }), actor: dev })).toBe("mac asked this device to update to v0.2.0");
+    expect(activityLine(env("update.requested", { version: "v0.2.0" }, dev), [MAC, PHONE, DISPLAY]).chip).toEqual({ tone: "info", label: "Update" });
+    expect(text(env("update.staged", { version: "v0.2.0", by: { device: "FP", name: "mac" } }, "update"))).toBe("mac asked: v0.2.0 is ready on this device");
+    expect(text(env("update.staged", { version: "v0.2.0" }, "update"))).toBe("v0.2.0 is ready on this device");
+    expect(text(env("update.waiting", { version: "v0.2.0", busy: { turns: 1, pipeline_tasks: 0 } }, "update"))).toBe("v0.2.0 waits for this device to be idle");
+    expect(text(env("update.switched", { from: "v0.1.0", to: "v0.2.0" }, "update"))).toBe("this device now runs v0.2.0");
+    expect(text(env("update.rolled_back", { from: "v0.1.0", to: "v0.2.0", reason: "data exited" }, "update"))).toBe(
+      "v0.2.0 didn't come up, so this device went back to v0.1.0: data exited",
+    );
+  });
+});
+
 describe("update available (docs/RELEASES-DESIGN.md R5)", () => {
   const behind = { newest_known: { version: "v0.2.0", checked_at: "2026-12-01T08:12:00" }, behind: ["v0.1.0", "v0.1.0-rc.1"] };
 

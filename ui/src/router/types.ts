@@ -2381,6 +2381,15 @@ export interface UpdateSwitchState {
   /** Peers that didn't answer a hello once the new services were up (a warning, never a rollback). */
   warnings?: string[];
   at: string;
+  /** The paired device that asked for this update (decision 25); absent for this device's own user. */
+  by?: UpdateBy;
+  requested_at?: string;
+}
+
+/** mirrors pkg/upctl By: the paired device an update was asked for by. */
+export interface UpdateBy {
+  device: string;
+  name?: string;
 }
 
 export type UpdateMode = "when_idle" | "now";
@@ -2390,6 +2399,7 @@ export interface UpdateRequest {
   name: string;
   mode: UpdateMode;
   requested_at: string;
+  by?: UpdateBy;
 }
 
 /** What the shell should do about the app package (services/update app.go). */

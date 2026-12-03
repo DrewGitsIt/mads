@@ -76,6 +76,24 @@ describe("useUpdateBanner", () => {
     expect(window.sessionStorage.getItem(UPDATED_FLAG_KEY)).toBe("v2");
   });
 
+  it("the switched banner names the device that asked, as the pending one did", async () => {
+    const { result } = await boot();
+    await setHealth("live");
+    const by = { device: "FP-MAC", name: "mac" };
+    act(() =>
+      setUpdateStatus({
+        ...structuredClone(fixtureUpdateStatus),
+        supervisor: { present: true, switch: { phase: "waiting_idle", to: "v2", at: "", by, busy: { turns: 1, pipeline_tasks: 0 } } },
+        pending_request: { name: "v2", mode: "when_idle", requested_at: "", by },
+      }),
+    );
+    await flush();
+    expect(result.current.state).toMatchObject({ kind: "pending", by: "mac" });
+    routerVersion = "v2";
+    await dropAndReturn();
+    expect(result.current.state).toEqual({ kind: "switched", version: "v2", by: "mac" });
+  });
+
   it("defers the reload while the user is typing in a field", async () => {
     const { result } = await boot();
     await setHealth("live");

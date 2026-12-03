@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fixtureUpdateStatus } from "../../router/fixtures";
 import type { UpdateStatus } from "../../router/types";
-import { describeUpdateBanner, fromUpdateStatus, withAppUpdate, type UpdateBannerState } from "./updateBanner";
+import { askedBy, describeUpdateBanner, fromUpdateStatus, withAppUpdate, type UpdateBannerState } from "./updateBanner";
 import type { AppUpdateState } from "./appUpdateView";
 
 describe("describeUpdateBanner", () => {
@@ -55,6 +55,19 @@ describe("fromUpdateStatus", () => {
   it("a now request and a switching phase are restarting", () => {
     expect(fromUpdateStatus(withStatus({ pending_request: { ...pending, mode: "now" } }), ctx).kind).toBe("restarting");
     expect(fromUpdateStatus(withStatus({ sw: { phase: "switching", to: "v0.5.0", at: "" } }), ctx)).toEqual({ kind: "restarting", version: "v0.5.0" });
+  });
+  it("names the paired device that asked, from the request and the switch state", () => {
+    const by = { device: "FP-MAC", name: "mac" };
+    expect(askedBy(withStatus({}))).toBeUndefined();
+    const s = withStatus({ pending_request: { ...pending, by }, sw: { phase: "waiting_idle", to: "v0.5.0", at: "", by, busy: { turns: 1, pipeline_tasks: 0 } } });
+    expect(askedBy(s)).toBe("mac");
+    expect(fromUpdateStatus(s, ctx)).toEqual({ kind: "pending", version: "v0.5.0", working: 1, supervised: true, by: "mac" });
+    expect(describeUpdateBanner(fromUpdateStatus(s, ctx))).toMatchObject({ description: "Staged by mac." });
+    // The same banner for a local update, without the line.
+    expect(describeUpdateBanner(fromUpdateStatus(withStatus({ pending_request: pending }), ctx))).toMatchObject({ description: undefined });
+    // Restarting and a rollback keep it (the switch state carries who asked).
+    expect(fromUpdateStatus(withStatus({ sw: { phase: "switching", to: "v0.5.0", at: "", by } }), ctx)).toEqual({ kind: "restarting", version: "v0.5.0", by: "mac" });
+    expect(fromUpdateStatus(withStatus({ sw: { phase: "rolled_back", to: "v0.5.0", at: "", detail: "no", by } }), { ...ctx, sawInFlight: true })).toEqual({ kind: "rolled_back", version: "v0.5.0", reason: "no", by: "mac" });
   });
   it("a rollback shows only if this window saw the switch under way", () => {
     const s = withStatus({ sw: { phase: "rolled_back", to: "v0.5.0", at: "", detail: "unhealthy" } });

@@ -6,7 +6,7 @@ import { needsPolling } from "../settings/state/updateView";
 import { UPDATE_POLL_MS } from "../settings/state/useUpdateCheck";
 import { isEditingText, reloadReason, reloadWaitMs, servicesChanged, type ReloadReason } from "./reloadPolicy";
 import { useAppUpdate } from "./useAppUpdate";
-import { fromUpdateStatus, switchInFlight, withAppUpdate, type UpdateBannerAction, type UpdateBannerState } from "./updateBanner";
+import { askedBy, fromUpdateStatus, switchInFlight, withAppUpdate, type UpdateBannerAction, type UpdateBannerState } from "./updateBanner";
 
 /** Set just before an update reload, read once after it: the "Updated to vX" confirmation. */
 export const UPDATED_FLAG_KEY = "mads.updatedTo";
@@ -27,6 +27,8 @@ interface Switched {
   version: string;
   at: number;
   reason: ReloadReason;
+  /** The paired device that asked for it, from the last status this window read. */
+  by?: string;
 }
 
 export interface UseUpdateBanner {
@@ -52,6 +54,8 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
   reloadRef.current = reload;
 
   const status = useUpdateStatusSnapshot();
+  const statusRef = useRef(status);
+  statusRef.current = status;
   const [restarting, setRestarting] = useState(false);
   const [switched, setSwitched] = useState<Switched | null>(null);
   const [confirmed, setConfirmed] = useState<string | null>(null);
@@ -71,7 +75,7 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
       const last = Number(window.sessionStorage.getItem(PRELOAD_RELOAD_KEY) ?? 0);
       if (Date.now() - last < PRELOAD_LOOP_GUARD_MS) return;
     }
-    const s = { version, at: Date.now(), reason };
+    const s = { version, at: Date.now(), reason, by: askedBy(statusRef.current) };
     switchedRef.current = s;
     setSwitched(s);
   }, []);
@@ -221,7 +225,7 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
   );
 
   let state: UpdateBannerState;
-  if (switched) state = { kind: "switched", version: switched.version };
+  if (switched) state = { kind: "switched", version: switched.version, by: switched.by };
   else {
     state = fromUpdateStatus(status, { restarting, sawInFlight: sawInFlight.current });
     if (state.kind === "none" && confirmed) state = { kind: "confirmed", version: confirmed };
