@@ -282,11 +282,13 @@ var Routes = map[string]Class{
 	"POST /imports/conversations": Deny,
 	// Updating mads is this device's user's alone; an admin device staging
 	// an update on a host is R6, and will get its own route and grant.
-	"POST /update/check":        Deny,
-	"GET /update/status":        Deny,
-	"POST /update/stage":        Deny,
-	"POST /update/apply":        Deny,
-	"DELETE /update/apply":      Deny,
+	"POST /update/check":   Deny,
+	"GET /update/status":   Deny,
+	"POST /update/stage":   Deny,
+	"POST /update/apply":   Deny,
+	"DELETE /update/apply": Deny,
+	// Router-to-Update-Service callback (its idle test); nobody else calls it.
+	"GET /update/internal/busy": Deny,
 	"GET /registry/index":       Deny,
 	"POST /registry/install":    Deny,
 	"POST /registry/update":     Deny,

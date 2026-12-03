@@ -242,6 +242,7 @@ func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runne
 		Tokens:               auth.tokens,
 		Scoped:               auth.scoped,
 		SignIns:              signIns,
+		UpdateURL:            ident.updateURL,
 	}, auth.door, meshLayer(meshMgr)))
 }
 
@@ -307,6 +308,7 @@ func announceRepoChange(data *dataclient.Client) func(gitDir string) {
 // Router left running by a different checkout.
 type identity struct {
 	root, uiDist string
+	updateURL    string // the Update Service, /update/* is proxied there
 	startedAt    time.Time
 }
 
@@ -317,6 +319,13 @@ func newIdentity(uiDist string) identity {
 	}
 	if abs, err := filepath.Abs(uiDist); err == nil {
 		id.uiDist = abs
+	}
+	return id
+}
+
+func withUpdate(id identity, addr string) identity {
+	if addr != "" {
+		id.updateURL = "http://" + addr
 	}
 	return id
 }
@@ -343,6 +352,7 @@ func main() {
 	fakeNetworks := flag.String("fake-networks", "", "with -mesh-allow-loopback: a JSON file of the networks (meshnet.Network, loopback addresses only) this device is on, read every time, instead of its interfaces")
 	localAPISocket := flag.String("localapi-socket", "", "tailscaled LocalAPI socket, for finding devices on the tailnet, Tailscale vouching and the sign-in prompt; default: found as tailscale's own CLI finds it (on macOS, the Tailscale app's port and token)")
 	uiDist := flag.String("ui-dist", "ui/dist", "path to the built UI (ui/dist) served at /; missing or unbuilt serves a placeholder page. Relative to the cwd the router is launched from, not the executable — scripts/app.sh and `make run` both launch from the repo root.")
+	updateAddr := flag.String("update-addr", "", "Update Service address (host:port): /update/* is proxied there; empty answers 503")
 	flag.Parse()
 
 	// sessionArgv/pipelineArgv are built before net.Listen resolves ln.Addr()
@@ -528,7 +538,7 @@ func main() {
 	signIns := api.NewSignIns(data, filepath.Join(*madsHome, "run", "signin"))
 	reqCtx, reqCancel := context.WithCancel(context.Background())
 	defer reqCancel()
-	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return reqCtx }, Handler: newMux(data, sup, jobs, providers, creds, pf, vaultRefs, vaultSources, static.New(*uiDist), reg, filepath.Join(*madsHome, "runs"), attachmentStore, *fastmodelBaseURL, models, "http://"+*addr, newIdentity(*uiDist), guard, repoState, gitState, auth, meshMgr, signIns)}
+	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return reqCtx }, Handler: newMux(data, sup, jobs, providers, creds, pf, vaultRefs, vaultSources, static.New(*uiDist), reg, filepath.Join(*madsHome, "runs"), attachmentStore, *fastmodelBaseURL, models, "http://"+*addr, withUpdate(newIdentity(*uiDist), *updateAddr), guard, repoState, gitState, auth, meshMgr, signIns)}
 
 	// The first SIGINT/SIGTERM starts shutdown; later ones are logged, never
 	// fatal. Restoring the default action instead (what NotifyContext's stop

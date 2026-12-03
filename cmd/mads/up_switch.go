@@ -184,8 +184,10 @@ func priorMode(p *upctl.State) string {
 	return ""
 }
 
-// supervise runs until told to stop (nil) or a service we started dies,
-// acting on update requests as they come.
+// supervise runs until told to stop (nil) or a critical service we started
+// (Data, Router, Mesh) dies, acting on update requests as they come. The
+// Update Service is not critical: its death is logged and it is started
+// again after a growing pause (updateBackoff).
 func (u *upRun) supervise(ctx context.Context) error {
 	var tick <-chan time.Time
 	if u.supervisor {
@@ -193,18 +195,79 @@ func (u *upRun) supervise(ctx context.Context) error {
 		defer t.Stop()
 		tick = t.C
 	}
+	var retry <-chan time.Time // the Update Service's restart, when one is due
+	if u.updateFails > 0 {
+		// It failed to start at all, or to answer, while the others came up.
+		retry = time.After(updateBackoff(u.updateFails - 1))
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case s := <-u.died:
-			return fmt.Errorf("up: the %s (pid %d) exited on its own; last lines of its log are in %s", s.name, s.pid, s.log.Name())
+			if s.name != "update" {
+				return fmt.Errorf("up: the %s (pid %d) exited on its own; last lines of its log are in %s", s.name, s.pid, s.log.Name())
+			}
+			if time.Since(s.at) >= upUpdateStable {
+				u.updateFails = 0
+			}
+			d := updateBackoff(u.updateFails)
+			u.updateFails++
+			u.logf("the Update Service (pid %d) exited on its own; the Router answers 502 on /update/* until it is back; restarting in %s (last lines of %s:\n%s)",
+				s.pid, d, s.log.Name(), tailFile(s.log.Name(), 5))
+			retry = time.After(d)
+		case <-retry:
+			retry = nil
+			if d, ok := u.restartUpdate(); !ok {
+				retry = time.After(d)
+			}
 		case <-tick:
 			if err := u.pollRequest(ctx); err != nil {
 				return err
 			}
 		}
 	}
+}
+
+// updateBackoff is the pause before the Update Service's nth restart: 1s,
+// 2s, 4s ... capped at 30s.
+func updateBackoff(n int) time.Duration {
+	if n < 0 {
+		n = 0
+	}
+	if n > 5 {
+		n = 5
+	}
+	return min(time.Second<<n, upUpdateBackoffMax)
+}
+
+// restartUpdate starts the Update Service again, unless something already
+// answers on its address (a switch that fell through started it, or someone
+// else did). It does not wait for it: if it dies again, supervise hears of
+// it as before. ok is false when it could not even be started; retry in d.
+func (u *upRun) restartUpdate() (d time.Duration, ok bool) {
+	if _, up := u.health(u.updateAddr); up {
+		return 0, true
+	}
+	s, err := u.startUpdate()
+	if err != nil {
+		d = updateBackoff(u.updateFails)
+		u.updateFails++
+		u.logf("%v; retrying in %s", err, d)
+		return d, false
+	}
+	// The dead one's entry (and open log) is replaced by this one.
+	kept := u.started[:0]
+	for _, old := range u.started {
+		if old.name == "update" && old != s {
+			_ = old.log.Close()
+			continue
+		}
+		kept = append(kept, old)
+	}
+	u.started = kept
+	u.logf("restarted the Update Service (pid %d)", s.pid)
+	return 0, true
 }
 
 // pollRequest reads the request file once. It returns an error only when a
@@ -323,7 +386,7 @@ func (u *upRun) reusedStoppable() error {
 		started[s.name] = true
 	}
 	for _, c := range []struct{ name, key, addr string }{
-		{"Data Service", "data", u.dataAddr}, {"Router", "router", u.routerAddr},
+		{"Data Service", "data", u.dataAddr}, {"Update Service", "update", u.updateAddr}, {"Router", "router", u.routerAddr},
 	} {
 		if started[c.key] {
 			continue

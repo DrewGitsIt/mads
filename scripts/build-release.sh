@@ -6,7 +6,7 @@
 #   sh scripts/build-release.sh [-o OUTDIR] [--skip-gate] [--notes FILE]
 #
 # OUTDIR (default dist/release) ends up holding:
-#   mads-services_<v>_<os>_<arch>.tar.gz   bin/{mads,data,router,session,pipeline,mesh}, ui/, VERSION.json
+#   mads-services_<v>_<os>_<arch>.tar.gz   bin/{mads,data,router,session,pipeline,mesh,update}, ui/, VERSION.json
 #   manifest.json  SHA256SUMS
 #
 # Refuses a dirty version always (active work never ships, decision 7), and
@@ -18,7 +18,7 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$ROOT"
 
 PLATFORMS="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64"
-# Same six programs as pkg/installdir.Programs; the gate's RELEASE_PKGS
+# Same seven programs as pkg/installdir.Programs; the gate's RELEASE_PKGS
 # list is the source (scripts/releasegate checks it).
 PKGS="$(sed -n 's/^RELEASE_PKGS="\(.*\)"$/\1/p' scripts/release-gate.sh)"
 

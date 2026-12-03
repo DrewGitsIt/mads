@@ -22,7 +22,7 @@ cd "$ROOT"
 PLATFORMS="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64"
 # The programs a release ships (scripts/releasegate/devtools_test.go reads
 # this line too).
-RELEASE_PKGS="cmd/mads services/data services/router services/session services/pipeline services/mesh"
+RELEASE_PKGS="cmd/mads services/data services/router services/session services/pipeline services/mesh services/update"
 # Package trees no release program may link (dev-only: the perf harness's
 # tools, its seeder, the UI's e2e suites). Keep in step with devOnlyTrees
 # in scripts/releasegate/devtools_test.go.
@@ -122,6 +122,6 @@ log "install/first-run/uninstall smoke (W7.2)"
 MADS_RELEASE_CANDIDATE_DIR="$candidate" go test -count=1 ./scripts/smoketest/... || die "install/first-run/uninstall smoke failed"
 
 log "update smoke (W7.5): mads update check/stage/apply against a real Router and a signed test release"
-go test -count=1 -run 'TestUpdate' ./services/router/internal/api/... ./cmd/mads/... || die "update smoke failed"
+go test -count=1 -run 'TestUpdate' ./services/update/... ./services/router/internal/api/... ./cmd/mads/... || die "update smoke failed"
 
 log "release gate passed"

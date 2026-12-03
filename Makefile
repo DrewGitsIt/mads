@@ -12,7 +12,7 @@ GO_LDFLAGS   := -X github.com/drewkidwell/mads/pkg/buildinfo.version=$(MADS_VERS
 
 .PHONY: build test lint check tidy ui-deps app e2e-smoke ui-smoke ui-perf perf-tools-test release-gate check-migrations
 .PHONY: release-dry-run app-linux
-.PHONY: services ui mads data router session pipeline mesh install-local
+.PHONY: services ui mads data router session pipeline mesh update install-local
 
 build: ui-deps
 	go build ./...
@@ -22,9 +22,10 @@ build: ui-deps
 	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/session ./services/session
 	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/pipeline ./services/pipeline
 	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/mesh ./services/mesh
+	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/update ./services/update
 	npm --prefix ui run build
 
-# Build all six programs and the UI into dist/local, then install that as a
+# Build all seven programs and the UI into dist/local, then install that as a
 # new version under $MADS_HOME/versions/ and make it current (mads versions;
 # docs/RELEASES-DESIGN.md R3). Nothing running is touched: restart with
 # `scripts/app.sh --installed --restart`. Needs ui/node_modules (make ui-deps).
@@ -38,6 +39,7 @@ install-local:
 	go build -ldflags "$(GO_LDFLAGS)" -o $(LOCAL_DIST)/bin/session ./services/session
 	go build -ldflags "$(GO_LDFLAGS)" -o $(LOCAL_DIST)/bin/pipeline ./services/pipeline
 	go build -ldflags "$(GO_LDFLAGS)" -o $(LOCAL_DIST)/bin/mesh ./services/mesh
+	go build -ldflags "$(GO_LDFLAGS)" -o $(LOCAL_DIST)/bin/update ./services/update
 	npm --prefix ui run build
 	cp -R ui/dist $(LOCAL_DIST)/ui
 	$(LOCAL_DIST)/bin/mads versions install $(LOCAL_DIST) --switch
@@ -70,7 +72,7 @@ ui-deps:
 # What differs is how each one reaches a running instance.
 
 # Every Go binary, no UI, no npm. The whole set is ~2s warm.
-services: mads data router session pipeline mesh
+services: mads data router session pipeline mesh update
 
 mads:
 	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/mads ./cmd/mads
@@ -97,7 +99,7 @@ session:
 # sweep marks their sessions inactive. Relaunch from the repo root: -ui-dist
 # defaults to a cwd-relative ui/dist.
 #   kill "$$(cat ~/.mads/router.pid)"
-#   ./bin/router -addr localhost:17373 -session-cmd ./bin/session
+#   ./bin/router -addr localhost:17373 -session-cmd ./bin/session -update-addr localhost:17376
 router:
 	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/router ./services/router
 
@@ -106,6 +108,10 @@ router:
 # it alone to pick up a rebuild.
 mesh:
 	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/mesh ./services/mesh
+
+# The Update Service: the self-update flow behind the Router's /update/*.
+update:
+	go build -ldflags "$(GO_LDFLAGS)" -o $(GOBIN)/update ./services/update
 
 # Needs a restart, but a survivable one: state lives in ~/.mads/mads.db and
 # the Router's watchers re-subscribe with backoff. In-flight SSE streams break

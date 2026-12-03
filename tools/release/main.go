@@ -85,7 +85,7 @@ func versionJSON(args []string) error {
 	if err != nil {
 		return err
 	}
-	// A release is one version across all six programs (decision 8's
+	// A release is one version across all seven programs (decision 8's
 	// composed versions are for local builds, not tarballs).
 	for p, v := range in.Services {
 		if *expect != "" && v != *expect {

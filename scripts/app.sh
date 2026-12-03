@@ -90,6 +90,7 @@ GO_LDFLAGS="-X github.com/drewkidwell/mads/pkg/buildinfo.version=$(sh scripts/ve
 
 DATA_ADDR="${MADS_DATA_ADDR:-localhost:17374}"
 ROUTER_ADDR="${MADS_ROUTER_ADDR:-localhost:17373}"
+UPDATE_ADDR="${MADS_UPDATE_ADDR:-localhost:17376}"
 LOG_DIR="${MADS_APP_LOG_DIR:-/tmp}"
 
 # Every build here uses exactly go.mod's toolchain, downloading it if this
@@ -122,7 +123,7 @@ if [ "$installed" = 1 ]; then
     echo "Run make install-local (or mads versions install DIR --switch) first." >&2
     exit 1
   fi
-  for f in bin/mads bin/data bin/router bin/session bin/mesh bin/pipeline ui/index.html VERSION.json; do
+  for f in bin/mads bin/data bin/router bin/session bin/mesh bin/pipeline bin/update ui/index.html VERSION.json; do
     if [ ! -e "$INSTALL_DIR/$f" ]; then
       echo "app.sh: the install at $INSTALL_DIR is incomplete: $f is missing." >&2
       exit 1
@@ -145,7 +146,7 @@ authed_curl() {
 
 # What this script started, stopped again on exit (and only that: services it
 # reused belong to whoever started them).
-started_data="" started_router="" started_mesh=""
+started_data="" started_update="" started_router="" started_mesh=""
 cleanup() {
   # A second Ctrl-C mustn't abandon the stop halfway.
   trap '' INT TERM
@@ -162,6 +163,7 @@ cleanup() {
       sweep_children
     fi
   fi
+  [ -z "$started_update" ] || stop_pid "$started_update" "Update Service"
   [ -z "$started_data" ] || stop_pid "$started_data" "Data Service"
 }
 trap cleanup EXIT
@@ -467,17 +469,26 @@ if [ "$restart" = 1 ]; then
   stop_mesh
   stop_listener "$ROUTER_ADDR" "Router"
   sweep_children
+  stop_listener "$UPDATE_ADDR" "Update Service"
   stop_listener "$DATA_ADDR" "Data Service"
 fi
 
-# Check all three before starting any, so a refusal leaves nothing behind.
-data_running=0 router_running=0 mesh_running=0
+# Check all four before starting any, so a refusal leaves nothing behind.
+data_running=0 update_running=0 router_running=0 mesh_running=0
 if up "http://$DATA_ADDR/health"; then
   data_running=1
   if [ "$installed" = 1 ]; then
     check_reuse_installed "$DATA_ADDR" "Data Service" data ""
   else
     check_reuse "$DATA_ADDR" "Data Service" ""
+  fi
+fi
+if up "http://$UPDATE_ADDR/health"; then
+  update_running=1
+  if [ "$installed" = 1 ]; then
+    check_reuse_installed "$UPDATE_ADDR" "Update Service" update ""
+  else
+    check_reuse "$UPDATE_ADDR" "Update Service" ""
   fi
 fi
 if up "http://$ROUTER_ADDR/health"; then
@@ -498,6 +509,18 @@ if [ -n "$running_mesh" ]; then
   fi
 fi
 
+# The Update Service is not critical (it asks Data and the Router only when a
+# request arrives): start it first so its boot overlaps Data's, and wait for it
+# last. If it won't come up, the rest carries on and /update/* answers 502.
+if [ "$update_running" = 0 ]; then
+  update_cmd=./bin/update
+  if [ "$installed" = 1 ]; then update_cmd="$INSTALL_DIR/bin/update"; else go build -ldflags "$GO_LDFLAGS" -o bin/update ./services/update; fi
+  set -m
+  "$update_cmd" -addr "$UPDATE_ADDR" -data-url "http://$DATA_ADDR" -router-url "http://$ROUTER_ADDR" >> "$LOG_DIR/mads-update.log" 2>&1 &
+  started_update=$!
+  set +m
+fi
+
 if [ "$data_running" = 0 ]; then
   data_cmd=./bin/data
   if [ "$installed" = 1 ]; then data_cmd="$INSTALL_DIR/bin/data"; else go build -ldflags "$GO_LDFLAGS" -o bin/data ./services/data; fi
@@ -512,11 +535,11 @@ if [ "$data_running" = 0 ]; then
 fi
 
 if [ "$router_running" = 0 ]; then
-  router_args=(-session-cmd ./bin/session)
+  router_args=(-session-cmd ./bin/session -update-addr "$UPDATE_ADDR")
   router_cmd=./bin/router
   if [ "$installed" = 1 ]; then
     router_cmd="$INSTALL_DIR/bin/router"
-    router_args=(-session-cmd "$INSTALL_DIR/bin/session" -ui-dist "$INSTALL_DIR/ui")
+    router_args=(-session-cmd "$INSTALL_DIR/bin/session" -ui-dist "$INSTALL_DIR/ui" -update-addr "$UPDATE_ADDR")
   else
     go build -ldflags "$GO_LDFLAGS" -o bin/router ./services/router
     go build -ldflags "$GO_LDFLAGS" -o bin/session ./services/session
@@ -554,6 +577,14 @@ if [ "$mesh_running" = 0 ]; then
     exit 1
   fi
   echo "app.sh: started Mesh Service"
+fi
+
+if [ -n "$started_update" ]; then
+  if wait_up "http://$UPDATE_ADDR/health" "$started_update" "update service" "$LOG_DIR/mads-update.log"; then
+    echo "app.sh: started update service ($UPDATE_ADDR)"
+  else
+    echo "app.sh: continuing without the Update Service; /update/* answers 502 until it is started" >&2
+  fi
 fi
 
 if [ "${MADS_APP_NO_UI:-}" = 1 ]; then

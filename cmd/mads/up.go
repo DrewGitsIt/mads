@@ -26,8 +26,8 @@ import (
 
 const upUsage = `usage: mads up [--exit-on-stdin-close] [--restart] [--reuse-any]
 
-Starts the Data Service, Router and Mesh Service from this install, or
-reuses ones already running, then stays in the foreground. It prints one
+Starts the Data Service, Update Service, Router and Mesh Service from this
+install, or reuses ones already running, then stays in the foreground. It prints one
 line to stdout when the Router answers:
 
   mads up: ready http://<router-addr>
@@ -37,8 +37,11 @@ or the app); in a checkout use scripts/app.sh.
 
 On SIGINT or SIGTERM (or, with --exit-on-stdin-close, when stdin reaches
 EOF) it stops only what it started: the Mesh Service, the Router with every
-session and pipeline child, then the Data Service. Reused services are left
-running. If a service it started dies, it stops the rest and exits 1.
+session and pipeline child, the Update Service, then the Data Service. Reused
+services are left running. If the Data Service, Router or Mesh Service it
+started dies, it stops the rest and exits 1. The Update Service is not
+critical: if it dies, mads up restarts it with a growing pause (1s, 2s ...
+30s) and the Router answers 502 on /update/* meanwhile.
 
 The programs run from this install's own bin/, resolved now, so switching
 current later never mixes versions into them. A service already answering is
@@ -72,15 +75,18 @@ Environment:
   MADS_HOME         State root (default ~/.mads).
   MADS_DATA_ADDR    Data Service address (default localhost:17374).
   MADS_ROUTER_ADDR  Router address (default localhost:17373).
+  MADS_UPDATE_ADDR  Update Service address (default localhost:17376).
   MADS_APP_LOG_DIR  Where the service logs go (default $MADS_HOME/logs).
                     mads.db lives in MADS_HOME; a switch backs it up first.
 `
 
 const (
-	upStartupWait  = 30 * time.Second // as scripts/app.sh wait_up
-	upMeshWait     = 10 * time.Second
-	upStopWait     = 30 * time.Second // SIGTERM to SIGKILL, per service
-	upChildrenWait = 15 * time.Second // a pipeline takes up to 10s to stop
+	upStartupWait      = 30 * time.Second // as scripts/app.sh wait_up
+	upMeshWait         = 10 * time.Second
+	upStopWait         = 30 * time.Second // SIGTERM to SIGKILL, per service
+	upUpdateStable     = 30 * time.Second // an Update Service that ran this long before dying starts its backoff afresh
+	upUpdateBackoffMax = 30 * time.Second
+	upChildrenWait     = 15 * time.Second // a pipeline takes up to 10s to stop
 )
 
 type upOptions struct {
@@ -110,7 +116,7 @@ func parseUpArgs(args []string) (opts upOptions, help bool, err error) {
 
 // checkInstallComplete: dir holds every program and the UI mads up runs.
 func checkInstallComplete(dir string) error {
-	for _, f := range []string{"bin/data", "bin/router", "bin/session", "bin/pipeline", "bin/mesh", "ui/index.html"} {
+	for _, f := range []string{"bin/data", "bin/router", "bin/session", "bin/pipeline", "bin/mesh", "bin/update", "ui/index.html"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			return fmt.Errorf("up: the install at %s is incomplete: %s is missing", dir, f)
 		}
@@ -196,6 +202,7 @@ type upService struct {
 	pid  int
 	done chan struct{} // closed once the process has been waited for
 	log  *os.File
+	at   time.Time // when it started
 }
 
 // upRun is one `mads up` invocation.
@@ -206,6 +213,7 @@ type upRun struct {
 	home       string
 	dataAddr   string
 	routerAddr string
+	updateAddr string
 	logDir     string
 	token      string
 	stdout     io.Writer
@@ -227,6 +235,8 @@ type upRun struct {
 	pending      *upctl.Request
 	lastIdle     time.Time
 	dataLogSize  int64 // the Data Service log's size when we started
+
+	updateFails int // consecutive quick deaths of the Update Service (its restart backoff)
 }
 
 func (u *upRun) logf(format string, a ...any) {
@@ -281,8 +291,9 @@ func cmdUp(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		opts: opts, installDir: dir, info: info, home: home,
 		dataAddr:   envOr("MADS_DATA_ADDR", "localhost:17374"),
 		routerAddr: envOr("MADS_ROUTER_ADDR", "localhost:17373"),
+		updateAddr: envOr("MADS_UPDATE_ADDR", "localhost:17376"),
 		logDir:     logDir, token: tok, stdout: stdout, stderr: stderr,
-		died:      make(chan *upService, 3),
+		died:      make(chan *upService, 4),
 		startedAt: time.Now().UTC(), store: installdir.New(home), name: filepath.Base(dir),
 		switchedFrom: os.Getenv(envSwitchedFrom), rolledBack: os.Getenv(envRolledBack),
 	}
@@ -346,7 +357,7 @@ func (u *upRun) run(ctx context.Context) error {
 		return err
 	}
 
-	// Last: ready means all three are in place, not just the Router.
+	// Last: ready means every service is in place, not just the Router.
 	if _, ok := u.health(u.routerAddr); !ok {
 		return fmt.Errorf("up: the Router on %s stopped answering", u.routerAddr)
 	}
@@ -361,14 +372,18 @@ func (u *upRun) run(ctx context.Context) error {
 var errStopped = errors.New("stopped while starting")
 
 // startServices starts, or reuses, data, router and mesh, in that order,
-// each waited for until healthy.
+// each waited for until healthy, and the Update Service alongside them.
 func (u *upRun) startServices(ctx context.Context) error {
-	// Check all three before starting any, so a refusal leaves nothing behind.
+	// Check all of them before starting any, so a refusal leaves nothing behind.
 	dataUp, err := u.checkHealthService("Data Service", u.dataAddr, "data")
 	if err != nil {
 		return err
 	}
 	routerUp, err := u.checkHealthService("Router", u.routerAddr, "router")
+	if err != nil {
+		return err
+	}
+	updateUp, err := u.checkHealthService("Update Service", u.updateAddr, "update")
 	if err != nil {
 		return err
 	}
@@ -378,6 +393,18 @@ func (u *upRun) startServices(ctx context.Context) error {
 	}
 
 	bin := func(p string) string { return filepath.Join(u.installDir, "bin", p) }
+	// The Update Service is not on the critical path: it asks Data and the
+	// Router only when a request arrives. Start it first so its boot overlaps
+	// Data's, and wait for it last (below).
+	var upd *upService
+	if !updateUp {
+		var err error
+		if upd, err = u.startUpdate(); err != nil {
+			// Not fatal (see supervise): the retry timer picks it up.
+			u.logf("%v; will retry", err)
+			u.updateFails++
+		}
+	}
 	if !dataUp {
 		s, err := u.start("data", bin("data"), "-addr", u.dataAddr)
 		if err != nil {
@@ -393,7 +420,7 @@ func (u *upRun) startServices(ctx context.Context) error {
 	}
 	if !routerUp {
 		s, err := u.start("router", bin("router"),
-			"-addr", u.routerAddr, "-data-url", "http://"+u.dataAddr,
+			"-addr", u.routerAddr, "-data-url", "http://"+u.dataAddr, "-update-addr", u.updateAddr,
 			"-session-cmd", bin("session"), "-ui-dist", filepath.Join(u.installDir, "ui"))
 		if err != nil {
 			return err
@@ -420,7 +447,28 @@ func (u *upRun) startServices(ctx context.Context) error {
 		}
 		u.logf("started Mesh Service")
 	}
+	if upd != nil {
+		// Ready waits for the Update Service too, but only as long as it
+		// takes: it has been starting alongside the others. If it never
+		// comes up, mads up goes on without it and keeps trying.
+		if err := u.waitHealth(ctx, upd, u.updateAddr); err != nil {
+			if ctx.Err() != nil {
+				return errStopped
+			}
+			u.logf("the Update Service is not up (the Router answers 502 on /update/* until it is): %v", err)
+		} else if ctx.Err() != nil {
+			return errStopped
+		} else {
+			u.logf("started update service (%s)", u.updateAddr)
+		}
+	}
 	return nil
+}
+
+// startUpdate starts the Update Service from this install.
+func (u *upRun) startUpdate() (*upService, error) {
+	return u.start("update", filepath.Join(u.installDir, "bin", "update"),
+		"-addr", u.updateAddr, "-data-url", "http://"+u.dataAddr, "-router-url", "http://"+u.routerAddr)
 }
 
 // checkHealthService decides what to do about whatever answers on addr.
@@ -541,7 +589,7 @@ func (u *upRun) start(name, bin string, args ...string) (*upService, error) {
 		_ = lf.Close()
 		return nil, fmt.Errorf("up: start %s: %w", name, err)
 	}
-	s := &upService{name: name, cmd: cmd, pid: cmd.Process.Pid, done: make(chan struct{}), log: lf}
+	s := &upService{name: name, cmd: cmd, pid: cmd.Process.Pid, done: make(chan struct{}), log: lf, at: time.Now()}
 	u.started = append(u.started, s)
 	died := u.died // not u.died: a failed switch starts a new set with a new channel
 	go func() {
@@ -668,6 +716,9 @@ func (u *upRun) shutdown() {
 			u.sweepChildren()
 		}
 	}
+	if s := byName["update"]; s != nil {
+		u.stop(s, "Update Service")
+	}
 	if s := byName["data"]; s != nil {
 		u.stop(s, "Data Service")
 	}
@@ -677,7 +728,7 @@ func (u *upRun) shutdown() {
 	// Start afresh if the services are started again (a switch that fell
 	// through); the watcher above keeps draining the old channel.
 	u.started = nil
-	u.died = make(chan *upService, 3)
+	u.died = make(chan *upService, 4)
 }
 
 // sweepChildren stops every session and pipeline child still running after
@@ -816,6 +867,9 @@ func (u *upRun) restart() error {
 		return err
 	}
 	u.sweepChildren()
+	if err := u.stopListener("Update Service", u.updateAddr); err != nil {
+		return err
+	}
 	return u.stopListener("Data Service", u.dataAddr)
 }
 

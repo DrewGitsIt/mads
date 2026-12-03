@@ -1,3 +1,6 @@
+// Package api is the Update Service's HTTP API: the self-update flow's check,
+// stage, status, apply and cancel (docs/RELEASES-DESIGN.md R4), moved out of
+// the Router. The Router reverse-proxies its public /update/* routes here.
 package api
 
 import (
@@ -13,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/drewkidwell/mads/pkg/dataclient"
 	"github.com/drewkidwell/mads/pkg/installdir"
 	"github.com/drewkidwell/mads/pkg/upctl"
 	"github.com/drewkidwell/mads/pkg/update"
@@ -93,11 +97,21 @@ type updateStatus struct {
 	Busy           upctl.Busy       `json:"busy"`
 }
 
-// updater holds the update flow's in-memory state: the last check (with the
-// manifest Stage needs) and the one stage in flight.
-type updater struct {
-	opts UpdateOptions
+// Server is the update flow: the last check (with the manifest Stage needs)
+// and the one stage in flight, in memory.
+type Server struct {
+	opts    UpdateOptions
+	data    *dataclient.Client
+	home    string
+	version string
+	// Busy is decision 16's idle test. Only the Router knows which sessions
+	// have a live child, so the Update Service asks it (GET /update/internal/busy).
+	Busy func(ctx context.Context) (upctl.Busy, error)
 
+	upd *updater
+}
+
+type updater struct {
 	mu       sync.Mutex
 	check    *updateCheck
 	manifest *update.Manifest
@@ -105,7 +119,33 @@ type updater struct {
 	stage    updateStage // idle, downloading or failed; "staged" is derived from disk
 }
 
-func (s *server) store() *installdir.Store {
+// Options builds a Server.
+type Options struct {
+	Data    *dataclient.Client
+	Home    string
+	Version string
+	Busy    func(ctx context.Context) (upctl.Busy, error)
+	Update  UpdateOptions
+}
+
+// New returns the update flow's handler.
+func New(o Options) *Server {
+	return &Server{opts: o.Update, data: o.Data, home: o.Home, version: o.Version, Busy: o.Busy, upd: &updater{}}
+}
+
+// Handler is the Update Service's routes (without the front door).
+func (s *Server) Handler(health http.HandlerFunc) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", health)
+	mux.HandleFunc("POST /update/check", s.handleUpdateCheck)
+	mux.HandleFunc("GET /update/status", s.handleUpdateStatus)
+	mux.HandleFunc("POST /update/stage", s.handleUpdateStage)
+	mux.HandleFunc("POST /update/apply", s.handleUpdateApply)
+	mux.HandleFunc("DELETE /update/apply", s.handleUpdateCancel)
+	return mux
+}
+
+func (s *Server) store() *installdir.Store {
 	if s.home == "" {
 		return nil
 	}
@@ -114,7 +154,7 @@ func (s *server) store() *installdir.Store {
 
 // manifestURL: the Settings value wins, then the injected one, then the
 // default. Read fresh each time so a Settings edit needs no restart.
-func (s *server) manifestURL(ctx context.Context) (string, error) {
+func (s *Server) manifestURL(ctx context.Context) (string, error) {
 	cfg, err := s.data.Config(ctx)
 	if err != nil {
 		return "", err
@@ -122,22 +162,22 @@ func (s *server) manifestURL(ctx context.Context) (string, error) {
 	switch {
 	case cfg.UpdateFeedURL != "":
 		return cfg.UpdateFeedURL, nil
-	case s.upd.opts.ManifestURL != "":
-		return s.upd.opts.ManifestURL, nil
+	case s.opts.ManifestURL != "":
+		return s.opts.ManifestURL, nil
 	}
 	return DefaultManifestURL, nil
 }
 
-func (s *server) trustedKeys() ([]ed25519.PublicKey, error) {
-	if s.upd.opts.Keys != nil {
-		return s.upd.opts.Keys, nil
+func (s *Server) trustedKeys() ([]ed25519.PublicKey, error) {
+	if s.opts.Keys != nil {
+		return s.opts.Keys, nil
 	}
 	return update.TrustedKeys()
 }
 
 // handleUpdateCheck is a user-initiated network call (decision 15): once per
 // click or Settings open, never on a timer.
-func (s *server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	url, err := s.manifestURL(r.Context())
 	if err != nil {
 		writeErrMsg(w, http.StatusInternalServerError, "update check: ", err)
@@ -154,7 +194,7 @@ func (s *server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		res.Detail = "could not load the release keys: " + kerr.Error()
 	} else {
 		ctx, cancel := context.WithTimeout(r.Context(), checkTimeout)
-		m, signed, err = update.FetchManifest(ctx, s.upd.opts.HTTP, url, keys)
+		m, signed, err = update.FetchManifest(ctx, s.opts.HTTP, url, keys)
 		cancel()
 		if err != nil {
 			// Unreachable or untrusted is data, not a 500.
@@ -178,7 +218,7 @@ func (s *server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 }
 
 // judgeManifest fills in what a verified manifest means for this Router.
-func (s *server) judgeManifest(res *updateCheck, m *update.Manifest) {
+func (s *Server) judgeManifest(res *updateCheck, m *update.Manifest) {
 	res.LatestVersion = m.Version
 	cmp, err := update.CompareVersions(m.Version, s.version)
 	if err == nil {
@@ -213,7 +253,7 @@ func (s *server) judgeManifest(res *updateCheck, m *update.Manifest) {
 // stagedVersion is the installed release an apply would switch to: the
 // checked version if it is installed, else the newest installed one newer
 // than this Router. Derived from disk, so it survives a Router restart.
-func (s *server) stagedVersion() string {
+func (s *Server) stagedVersion() string {
 	st := s.store()
 	if st == nil || !update.IsRelease(s.version) {
 		return ""
@@ -247,42 +287,12 @@ func (s *server) stagedVersion() string {
 	return best
 }
 
-// busy is decision 16's idle test. Turns: sessions whose child is alive and
-// whose record says the agent is working (one Data call, no fan-out to the
-// sessions). Pipeline tasks: live pipeline children, which exist only while
-// a run is executing.
-func (s *server) busy(ctx context.Context) (upctl.Busy, error) {
-	var b upctl.Busy
-	if s.sup == nil {
-		return b, nil
-	}
-	// Every session this Router has a live child for, read one by one: not
-	// a list of "active" sessions, because a record can say inactive while
-	// its child runs (another Router's boot sweep on a shared database,
-	// 2026-12-02), and missing a working agent here would switch under it.
-	for id := range s.sup.SessionAddrs() {
-		sess, err := s.data.Session(ctx, id)
-		if err != nil {
-			return b, err
-		}
-		if sess.AgentState != nil && sess.AgentState.State == "working" {
-			b.Turns++
-		}
-	}
-	for _, c := range s.sup.Children() {
-		if c.Kind == "pipeline" {
-			b.PipelineTasks++
-		}
-	}
-	return b, nil
-}
-
-func (s *server) updateStatus(ctx context.Context) (updateStatus, error) {
+func (s *Server) updateStatus(ctx context.Context) (updateStatus, error) {
 	url, err := s.manifestURL(ctx)
 	if err != nil {
 		return updateStatus{}, err
 	}
-	b, err := s.busy(ctx)
+	b, err := s.Busy(ctx)
 	if err != nil {
 		return updateStatus{}, err
 	}
@@ -316,7 +326,7 @@ func (s *server) updateStatus(ctx context.Context) (updateStatus, error) {
 	return st, nil
 }
 
-func (s *server) writeUpdateStatus(w http.ResponseWriter, r *http.Request, code int) {
+func (s *Server) writeUpdateStatus(w http.ResponseWriter, r *http.Request, code int) {
 	st, err := s.updateStatus(r.Context())
 	if err != nil {
 		// Not knowing the busy count must never read as idle to mads up.
@@ -326,15 +336,15 @@ func (s *server) writeUpdateStatus(w http.ResponseWriter, r *http.Request, code 
 	writeJSON(w, code, st)
 }
 
-func (s *server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
 	s.writeUpdateStatus(w, r, http.StatusOK)
 }
 
 // handleUpdateStage downloads the checked release in the background.
-func (s *server) handleUpdateStage(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleUpdateStage(w http.ResponseWriter, r *http.Request) {
 	st := s.store()
 	if st == nil {
-		writeErrMsg(w, http.StatusInternalServerError, "update stage: ", errors.New("the Router has no mads home"))
+		writeErrMsg(w, http.StatusInternalServerError, "update stage: ", errors.New("the Update Service has no mads home"))
 		return
 	}
 	u := s.upd
@@ -372,11 +382,11 @@ func (s *server) handleUpdateStage(w http.ResponseWriter, r *http.Request) {
 	s.writeUpdateStatus(w, r, http.StatusAccepted)
 }
 
-func (s *server) runStage(st *installdir.Store, m *update.Manifest, signed update.SignedManifest, art update.Artifact) {
+func (s *Server) runStage(st *installdir.Store, m *update.Manifest, signed update.SignedManifest, art update.Artifact) {
 	ctx, cancel := context.WithTimeout(context.Background(), stageTimeout)
 	defer cancel()
 	u := s.upd
-	_, err := update.Stage(ctx, u.opts.HTTP, m, art, st, update.StageOptions{
+	_, err := update.Stage(ctx, s.opts.HTTP, m, art, st, update.StageOptions{
 		Signed: signed,
 		Progress: func(done, total int64) {
 			u.mu.Lock()
@@ -387,7 +397,7 @@ func (s *server) runStage(st *installdir.Store, m *update.Manifest, signed updat
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if err != nil {
-		log.Printf("router: stage %s: %v", m.Version, err)
+		log.Printf("update: stage %s: %v", m.Version, err)
 		u.stage = updateStage{Phase: stageFailed, Version: m.Version, Detail: err.Error()}
 		return
 	}
@@ -403,7 +413,7 @@ type applyBody struct {
 // Router never switches itself; with no live `mads up` the request is still
 // written (a later `mads up` may act on it) and the status says nobody is
 // listening.
-func (s *server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 	var body applyBody
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
 		writeErrMsg(w, http.StatusBadRequest, "update apply: ", fmt.Errorf(`want {"mode":"when_idle"|"now"}: %w`, err))
@@ -414,7 +424,7 @@ func (s *server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.home == "" {
-		writeErrMsg(w, http.StatusInternalServerError, "update apply: ", errors.New("the Router has no mads home"))
+		writeErrMsg(w, http.StatusInternalServerError, "update apply: ", errors.New("the Update Service has no mads home"))
 		return
 	}
 	name := s.stagedVersion()
@@ -431,7 +441,7 @@ func (s *server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 
 // handleUpdateCancel withdraws a pending request ("Later"). Once `mads up`
 // has begun switching it has already taken the request, and this is a no-op.
-func (s *server) handleUpdateCancel(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleUpdateCancel(w http.ResponseWriter, r *http.Request) {
 	if s.home != "" {
 		if err := upctl.ClearRequest(s.home); err != nil {
 			writeErrMsg(w, http.StatusInternalServerError, "update cancel: ", err)
@@ -439,4 +449,16 @@ func (s *server) handleUpdateCancel(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.writeUpdateStatus(w, r, http.StatusOK)
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("update: encode response: %v", err)
+	}
+}
+
+func writeErrMsg(w http.ResponseWriter, code int, format string, err error) {
+	writeJSON(w, code, map[string]string{"error": format + err.Error()})
 }

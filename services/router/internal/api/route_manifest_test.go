@@ -89,6 +89,7 @@ var routeManifest = []struct {
 	{"GET", "/preflight", "GET /preflight"},
 	{"GET", "/version", "GET /version"},
 	{"POST", "/update/check", "POST /update/check"},
+	{"GET", "/update/internal/busy", "GET /update/internal/busy"},
 	{"GET", "/providers", "GET /providers"},
 	{"GET", "/providers/behaviors", "GET /providers/behaviors"},
 	{"GET", "/providers/openai/models", "GET /providers/{name}/models"},

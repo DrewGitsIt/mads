@@ -21,7 +21,7 @@ import (
 func fakeInstall(t *testing.T, home, name string, dirty bool, complete bool) {
 	t.Helper()
 	dir := filepath.Join(home, "versions", name)
-	files := []string{"bin/data", "bin/router", "bin/session", "bin/pipeline", "bin/mesh", "ui/index.html"}
+	files := []string{"bin/data", "bin/router", "bin/session", "bin/pipeline", "bin/mesh", "bin/update", "ui/index.html"}
 	if !complete {
 		files = files[:1]
 	}
@@ -216,7 +216,7 @@ func waitState(t *testing.T, home string, ok func(*upctl.State) bool) *upctl.Sta
 func switchEnv(t *testing.T) (home string, env []string, dataAddr, routerAddr string) {
 	t.Helper()
 	if testing.Short() {
-		t.Skip("builds six programs")
+		t.Skip("builds seven programs")
 	}
 	if _, err := os.Stat("/proc/self/exe"); err != nil {
 		t.Skip("needs /proc")
@@ -224,7 +224,7 @@ func switchEnv(t *testing.T) (home string, env []string, dataAddr, routerAddr st
 	home = t.TempDir()
 	dataAddr, routerAddr = freeAddr(t), freeAddr(t)
 	env = []string{"MADS_DATA_ADDR=" + dataAddr, "MADS_ROUTER_ADDR=" + routerAddr,
-		"MADS_APP_LOG_DIR=" + t.TempDir()}
+		"MADS_UPDATE_ADDR=" + freeAddr(t), "MADS_APP_LOG_DIR=" + t.TempDir()}
 	return
 }
 

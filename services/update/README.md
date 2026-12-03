@@ -1,0 +1,63 @@
+# Update Service
+
+The self-update flow's check, stage and apply requests
+([docs/RELEASES-DESIGN.md](../../docs/RELEASES-DESIGN.md), R4), as its own
+long-lived process, so the Router doesn't link the release-trust code.
+
+It owns:
+- **The manifest check**: fetches the release manifest (the Settings update feed
+  URL, else the `-manifest-url` flag, else the stable channel's latest) and its
+  signature, and says whether a newer version is available. A failed check is
+  data in a 200 answer, not an HTTP error.
+- **Signature verification**: a manifest is trusted only if an Ed25519 key built
+  into this binary (`pkg/update/keys/*.pem`) signed it, and each download only if
+  it matches the manifest's checksum. A release build trusts nothing else. Only a
+  binary built with `-tags updatetest` also trusts the key file
+  `$MADS_UPDATE_TEST_KEYS` names (`pkg/update/keys_testtag.go`); that is for
+  `scripts/updatesmoke` and never ships.
+- **Download and staging**: one download at a time, verified and unpacked as a new
+  tree under `$MADS_HOME/versions/` (`pkg/installdir`). A staged version survives a
+  restart: it is derived from disk, not remembered.
+- **Apply requests**: `POST /update/apply` writes the request file
+  (`pkg/upctl`: switch to this version, now or when idle); `DELETE /update/apply`
+  withdraws it. It also reports the switch's progress and `mads up`'s state in
+  `GET /update/status`.
+
+It does **not**:
+- Make the switch. That is `mads up` (`cmd/mads/up_switch.go`): it reads the
+  request file, waits for idle if asked, backs up the database, repoints
+  `current` and execs the new version. This service only writes the request.
+- Know what is busy. Only the Router knows which sessions and pipeline runs have
+  a live child, so the idle test asks it (`GET /update/internal/busy`). If it cannot
+  find out, `GET /update/status` fails with 502; not knowing is never "idle".
+- Own state. There is no database; the Settings feed URL is read from the Data
+  Service on each request, and everything else is files under `$MADS_HOME`.
+
+Its only caller is the **Router**, which keeps the public `/update/*` routes and
+reverse-proxies them here as the install token's holder (the browser's own
+credentials stop at the Router). The service listens on loopback behind the
+install token (`localauth`), like the Data Service and the Router; nothing else
+reaches it, and the mesh denies every `/update/*` route. The CLI (`mads update`)
+and the UI both go through the Router.
+
+## Running
+
+`mads up` starts it alongside the Data Service and waits for its `/health`
+before it prints the ready line. It is **not critical**: if it dies, `mads up`
+logs that, restarts it with a growing pause (1 s, 2 s, 4 s ... 30 s), and goes on;
+the Router answers 502 on `/update/*` until it is back. The Data Service, Router
+and Mesh Service dying still stops everything.
+
+    update -addr localhost:17376 -data-url http://localhost:17374 \
+           -router-url http://localhost:17373
+
+`scripts/app.sh` starts it too (and a crash there leaves the rest running). The UI
+e2e and `scripts/e2esmoke` harnesses start only the Router and Data Service, so
+`/update/*` answers 503 there ("the Update Service is not configured").
+
+## Layout
+
+- `main.go`: flags, the front door, the busy callback to the Router.
+- `internal/api`: the handlers and their tests (check, stage, status, apply, cancel).
+- The end-to-end gate (real CLI, Router, this service, a signed test release) is
+  `scripts/updatesmoke`, run by `scripts/release-gate.sh`.

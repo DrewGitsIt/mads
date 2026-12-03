@@ -12,10 +12,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/drewkidwell/mads/pkg/installdir"
+	"github.com/drewkidwell/mads/pkg/localauth"
 )
 
 func TestParseUpArgs(t *testing.T) {
@@ -173,14 +175,14 @@ func freeAddr(t *testing.T) string {
 	return l.Addr().String()
 }
 
-// buildInstall builds the six programs, stamped version, into a temp
+// buildInstall builds the seven programs, stamped version, into a temp
 // MADS_HOME's current install.
 func buildInstall(t *testing.T, home, version string) {
 	t.Helper()
 	installVersion(t, home, version, true, nil)
 }
 
-// installVersion builds the six programs stamped version and installs
+// installVersion builds the seven programs stamped version and installs
 // them, switching to it if asked. tweak may change the built tree before
 // it is installed; it returns the installed directory's name.
 func installVersion(t *testing.T, home, version string, switchTo bool, tweak func(dist string)) string {
@@ -191,7 +193,7 @@ func installVersion(t *testing.T, home, version string, switchTo bool, tweak fun
 	}
 	dist := t.TempDir()
 	pkgs := map[string]string{"mads": "./cmd/mads", "data": "./services/data", "router": "./services/router",
-		"session": "./services/session", "pipeline": "./services/pipeline", "mesh": "./services/mesh"}
+		"session": "./services/session", "pipeline": "./services/pipeline", "mesh": "./services/mesh", "update": "./services/update"}
 	for name, pkg := range pkgs {
 		cmd := exec.Command("go", "build", "-ldflags", "-X github.com/drewkidwell/mads/pkg/buildinfo.version="+version,
 			"-o", filepath.Join(dist, "bin", name), pkg)
@@ -307,10 +309,10 @@ func runningFrom(dir string) []string {
 }
 
 // TestUpLifecycle builds a real install and runs mads up on free ports: the
-// ready line, the Router's /health, then stdin's EOF stops all three.
+// ready line, the Router's /health, then stdin's EOF stops them all.
 func TestUpLifecycle(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds six programs")
+		t.Skip("builds seven programs")
 	}
 	if _, err := os.Stat("/proc/self/exe"); err != nil {
 		t.Skip("needs /proc")
@@ -324,7 +326,7 @@ func TestUpLifecycle(t *testing.T) {
 	instDir, _ = filepath.EvalSymlinks(instDir)
 	dataAddr, routerAddr := freeAddr(t), freeAddr(t)
 	logs := t.TempDir()
-	env := []string{"MADS_DATA_ADDR=" + dataAddr, "MADS_ROUTER_ADDR=" + routerAddr, "MADS_APP_LOG_DIR=" + logs}
+	env := []string{"MADS_DATA_ADDR=" + dataAddr, "MADS_ROUTER_ADDR=" + routerAddr, "MADS_UPDATE_ADDR=" + freeAddr(t), "MADS_APP_LOG_DIR=" + logs}
 
 	p := startUp(t, home, env, "--exit-on-stdin-close")
 	if got, want := p.waitReady(t), "mads up: ready http://"+routerAddr; got != want {
@@ -338,16 +340,16 @@ func TestUpLifecycle(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Errorf("router /health = %d", resp.StatusCode)
 	}
-	if procs := runningFrom(instDir); len(procs) < 4 { // mads, data, router, mesh
+	if procs := runningFrom(instDir); len(procs) < 5 { // mads, data, update, router, mesh
 		t.Errorf("running from the install: %v", procs)
 	}
-	for _, n := range []string{"data", "router", "mesh"} {
+	for _, n := range []string{"data", "update", "router", "mesh"} {
 		if _, err := os.Stat(filepath.Join(logs, "mads-"+n+".log")); err != nil {
 			t.Errorf("log: %v", err)
 		}
 	}
 
-	// A second mads up reuses all three and leaves them running when it ends.
+	// A second mads up reuses all four and leaves them running when it ends.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	second := exec.CommandContext(ctx, filepath.Join(home, "current", "bin", "mads"), "up", "--exit-on-stdin-close")
@@ -381,5 +383,119 @@ func TestUpLifecycle(t *testing.T) {
 		if _, err := http.Get(fmt.Sprintf("http://%s/health", a)); err == nil {
 			t.Errorf("%s still answers", a)
 		}
+	}
+}
+
+func TestUpdateBackoff(t *testing.T) {
+	want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second}
+	for n, w := range want {
+		if got := updateBackoff(n); got != w {
+			t.Errorf("updateBackoff(%d) = %s, want %s", n, got, w)
+		}
+	}
+	if got := updateBackoff(-3); got != time.Second {
+		t.Errorf("updateBackoff(-3) = %s", got)
+	}
+	if got := updateBackoff(1000); got != 30*time.Second {
+		t.Errorf("updateBackoff(1000) = %s", got)
+	}
+}
+
+// pidOf returns the pid of the program named prog running from dir/bin.
+func pidOf(dir, prog string) int {
+	for _, p := range runningFrom(dir) {
+		var pid int
+		var name string
+		if _, err := fmt.Sscanf(p, "%d %s", &pid, &name); err == nil && name == prog {
+			return pid
+		}
+	}
+	return 0
+}
+
+// TestUpUpdateServiceCrashIsNotFatal: the Update Service is not critical.
+// Kill it and mads up keeps running (it exits 1 for a dead Data, Router or
+// Mesh Service), the Router answers 502 on /update/* meanwhile, and the
+// service comes back on its own.
+func TestUpUpdateServiceCrashIsNotFatal(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds seven programs")
+	}
+	if _, err := os.Stat("/proc/self/exe"); err != nil {
+		t.Skip("needs /proc")
+	}
+	home := t.TempDir()
+	buildInstall(t, home, "v9.9.9-test")
+	instDir, err := installdir.New(home).CurrentDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	instDir, _ = filepath.EvalSymlinks(instDir)
+	routerAddr, updateAddr := freeAddr(t), freeAddr(t)
+	env := []string{"MADS_DATA_ADDR=" + freeAddr(t), "MADS_ROUTER_ADDR=" + routerAddr, "MADS_UPDATE_ADDR=" + updateAddr, "MADS_APP_LOG_DIR=" + t.TempDir()}
+	tok, err := localauth.LoadOrCreate(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updateStatus := func() int {
+		req, _ := http.NewRequest(http.MethodGet, "http://"+routerAddr+"/update/status", nil)
+		localauth.SetBearer(req, tok.Token())
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	p := startUp(t, home, env, "--exit-on-stdin-close")
+	p.waitReady(t)
+	first := pidOf(instDir, "update")
+	if first == 0 {
+		t.Fatalf("no update service running: %v", runningFrom(instDir))
+	}
+	if got := updateStatus(); got != http.StatusOK {
+		t.Fatalf("/update/status before the crash = %d", got)
+	}
+
+	if err := syscall.Kill(first, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	// Down: 502 through the Router, which itself stays up.
+	deadline := time.Now().Add(10 * time.Second)
+	for updateStatus() != http.StatusBadGateway {
+		if time.Now().After(deadline) {
+			t.Fatalf("/update/status never answered 502 while the service was down\n%s", p.errB)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	// Back, as a new process, within the first backoff step or so.
+	deadline = time.Now().Add(20 * time.Second)
+	for updateStatus() != http.StatusOK {
+		if time.Now().After(deadline) {
+			t.Fatalf("the update service did not come back\n%s", p.errB)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if again := pidOf(instDir, "update"); again == 0 || again == first {
+		t.Errorf("update pid %d after restart, was %d", again, first)
+	}
+	select {
+	case err := <-p.done:
+		t.Fatalf("mads up exited after the update service died: %v\n%s", err, p.errB)
+	default:
+	}
+	if resp, err := http.Get("http://" + routerAddr + "/health"); err != nil || resp.StatusCode != 200 {
+		t.Errorf("router /health after the crash: %v", err)
+	} else {
+		_ = resp.Body.Close()
+	}
+
+	_ = p.stdin.Close()
+	if err := p.waitExit(t); err != nil {
+		t.Fatalf("exit: %v\n%s", err, p.errB)
+	}
+	if !strings.Contains(p.errB.String(), "restarting in") {
+		t.Errorf("the crash was not logged:\n%s", p.errB)
 	}
 }

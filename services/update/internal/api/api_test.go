@@ -1,14 +1,16 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,32 +19,39 @@ import (
 	"github.com/drewkidwell/mads/pkg/upctl"
 	"github.com/drewkidwell/mads/pkg/update/updatetest"
 	"github.com/drewkidwell/mads/services/data/datatest"
-	"github.com/drewkidwell/mads/services/router/internal/api"
-	"github.com/drewkidwell/mads/services/router/internal/supervisor"
+	"github.com/drewkidwell/mads/services/update/internal/api"
 )
 
-// updateEnv is a Router that thinks it is version, with a temp mads home and
-// the update flow pointed at a test manifest server.
+// updateEnv is an Update Service that thinks it is version, with a temp
+// mads home, a Data Service for the Settings feed URL, and the update flow
+// pointed at a test manifest server. Busy is a stub: the real count is the
+// Router's (see its update_proxy_test.go).
 type updateEnv struct {
 	url  string
 	home string
 	base string // Data Service
-	sup  *supervisor.Supervisor
+	busy atomic.Value
 }
 
 func newUpdateEnv(t *testing.T, version, manifestURL string, keys []ed25519.PublicKey, client *http.Client) *updateEnv {
 	t.Helper()
+	return newUpdateEnvAt(t, version, manifestURL, keys, client, t.TempDir())
+}
+
+func newUpdateEnvAt(t *testing.T, version, manifestURL string, keys []ed25519.PublicKey, client *http.Client, home string) *updateEnv {
+	t.Helper()
 	base := datatest.Start(t)
-	data := dataclient.New(base, "router")
-	sup := supervisor.New(data, []string{testChildBin}, []string{testChildBin}, nil)
-	t.Cleanup(func() { sup.Shutdown(context.Background()) })
-	opts := testOptions(t, data, sup)
-	opts.Version = version
-	opts.Home = t.TempDir()
-	opts.Update = api.UpdateOptions{ManifestURL: manifestURL, Keys: keys, HTTP: client}
-	srv := httptest.NewServer(api.New(opts))
-	t.Cleanup(srv.Close)
-	return &updateEnv{url: srv.URL, home: opts.Home, base: base, sup: sup}
+	e := &updateEnv{home: home, base: base}
+	e.busy.Store(upctl.Busy{})
+	srv := api.New(api.Options{
+		Data: dataclient.New(base, "update"), Home: home, Version: version,
+		Busy:   func(context.Context) (upctl.Busy, error) { return e.busy.Load().(upctl.Busy), nil },
+		Update: api.UpdateOptions{ManifestURL: manifestURL, Keys: keys, HTTP: client},
+	})
+	ts := httptest.NewServer(srv.Handler(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("{}")) }))
+	t.Cleanup(ts.Close)
+	e.url = ts.URL
+	return e
 }
 
 func newReleaseEnv(t *testing.T, current string, rel *updatetest.Release) *updateEnv {
@@ -192,7 +201,7 @@ func TestUpdateCheckUsesConfiguredManifestURL(t *testing.T) {
 	if c := e.check(t); c.UpdateAvailable {
 		t.Fatalf("injected URL is dead, got %+v", c)
 	}
-	setUpdateFeedURL(t, e.url, rel.ManifestURL)
+	setUpdateFeedURL(t, e.base, rel.ManifestURL)
 	if c := e.check(t); !c.UpdateAvailable {
 		t.Fatalf("configured URL should win: %+v", c)
 	}
@@ -301,14 +310,7 @@ func TestUpdateStagedSurvivesRestart(t *testing.T) {
 	e.check(t)
 	e.stage(t)
 
-	base := datatest.Start(t)
-	data := dataclient.New(base, "router")
-	opts := testOptions(t, data, supervisor.New(data, []string{testChildBin}, []string{testChildBin}, nil))
-	opts.Version, opts.Home = "v1.0.0", e.home
-	opts.Update = api.UpdateOptions{ManifestURL: rel.ManifestURL, Keys: rel.Keys, HTTP: rel.Client}
-	srv := httptest.NewServer(api.New(opts))
-	t.Cleanup(srv.Close)
-	again := &updateEnv{url: srv.URL, home: e.home}
+	again := newUpdateEnvAt(t, "v1.0.0", rel.ManifestURL, rel.Keys, rel.Client, e.home)
 	if st := again.status(t); st.Check != nil || st.Stage.Phase != "staged" || st.Stage.Version != "v1.1.0" {
 		t.Fatalf("restarted status = %+v", st)
 	}
@@ -348,76 +350,29 @@ func TestUpdateStageFailureIsReported(t *testing.T) {
 	}
 }
 
-func TestUpdateBusy(t *testing.T) {
+func TestUpdateStatusReportsBusy(t *testing.T) {
 	e := newUpdateEnv(t, "v1.0.0", "http://127.0.0.1:1/manifest.json", nil, nil)
-	ctx := context.Background()
-	data := dataclient.New(e.base, "session")
+	e.busy.Store(upctl.Busy{Turns: 2, PipelineTasks: 1})
+	if b := e.status(t).Busy; b.Turns != 2 || b.PipelineTasks != 1 {
+		t.Fatalf("busy = %+v", b)
+	}
+}
 
-	resp := postJSON(t, e.url+"/sessions", map[string]string{"name": "busy", "provider": "fake"})
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create session = %d", resp.StatusCode)
-	}
-	created := decodeJSON[struct {
-		Session struct {
-			ID string `json:"id"`
-		} `json:"session"`
-	}](t, resp)
-	id := created.Session.ID
-
-	// An open session that is idle doesn't count (decision 16).
-	if b := e.status(t).Busy; !b.Idle() {
-		t.Fatalf("idle session counted: %+v", b)
-	}
-	set := func(state string) {
-		t.Helper()
-		if err := data.SetSessionAgentState(ctx, id, contracts.AgentState{State: state, Since: time.Now()}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	set(contracts.AgentWorking)
-	if b := e.status(t).Busy; b.Turns != 1 || b.PipelineTasks != 0 || b.Idle() {
-		t.Fatalf("working session: %+v, want 1 turn", b)
-	}
-	// A record that says inactive while its child runs (another Router's
-	// boot sweep on a shared database) still counts: the agent is working.
-	sess, err := data.Session(ctx, id)
+func TestUpdateStatusFailsWhenBusyUnknown(t *testing.T) {
+	// Not knowing the busy count must never read as idle to mads up.
+	srv := api.New(api.Options{
+		Data: dataclient.New(datatest.Start(t), "update"), Home: t.TempDir(), Version: "v1.0.0",
+		Busy: func(context.Context) (upctl.Busy, error) { return upctl.Busy{}, errors.New("router down") },
+	})
+	ts := httptest.NewServer(srv.Handler(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(ts.Close)
+	resp, err := http.Get(ts.URL + "/update/status") //nolint:noctx // local httptest server
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess.Activity = contracts.SessionInactive
-	if err := data.UpdateSession(ctx, &sess); err != nil {
-		t.Fatal(err)
-	}
-	if b := e.status(t).Busy; b.Turns != 1 {
-		t.Fatalf("working session recorded inactive: %+v, want 1 turn", b)
-	}
-	set(contracts.AgentIdle)
-	if b := e.status(t).Busy; !b.Idle() {
-		t.Fatalf("after the turn ended: %+v", b)
-	}
-
-	// A running pipeline counts.
-	if _, err := e.sup.SpawnPipeline(ctx, "run_busy", id, "tpl_test", nil); err != nil {
-		t.Fatalf("SpawnPipeline: %v", err)
-	}
-	if b := e.status(t).Busy; b.PipelineTasks != 1 || b.Turns != 0 {
-		t.Fatalf("running pipeline: %+v, want 1 pipeline task", b)
-	}
-	if err := e.sup.TerminatePipeline(ctx, "run_busy"); err != nil {
-		t.Fatal(err)
-	}
-	if b := e.status(t).Busy; !b.Idle() {
-		t.Fatalf("after the pipeline ended: %+v", b)
-	}
-
-	// A "working" record with no live child (the process died and the record
-	// wasn't cleared) is not a turn in progress.
-	if err := e.sup.TerminateSession(ctx, id); err != nil {
-		t.Fatal(err)
-	}
-	set(contracts.AgentWorking)
-	if b := e.status(t).Busy; !b.Idle() {
-		t.Fatalf("stale working record counted: %+v", b)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", resp.StatusCode)
 	}
 }
 
@@ -435,44 +390,56 @@ func setUpdateFeedURL(t *testing.T, baseURL, feedURL string) {
 	}
 }
 
-// The W7.5 smoke: the real `mads update` CLI against a real Router handler
-// and a signed release: check, stage, apply, status, cancel. scripts/release-gate.sh
-// runs it as TestUpdateSmoke.
-func TestUpdateSmoke(t *testing.T) {
-	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{Notes: "smoke notes"})
-	e := newReleaseEnv(t, "v1.0.0", rel)
-	run := func(args ...string) string {
-		t.Helper()
-		cmd := exec.Command("mads", append([]string{"update"}, args...)...)
-		cmd.Env = append(os.Environ(), "MADS_HOME="+e.home, "MADS_ROUTER_URL="+e.url)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("mads update %v: %v\n%s", args, err, out)
-		}
-		return string(out)
+func postJSON(t *testing.T, url string, body any) *http.Response {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
 	}
-	mustContain := func(out string, want ...string) {
-		t.Helper()
-		for _, w := range want {
-			if !strings.Contains(out, w) {
-				t.Errorf("output lacks %q:\n%s", w, out)
-			}
-		}
+	resp, err := http.Post(url, "application/json", bytes.NewReader(raw)) //nolint:gosec,noctx // test helper, local httptest server
+	if err != nil {
+		t.Fatal(err)
 	}
+	return resp
+}
 
-	mustContain(run("check"), "current version: v1.0.0", "update available: v1.1.0", "smoke notes")
-	mustContain(run("stage"), "staged v1.1.0")
-	mustContain(run("apply"), "recorded the switch to v1.1.0", "mads up isn't running")
-	mustContain(run("status"), "pending: switch to v1.1.0 (when_idle)", "download: staged v1.1.0", "mads up: not running")
-	if r, _ := upctl.ReadRequest(e.home); r == nil || r.Name != "v1.1.0" {
-		t.Fatalf("request file after apply = %+v", r)
+func putJSON(t *testing.T, url string, body any) *http.Response {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
 	}
-	mustContain(run("apply", "--now"), "v1.1.0")
-	if r, _ := upctl.ReadRequest(e.home); r == nil || r.Mode != upctl.ModeNow {
-		t.Fatalf("request after apply --now = %+v", r)
+	req, err := http.NewRequest(http.MethodPut, url, bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
 	}
-	mustContain(run("cancel"), "no switch pending")
-	if r, _ := upctl.ReadRequest(e.home); r != nil {
-		t.Fatalf("request survives cancel: %+v", r)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req) //nolint:noctx // test helper, local httptest server
+	if err != nil {
+		t.Fatal(err)
 	}
+	return resp
+}
+
+func httpDelete(t *testing.T, url string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodDelete, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req) //nolint:noctx // test helper, local httptest server
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+func decodeJSON[T any](t *testing.T, resp *http.Response) T {
+	t.Helper()
+	defer func() { _ = resp.Body.Close() }()
+	var v T
+	if err := json.NewDecoder(resp.Body).Decode(&v); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	return v
 }

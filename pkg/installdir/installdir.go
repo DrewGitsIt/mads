@@ -1,7 +1,7 @@
 // Package installdir manages the versioned install layout under MADS_HOME
 // (docs/RELEASES-DESIGN.md, "Install layout" and R3):
 //
-//	$MADS_HOME/versions/<name>/bin/{mads,data,router,session,pipeline,mesh}
+//	$MADS_HOME/versions/<name>/bin/{mads,data,router,session,pipeline,mesh,update}
 //	                          /ui/
 //	                          /VERSION.json
 //	$MADS_HOME/current  -> versions/<name>     (relative symlink)
@@ -31,8 +31,8 @@ import (
 	"github.com/drewkidwell/mads/pkg/localauth"
 )
 
-// Programs are the six binaries an install holds, mads first.
-var Programs = []string{"mads", "data", "router", "session", "pipeline", "mesh"}
+// Programs are the seven binaries an install holds, mads first.
+var Programs = []string{"mads", "data", "router", "session", "pipeline", "mesh", "update"}
 
 const (
 	versionsDir  = "versions"
