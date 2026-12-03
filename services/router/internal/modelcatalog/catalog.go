@@ -220,6 +220,10 @@ func (c *Catalog) Get(ctx context.Context, name string) Entry {
 		return e
 	}
 	hasData := known && st.State == StateReady
+	var stale Entry
+	if hasData {
+		stale = st.Entry
+	}
 	c.mu.Unlock()
 
 	if _, ok := c.discoverer(name); !ok {
@@ -229,8 +233,11 @@ func (c *Catalog) Get(ctx context.Context, name string) Entry {
 	done := c.startRefresh(name)
 	if hasData {
 		// Stale but usable: answer now, let the refresh land for the next
-		// caller rather than making this one wait on a subprocess.
-		return c.Lookup(name)
+		// caller rather than making this one wait on a subprocess. The
+		// entry read before the refresh started, not a fresh Lookup: a
+		// refresh that finished in between would otherwise make this
+		// answer depend on whose goroutine got there first.
+		return stale
 	}
 	select {
 	case <-done:
