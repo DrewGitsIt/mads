@@ -124,6 +124,8 @@ async function downloadApp(): Promise<void> {
 }
 
 export interface UseAppUpdate {
+  /** The running app shell (its own version and kind); null outside the app, undefined until read. */
+  shell: AppInfo | null | undefined;
   state: AppUpdateState;
   view: AppUpdateView | null;
   act: (a: AppUpdateAction) => void;
@@ -182,5 +184,5 @@ export function useAppUpdate(status: UpdateStatus | null): UseAppUpdate {
     [app?.staged_version, app?.release_url],
   );
 
-  return { state, view, act };
+  return { shell: snap.shell, state, view, act };
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "../../../components/Button/Button";
 import { Disclosure } from "../../../components/Disclosure/Disclosure";
 import { SettingRow } from "../SettingRow";
+import type { AppInfo } from "../../../platform/appBridge";
 import { SettingsCard } from "../SettingsCard";
 import { StatusLine } from "../StatusLine";
 import type { UseConfig } from "../state/useConfig";
@@ -46,6 +47,7 @@ export function AboutSection({ config }: AboutSectionProps) {
             {checking ? "Checking…" : "Check for updates"}
           </Button>
         </SettingRow>
+        {app.shell && <SettingRow label="App" help={appLabel(app.shell)} />}
         <div className={styles.update} data-testid="update-state">
           <StatusLine tone={view.tone} testId="update-status">
             {view.text}
@@ -161,4 +163,11 @@ function ManifestUrlRow({ config }: { config: UseConfig }) {
       />
     </SettingRow>
   );
+}
+
+const APP_KINDS: Record<AppInfo["kind"], string> = { appimage: "AppImage", deb: "deb", mac: "macOS app", none: "no app" };
+
+/** The app shell's own version, which can lag the services' until it is relaunched. */
+export function appLabel(shell: AppInfo): string {
+  return `${shell.version} (${APP_KINDS[shell.kind] ?? shell.kind})`;
 }

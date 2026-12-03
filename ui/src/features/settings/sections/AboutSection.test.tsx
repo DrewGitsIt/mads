@@ -193,3 +193,11 @@ describe("AboutSection", () => {
     expect(screen.getByText(/orchestrates multi-agent/i)).toBeTruthy();
   });
 });
+
+describe("appLabel", () => {
+  it("names the app shell's own version and kind", async () => {
+    const { appLabel } = await import("./AboutSection");
+    expect(appLabel({ kind: "appimage", version: "0.1.0-rc.5", shellApi: 1, canInstall: true })).toBe("0.1.0-rc.5 (AppImage)");
+    expect(appLabel({ kind: "deb", version: "0.1.0-rc.5", shellApi: 1, canInstall: true })).toBe("0.1.0-rc.5 (deb)");
+  });
+});
