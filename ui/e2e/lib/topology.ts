@@ -1,5 +1,6 @@
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
+import { createServer } from "node:net";
 import { mkdtempSync, mkdirSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -94,6 +95,18 @@ export function spawnListening(name: string, argv: string[], env: NodeJS.Process
         clearTimeout(timer);
         reject(err);
       }
+    });
+  });
+}
+
+/** A free loopback port, for a service another one must know before it starts. */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = createServer();
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const a = srv.address();
+      srv.close(() => (a && typeof a === "object" ? resolve(a.port) : reject(new Error("no port"))));
     });
   });
 }
@@ -213,6 +226,7 @@ export async function bootTopology(opts: BootTopologyOptions): Promise<Topology>
   const madsBin = path.join(buildDir, "mads");
   const dataBin = path.join(buildDir, "data");
   const routerBin = path.join(buildDir, "router");
+  const updateBin = path.join(buildDir, "update");
   const sessionBin = path.join(buildDir, "session");
   const pipelineBin = path.join(buildDir, "pipeline");
   // The stand-in for a login CLI the fake provider signs in with
@@ -223,6 +237,7 @@ export async function bootTopology(opts: BootTopologyOptions): Promise<Topology>
     [madsBin, "./cmd/mads"],
     [dataBin, "./services/data"],
     [routerBin, "./services/router"],
+    [updateBin, "./services/update"],
     [sessionBin, "./services/session"],
     [pipelineBin, "./services/pipeline"],
     [signInBin, "./providers/fake/signincli"],
@@ -275,12 +290,26 @@ export async function bootTopology(opts: BootTopologyOptions): Promise<Topology>
   const dataURL = `http://${data.addr}`;
   await waitHealth(dataURL);
 
+  // The Update Service and the Router each need the other's address at
+  // boot (the busy count, and the /update/* pass-through), so the Router's
+  // port is picked first. Without the Update Service every page load's
+  // update-status read answers 503, which the journeys count as an error.
+  const routerAddr = `127.0.0.1:${await freePort()}`;
+  const update = await spawnListening(
+    "update",
+    [updateBin, "-addr", "127.0.0.1:0", "-data-url", dataURL, "-router-url", `http://${routerAddr}`, "-mads-home", homeDir],
+    env,
+  );
+  await waitHealth(`http://${update.addr}`);
+
   const router = await spawnListening(
     "router",
     [
       routerBin,
       "-addr",
-      "127.0.0.1:0",
+      routerAddr,
+      "-update-addr",
+      update.addr,
       "-data-url",
       dataURL,
       "-session-cmd",
@@ -312,6 +341,7 @@ export async function bootTopology(opts: BootTopologyOptions): Promise<Topology>
 
   const teardown = async () => {
     await router.terminate();
+    await update.terminate();
     await data.terminate();
     verifyNoLeaks(sessionBin);
     verifyNoLeaks(pipelineBin);
