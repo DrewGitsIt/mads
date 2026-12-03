@@ -588,6 +588,9 @@ type Probe struct {
 // before adding it. A peer with no pinned fingerprint is never dialled: it
 // is unpaired.
 func (m *Manager) ProbePeer(ctx context.Context, p contracts.Peer) Probe {
+	if p.Fingerprint != "" {
+		defer m.beginProbe(p.Fingerprint)()
+	}
 	// A failed hello on the path in use re-races at once (F3 step 7), once.
 	for attempt := 0; ; attempt++ {
 		probe, raced := m.probeOnce(ctx, p)

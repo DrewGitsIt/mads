@@ -606,6 +606,24 @@ func (m *Manager) transport(fp, addr string, userAdded bool) *peerConn {
 	return c
 }
 
+// beginProbe marks fp as being probed until the returned func is called,
+// so dropConns leaves its connections alone meanwhile.
+func (m *Manager) beginProbe(fp string) (end func()) {
+	m.connsMu.Lock()
+	if m.probing == nil {
+		m.probing = map[string]int{}
+	}
+	m.probing[fp]++
+	m.connsMu.Unlock()
+	return func() {
+		m.connsMu.Lock()
+		if m.probing[fp]--; m.probing[fp] <= 0 {
+			delete(m.probing, fp)
+		}
+		m.connsMu.Unlock()
+	}
+}
+
 // dropConns closes the transports nothing uses any more (a peer removed,
 // re-pinned or moved to another address), keeping a replaced one up to
 // 10 minutes while its streams finish (F3 step 6).
@@ -620,6 +638,9 @@ func (m *Manager) dropConns(viewed map[string]*peerState, paired map[string]*pai
 	}
 	now := m.opts.Now()
 	m.connsMu.Lock()
+	for fp := range m.probing {
+		fps[fp] = true // a probe is using it; the sweep after it ends decides
+	}
 	for fp, ps := range m.paths {
 		if !fps[fp] {
 			delete(m.paths, fp)
@@ -728,4 +749,8 @@ type connsState struct {
 	connsMu sync.Mutex
 	conns   map[string]*peerConn
 	paths   map[string]*pathState
+	// probing counts the probes in flight, by fingerprint: a device being
+	// vetted (POST /peers) has no row yet, and the sweep must not take
+	// the connection its probe is using for an unpaired device's.
+	probing map[string]int
 }
