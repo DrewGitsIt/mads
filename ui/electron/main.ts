@@ -13,7 +13,7 @@ import {
   type UtilityProcess,
   type WebContents,
 } from "electron";
-import { unwatchFile, watchFile } from "node:fs";
+import { existsSync, unwatchFile, watchFile } from "node:fs";
 import { join } from "node:path";
 import { classifyNavigation, isReload } from "./externalLinks";
 import { registerLinkHandlers } from "./linkOpener";
@@ -394,6 +394,7 @@ function registerAppUpdateHandlers(): void {
       argv: process.argv.slice(1),
       env: process.env,
       resourcesPath: process.resourcesPath,
+      shell: existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh",
     });
     if (plan) pendingRelaunch = plan;
     else app.relaunch();

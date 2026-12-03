@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -20,12 +20,13 @@ const base = {
     HOME: "/home/u",
   } as NodeJS.ProcessEnv,
   resourcesPath: "/tmp/.mount_madsAbC/resources",
+  shell: "/bin/bash",
 };
 
 describe("planRelaunch", () => {
   it("starts an AppImage from its own file, never from the mount, through a shell outside it", () => {
     const p = planRelaunch({ ...base, app: id("appimage", "/home/u/mads.AppImage") })!;
-    expect(p.command).toBe("/bin/sh");
+    expect(p.command).toBe("/bin/bash");
     expect(p.args).toEqual(["-c", RELAUNCH_SCRIPT, "mads-relaunch", "4242", "/home/u/mads.AppImage", "--remote-debugging-port=9222"]);
     expect(p.args.join(" ")).not.toContain(".mount_");
   });
@@ -54,7 +55,7 @@ describe("startRelaunch", () => {
     const unref = vi.fn();
     const run = vi.fn(() => ({ unref, on: vi.fn() }));
     expect(startRelaunch(plan, run)).toBe(true);
-    expect(run).toHaveBeenCalledWith("/bin/sh", plan.args, { env: plan.env, detached: true, stdio: "ignore" });
+    expect(run).toHaveBeenCalledWith("/bin/bash", plan.args, { env: plan.env, detached: true, stdio: "ignore" });
     expect(unref).toHaveBeenCalled();
   });
 
@@ -65,6 +66,28 @@ describe("startRelaunch", () => {
     });
     expect(startRelaunch(plan, run, log)).toBe(false);
     expect(log).toHaveBeenCalledWith(expect.stringContaining("EAGAIN"));
+  });
+});
+
+describe("RELAUNCH_SCRIPT", () => {
+  it("runs under the shell it was given", () => {
+    expect(planRelaunch({ ...base, shell: "/bin/sh", app: id("appimage", "/home/u/mads.AppImage") })!.command).toBe("/bin/sh");
+  });
+
+  it.runIf(existsSync("/bin/bash") && existsSync("/proc/self/fd"))("closes inherited descriptors before it execs, so the old mount can be unmounted", () => {
+    const dir = mkdtempSync(join(tmpdir(), "relaunch-test-"));
+    try {
+      const out = join(dir, "out.txt");
+      const target = join(dir, "app.sh");
+      writeFileSync(target, `#!/bin/sh\ncd /proc/self/fd && ls > "${out}"\n`);
+      chmodSync(target, 0o755);
+      // Hold the file open as fd 30 (multi-digit, inherited, as Chromium's files are).
+      execFileSync("/bin/bash", ["-c", `exec 30<"${target}"; exec /bin/bash -c "$0" "$@"`, RELAUNCH_SCRIPT, "mads-relaunch", "2147483646", target]);
+      const seen = readFileSync(out, "utf8").split(/\s+/).filter(Boolean);
+      expect(seen).not.toContain("30");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

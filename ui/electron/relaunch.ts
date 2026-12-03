@@ -27,8 +27,20 @@ export interface RelaunchPlan {
   env: NodeJS.ProcessEnv;
 }
 
-/** Polls the old process every 0.2 s, for at most 2 minutes, then execs the new app. */
+/**
+ * Polls the old process every 0.2 s, for at most 2 minutes, then execs the
+ * new app. First it closes every inherited descriptor above stderr: Chromium
+ * leaves app.asar, the .pak files and the like open in its processes, and a
+ * helper that kept them would hold the old AppImage mount busy, so the
+ * runtime could not unmount it (a leaked FUSE process and mount per relaunch,
+ * and the new app's services inheriting the same files). Multi-digit
+ * descriptors can only be closed from bash; under a plain sh the leak
+ * remains, which is why planRelaunch is given the shell to use.
+ */
 export const RELAUNCH_SCRIPT = [
+  'if [ -n "$BASH_VERSION" ]; then',
+  "  for f in /proc/self/fd/*; do n=${f##*/}; [ \"$n\" -gt 2 ] && eval \"exec $n>&-\"; done",
+  "fi",
   "pid=$1; shift",
   "n=0",
   'while kill -0 "$pid" 2>/dev/null; do',
@@ -55,13 +67,15 @@ export function planRelaunch(i: {
   argv: string[];
   env: NodeJS.ProcessEnv;
   resourcesPath: string;
+  /** The shell to run the helper in: /bin/bash when it exists, else /bin/sh. */
+  shell: string;
 }): RelaunchPlan | null {
   let target: string;
   if (i.app.kind === "appimage" && i.app.path) target = i.app.path;
   else if (i.app.kind === "deb" && i.execPath) target = i.execPath;
   else return null;
   return {
-    command: "/bin/sh",
+    command: i.shell,
     args: ["-c", RELAUNCH_SCRIPT, "mads-relaunch", String(i.pid), target, ...i.argv],
     env: cleanChildEnv(i.env, i.resourcesPath),
   };
