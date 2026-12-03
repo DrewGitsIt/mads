@@ -140,6 +140,21 @@ func waitingWith(n int) func(signin.View) bool {
 	return func(v signin.View) bool { return v.State.Ended() || (v.State == signin.Waiting && len(v.Prompts) >= n) }
 }
 
+// finishDeviceFlow ends the fake CLI's device flow with result ("ok" or
+// "bad"). The CLI polls for the file and reads whatever it finds, so the
+// content must appear with the file: os.WriteFile creates it empty first,
+// and a poll landing in between reads "" and takes it for success.
+func (h *harness) finishDeviceFlow(t *testing.T, result string) {
+	t.Helper()
+	tmp := h.done + ".tmp"
+	if err := os.WriteFile(tmp, []byte(result), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, h.done); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (h *harness) markedAccounts() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -329,9 +344,7 @@ func TestCodexShowsTheDeviceCode(t *testing.T) {
 	if _, err := h.r.Callback(context.Background(), v.ID, "ses_1", thisDevice, 1455, "/auth/callback", "code=x"); !isRefused(err) {
 		t.Errorf("callback to a flow with no loopback = %v, want refused", err)
 	}
-	if err := os.WriteFile(h.done, []byte("ok"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	h.finishDeviceFlow(t, "ok")
 	if v = h.until(t, v, thisDevice, ended); v.State != signin.SignedIn {
 		t.Fatalf("ended %+v", v)
 	}
@@ -343,9 +356,7 @@ func TestCodexShowsTheDeviceCode(t *testing.T) {
 func TestCodexFailure(t *testing.T) {
 	h := newHarness(t, nil)
 	v := h.until(t, h.start(t, codexAccount, codexFlow(t), thisDevice), thisDevice, waitingWith(1))
-	if err := os.WriteFile(h.done, []byte("bad"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	h.finishDeviceFlow(t, "bad")
 	if v = h.until(t, v, thisDevice, ended); v.State != signin.Failed || !strings.Contains(v.Reason, "device code expired") {
 		t.Fatalf("ended %+v", v)
 	}
