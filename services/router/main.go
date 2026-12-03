@@ -47,6 +47,7 @@ import (
 	"github.com/drewkidwell/mads/services/router/internal/attachments"
 	"github.com/drewkidwell/mads/services/router/internal/digestwatch"
 	"github.com/drewkidwell/mads/services/router/internal/gitstate"
+	"github.com/drewkidwell/mads/services/router/internal/hostaction"
 	"github.com/drewkidwell/mads/services/router/internal/job"
 	"github.com/drewkidwell/mads/services/router/internal/mesh"
 	"github.com/drewkidwell/mads/services/router/internal/modelcatalog"
@@ -582,7 +583,9 @@ func main() {
 	signalWatcher := digestwatch.NewSignalWatcher(data, jobs)
 	go signalWatcher.Run(ctx)
 
-	go api.FollowSignInGrants(ctx, data, signIns)
+	// A device whose grant drops below chat, or that is unpaired, loses its
+	// sign-ins.
+	go hostaction.FollowGrants(ctx, data, signIns.Host())
 
 	mergeWatcher := digestwatch.NewMergeWatcher(data, jobs)
 	go mergeWatcher.Run(ctx)

@@ -11,14 +11,17 @@
 // for at most Deadline. Its prompts (URLs carrying the OAuth state, device
 // codes) live only here and in the starter's responses: never in the event
 // log, never in the Router's own log.
+//
+// What a sign-in shares with every other action a device asks of this host
+// (its starter, the live version and long-poll, one at a time per login,
+// the activity log's milestones, the grant follower) is internal/hostaction;
+// this package is the CLI, its prompts and its states.
 package signin
 
 import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -33,8 +36,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/localauth"
 	"github.com/drewkidwell/mads/providers/provider"
+	"github.com/drewkidwell/mads/services/router/internal/hostaction"
 )
 
 // State is where a sign-in is.
@@ -65,11 +70,7 @@ const DefaultDeadline = 2 * time.Minute
 
 // DefaultLongPoll is the longest GET /sessions/{id}/auth/sign-in/{sid}
 // waits for a change.
-const DefaultLongPoll = 25 * time.Second
-
-// keepEnded is how long an ended sign-in can still be read, so the
-// starter's next poll sees how it ended.
-const keepEnded = 5 * time.Minute
+const DefaultLongPoll = hostaction.DefaultLongPoll
 
 // MaxCallbackQuery caps a forwarded callback's query (the code and state).
 const MaxCallbackQuery = 8 << 10
@@ -83,12 +84,7 @@ const maxPrompts = 16
 // Starter is who started a sign-in: a paired device, by the fingerprint the
 // Mesh Service stamps on what it relays, or this device's user (the install
 // token), Device "".
-type Starter struct {
-	Device string
-	// Name is the device's name as the Mesh Service gave it; "" for this
-	// device.
-	Name string
-}
+type Starter = hostaction.Starter
 
 var (
 	// ErrNotFound is a sign-in that doesn't exist, belongs to another
@@ -134,10 +130,14 @@ type Options struct {
 	// MarkSignedIn tells the Data Service the login is signed in, after
 	// the CLI exits 0 (the same call POST /accounts/signed-in makes).
 	MarkSignedIn func(ctx context.Context, account string) error
-	// Record notes a device's sign-in starting and ending (the device
-	// activity log). ctx is the start request's, values only; never given
-	// a prompt. Nil records nothing.
+	// Record notes a device's sign-in starting and ending, as the view it
+	// then had. ctx is the start request's, values only; never given a
+	// prompt. Nil records nothing.
 	Record func(ctx context.Context, v View)
+	// Milestones is where a device's sign-in start and end go as the
+	// session.device_sign_in events the device activity log shows
+	// (hostaction.AppendTo). Nil records nothing.
+	Milestones func(ctx context.Context, m hostaction.Milestone)
 }
 
 // Request is one start.
@@ -177,12 +177,47 @@ type CallbackAnswer struct {
 // Runner holds this Router's sign-ins.
 type Runner struct {
 	opts Options
+	// host holds the sign-ins (Action.Data is a *signIn) and their lock.
+	host *hostaction.Runner
+}
 
-	mu     sync.Mutex
-	byID   map[string]*signIn
-	live   map[string]*signIn // by account, while not ended
-	closed bool
-	wg     sync.WaitGroup // one per sign-in's process, until it is reaped
+// kind is what sign-in is to hostaction.
+type kind struct{ r *Runner }
+
+func (kind) Name() string { return "sign-in" }
+
+// Level is chat: Drew, 2026-12-01.
+func (kind) Level() contracts.GrantLevel { return contracts.GrantChat }
+
+func (k kind) Cancel(a *hostaction.Action, reason string) {
+	k.r.endLocked(a.Data.(*signIn), Cancelled, reason)
+}
+
+func (kind) Milestone(a *hostaction.Action) (hostaction.Milestone, bool) {
+	v := a.Data.(*signIn).view()
+	v.Prompts = nil
+	return hostaction.Milestone{
+		Type: contracts.SessionDeviceSignIn, SessionID: v.SessionID,
+		Payload: contracts.DeviceSignIn{Provider: v.Provider, State: string(v.State)}, Detail: v,
+	}, true
+}
+
+// Host is the hostaction runner holding this Router's sign-ins, for the
+// grant follower (hostaction.FollowGrants).
+func (r *Runner) Host() *hostaction.Runner { return r.host }
+
+// mapErr is hostaction's errors as this package's.
+func mapErr(err error) error {
+	var busy *hostaction.BusyError
+	switch {
+	case errors.As(err, &busy):
+		return &BusyError{Holder: busy.Holder}
+	case errors.Is(err, hostaction.ErrNotFound):
+		return ErrNotFound
+	case errors.Is(err, hostaction.ErrClosed):
+		return ErrClosed
+	}
+	return err
 }
 
 // New returns a Runner.
@@ -202,16 +237,27 @@ func New(opts Options) *Runner {
 			}
 		}
 	}
-	return &Runner{opts: opts, byID: map[string]*signIn{}, live: map[string]*signIn{}}
+	r := &Runner{opts: opts}
+	ho := hostaction.Options{LongPoll: opts.LongPoll}
+	if opts.Record != nil || opts.Milestones != nil {
+		ho.Record = func(ctx context.Context, m hostaction.Milestone) {
+			if opts.Milestones != nil {
+				opts.Milestones(ctx, m)
+			}
+			if opts.Record != nil {
+				opts.Record(ctx, m.Detail.(View))
+			}
+		}
+	}
+	r.host = hostaction.New(kind{r}, ho)
+	return r
 }
 
 type signIn struct {
 	id, sessionID, account, provider string
-	starter                          Starter
+	act                              *hostaction.Action
 	flow                             provider.SignIn
 	expires                          time.Time
-	recordCtx                        context.Context
-	records                          chan View // nil: nothing recorded
 	dir                              string
 	cmd                              *exec.Cmd
 	stdin                            io.WriteCloser
@@ -220,83 +266,54 @@ type signIn struct {
 	watchMu                          sync.Mutex // Watch is called in order, never concurrently
 	stdinMu                          sync.Mutex
 
-	// Under Runner.mu.
+	// Under the host runner's lock.
 	state        State
-	version      int64
 	prompts      []provider.Prompt
 	reason       string
-	changed      chan struct{} // closed and replaced on every change
 	lastStderr   string
 	callbackUsed bool
 	exited       bool
-	endedAt      time.Time
 }
 
 func (s *signIn) view() View {
 	return View{
 		ID: s.id, SessionID: s.sessionID, Provider: s.provider, Account: s.account,
-		State: s.state, Version: s.version, Prompts: append([]provider.Prompt{}, s.prompts...),
+		State: s.state, Version: s.act.Version(), Prompts: append([]provider.Prompt{}, s.prompts...),
 		Reason: s.reason, ExpiresAt: s.expires, Paste: s.flow.Paste != nil,
 	}
-}
-
-// bump records a change and wakes the long-polls. Under Runner.mu.
-func (s *signIn) bump() {
-	s.version++
-	close(s.changed)
-	s.changed = make(chan struct{})
 }
 
 // Start runs req's CLI. A login already signing in answers *BusyError,
 // unless the same starter holds it: then the old one is cancelled and this
 // one replaces it.
 func (r *Runner) Start(req Request) (View, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.closed {
-		return View{}, ErrClosed
-	}
-	r.sweepLocked()
-	if cur := r.live[req.Account]; cur != nil {
-		if cur.starter.Device != req.Starter.Device {
-			return View{}, &BusyError{Holder: cur.starter}
-		}
-		r.endLocked(cur, Cancelled, "Replaced by a new sign-in")
-	}
-	id, err := newID()
-	if err != nil {
-		return View{}, err
-	}
-	ctx := req.Context
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	s := &signIn{
-		id: id, sessionID: req.SessionID, account: req.Account, provider: req.Provider,
-		starter: req.Starter, flow: req.Flow, recordCtx: context.WithoutCancel(ctx),
-		expires: time.Now().Add(r.opts.Deadline), state: Starting, version: 1, changed: make(chan struct{}),
+		sessionID: req.SessionID, account: req.Account, provider: req.Provider,
+		flow: req.Flow, expires: time.Now().Add(r.opts.Deadline), state: Starting,
 	}
-	if r.opts.Record != nil && req.Starter.Device != "" {
-		s.records = make(chan View, 4)
-		go r.recorder(s)
-	}
-	if err := r.spawnLocked(s); err != nil {
-		if s.records != nil {
-			close(s.records)
+	var v View
+	_, err := r.host.Start(hostaction.StartRequest{
+		Scope: req.SessionID, Key: req.Account, Starter: req.Starter, Data: s,
+		Context: req.Context, ReplaceReason: "Replaced by a new sign-in",
+	}, func(a *hostaction.Action) error {
+		s.act, s.id = a, a.ID
+		if err := r.spawnLocked(s); err != nil {
+			s.cleanup()
+			return err
 		}
-		s.cleanup()
-		return View{}, err
-	}
-	r.byID[id] = s
-	r.live[req.Account] = s
-	s.deadline = time.AfterFunc(r.opts.Deadline, func() {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		r.endLocked(s, TimedOut, fmt.Sprintf("The sign-in didn't finish within %s", humanDuration(r.opts.Deadline)))
+		s.deadline = time.AfterFunc(r.opts.Deadline, func() {
+			r.host.Lock()
+			defer r.host.Unlock()
+			r.endLocked(s, TimedOut, fmt.Sprintf("The sign-in didn't finish within %s", humanDuration(r.opts.Deadline)))
+		})
+		log.Printf("signin: %s started a %s sign-in (%s)", req.Starter, req.Provider, s.id[:8])
+		v = s.view()
+		return nil
 	})
-	log.Printf("signin: %s started a %s sign-in (%s)", starterLabel(req.Starter), req.Provider, id[:8])
-	r.record(s)
-	return s.view(), nil
+	if err != nil {
+		return View{}, mapErr(err)
+	}
+	return v, nil
 }
 
 func humanDuration(d time.Duration) string {
@@ -307,21 +324,6 @@ func humanDuration(d time.Duration) string {
 		return fmt.Sprintf("%d minutes", d/time.Minute)
 	}
 	return d.String()
-}
-
-func starterLabel(s Starter) string {
-	if s.Device == "" {
-		return "this device"
-	}
-	return "device " + s.Name
-}
-
-func newID() (string, error) {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
 }
 
 // spawnLocked starts s's CLI: its stdout and stderr on pipes, its stdin a
@@ -402,9 +404,7 @@ func (r *Runner) spawnLocked(s *signIn) error {
 	go func() { defer readers.Done(); r.read(s, outR, provider.SourceStdout) }()
 	go func() { defer readers.Done(); r.read(s, errR, provider.SourceStderr) }()
 	go r.read(s, s.browser, provider.SourceBrowser)
-	r.wg.Add(1)
-	go func() {
-		defer r.wg.Done()
+	r.host.Track(func() {
 		err := cmd.Wait()
 		// Whatever the CLI left running in its group (a browser helper, a
 		// child of its own) goes with it, however it exited.
@@ -420,7 +420,7 @@ func (r *Runner) spawnLocked(s *signIn) error {
 		_ = outR.Close()
 		_ = errR.Close()
 		r.exited(s, err)
-	}()
+	})
 	return nil
 }
 
@@ -481,9 +481,9 @@ func (r *Runner) read(s *signIn, f io.Reader, src provider.Source) {
 func (r *Runner) watch(s *signIn, src provider.Source, line string) {
 	if src == provider.SourceStderr {
 		if text, _ := provider.PlainText(line); strings.TrimSpace(text) != "" {
-			r.mu.Lock()
+			r.host.Lock()
 			s.lastStderr = strings.TrimSpace(text)
-			r.mu.Unlock()
+			r.host.Unlock()
 		}
 	}
 	if s.flow.Watch == nil {
@@ -495,8 +495,8 @@ func (r *Runner) watch(s *signIn, src provider.Source, line string) {
 	if len(prompts) == 0 {
 		return
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.host.Lock()
+	defer r.host.Unlock()
 	if s.state != Starting && s.state != Waiting {
 		return
 	}
@@ -506,18 +506,18 @@ func (r *Runner) watch(s *signIn, src provider.Source, line string) {
 		}
 	}
 	s.state = Waiting
-	s.bump()
+	s.act.Bump()
 }
 
 // exited settles s once its CLI is reaped: exit 0 marks the login signed
 // in; anything else fails with the last thing it said on stderr. A sign-in
 // already ended (cancelled, timed out) stays as it ended.
 func (r *Runner) exited(s *signIn, err error) {
-	r.mu.Lock()
+	r.host.Lock()
 	s.exited = true
 	_ = s.stdin.Close()
 	if s.state.Ended() {
-		r.mu.Unlock()
+		r.host.Unlock()
 		s.cleanup()
 		return
 	}
@@ -530,13 +530,13 @@ func (r *Runner) exited(s *signIn, err error) {
 			reason = reason[:300] + "…"
 		}
 		r.endLocked(s, Failed, reason)
-		r.mu.Unlock()
+		r.host.Unlock()
 		s.cleanup()
 		return
 	}
 	s.state = Finishing
-	s.bump()
-	r.mu.Unlock()
+	s.act.Bump()
+	r.host.Unlock()
 	s.cleanup()
 
 	// The login itself worked: a failed mark is logged, not shown (the next
@@ -548,9 +548,9 @@ func (r *Runner) exited(s *signIn, err error) {
 		}
 		cancel()
 	}
-	r.mu.Lock()
+	r.host.Lock()
 	r.endLocked(s, SignedIn, "")
-	r.mu.Unlock()
+	r.host.Unlock()
 }
 
 func exitText(err error) string {
@@ -571,13 +571,9 @@ func (r *Runner) endLocked(s *signIn, state State, reason string) {
 	if s.state.Ended() || (s.state == Finishing && state != SignedIn) {
 		return
 	}
-	s.state, s.reason, s.endedAt = state, reason, time.Now()
-	s.bump()
+	s.state, s.reason = state, reason
 	if s.deadline != nil {
 		s.deadline.Stop()
-	}
-	if r.live[s.account] == s {
-		delete(r.live, s.account)
 	}
 	if !s.exited && s.cmd != nil && s.cmd.Process != nil {
 		// Its whole process group. exited is set only after the leader is
@@ -588,32 +584,9 @@ func (r *Runner) endLocked(s *signIn, state State, reason string) {
 		_ = syscall.Kill(-s.cmd.Process.Pid, syscall.SIGKILL)
 	}
 	log.Printf("signin: %s sign-in %s: %s", s.provider, s.id[:8], state)
-	r.record(s)
-}
-
-// record queues s as it is now for Options.Record. A device's sign-in has
-// one goroutine handing them over in order, so the activity log never
-// shows its end before its start.
-func (r *Runner) record(s *signIn) {
-	if s.records == nil {
-		return
-	}
-	v := s.view()
-	v.Prompts = nil
-	select {
-	case s.records <- v:
-	default: // a start and an end at most; never blocks the runner
-	}
-}
-
-// recorder hands s's records to Options.Record, in order, until its end.
-func (r *Runner) recorder(s *signIn) {
-	for v := range s.records {
-		r.opts.Record(s.recordCtx, v)
-		if v.State.Ended() {
-			return
-		}
-	}
+	// Bumps, frees the login for the next sign-in, and queues the end for
+	// the activity log, behind the start.
+	s.act.Finish()
 }
 
 // cleanup removes the helper once the CLI is gone.
@@ -626,77 +599,39 @@ func (s *signIn) cleanup() {
 	}
 }
 
-// sweepLocked forgets sign-ins that ended long enough ago.
-func (r *Runner) sweepLocked() {
-	for id, s := range r.byID {
-		if s.state.Ended() && time.Since(s.endedAt) > keepEnded {
-			delete(r.byID, id)
-		}
-	}
-}
-
-// lookupLocked is the sign-in id of session sessionID that st started.
-func (r *Runner) lookupLocked(id, sessionID string, st Starter) (*signIn, error) {
-	r.sweepLocked()
-	s := r.byID[id]
-	if s == nil || s.sessionID != sessionID || s.starter.Device != st.Device {
-		return nil, ErrNotFound
-	}
-	return s, nil
-}
-
 // Get is the sign-in now.
 func (r *Runner) Get(id, sessionID string, st Starter) (View, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	s, err := r.lookupLocked(id, sessionID, st)
-	if err != nil {
-		return View{}, err
-	}
-	return s.view(), nil
+	var v View
+	err := r.host.With(id, sessionID, st, func(a *hostaction.Action) error {
+		v = a.Data.(*signIn).view()
+		return nil
+	})
+	return v, mapErr(err)
 }
 
 // Wait is the sign-in once its version is past after, or as it is when
 // LongPoll passes or ctx ends first.
 func (r *Runner) Wait(ctx context.Context, id, sessionID string, st Starter, after int64) (View, error) {
-	r.mu.Lock()
-	s, err := r.lookupLocked(id, sessionID, st)
-	if err != nil {
-		r.mu.Unlock()
-		return View{}, err
-	}
-	if s.version > after {
-		v := s.view()
-		r.mu.Unlock()
-		return v, nil
-	}
-	changed := s.changed
-	r.mu.Unlock()
-	t := time.NewTimer(r.opts.LongPoll)
-	defer t.Stop()
-	select {
-	case <-changed:
-	case <-t.C:
-	case <-ctx.Done():
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return s.view(), nil
+	var v View
+	err := r.host.Wait(ctx, id, sessionID, st, after, func(a *hostaction.Action) { v = a.Data.(*signIn).view() })
+	return v, mapErr(err)
 }
 
 // Paste writes the provider's line for code to the CLI's stdin.
 func (r *Runner) Paste(id, sessionID string, st Starter, code string) error {
-	r.mu.Lock()
-	s, err := r.lookupLocked(id, sessionID, st)
-	if err == nil && s.flow.Paste == nil {
-		err = ErrNoPaste
-	}
-	if err == nil && (s.state.Ended() || s.state == Finishing || s.exited) {
-		err = ErrEnded
-	}
-	r.mu.Unlock()
+	var s *signIn
+	err := r.host.With(id, sessionID, st, func(a *hostaction.Action) error {
+		s = a.Data.(*signIn)
+		switch {
+		case s.flow.Paste == nil:
+			return ErrNoPaste
+		case s.state.Ended() || s.state == Finishing || s.exited:
+			return ErrEnded
+		}
+		return nil
+	})
 	if err != nil {
-		return err
+		return mapErr(err)
 	}
 	line, ok := s.flow.Paste(code)
 	if !ok || strings.ContainsAny(line, "\r\n") {
@@ -712,46 +647,22 @@ func (r *Runner) Paste(id, sessionID string, st Starter, code string) error {
 
 // Cancel ends the sign-in and kills its CLI.
 func (r *Runner) Cancel(id, sessionID string, st Starter) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	s, err := r.lookupLocked(id, sessionID, st)
-	if err != nil {
-		return err
-	}
-	r.endLocked(s, Cancelled, "Cancelled")
-	return nil
+	return mapErr(r.host.With(id, sessionID, st, func(a *hostaction.Action) error {
+		r.endLocked(a.Data.(*signIn), Cancelled, "Cancelled")
+		return nil
+	}))
 }
 
 // DropDevice cancels the sign-ins a device started: its grant here no
 // longer reaches chat.
 func (r *Runner) DropDevice(fingerprint string) {
-	if fingerprint == "" {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, s := range r.live {
-		if s.starter.Device == fingerprint {
-			r.endLocked(s, Cancelled, "This device's access here changed")
-		}
-	}
+	r.host.DropDevice(fingerprint, "This device's access here changed")
 }
 
 // Close cancels every sign-in and waits (up to ctx) for their CLIs to be
 // reaped: the Router is stopping.
 func (r *Runner) Close(ctx context.Context) {
-	r.mu.Lock()
-	r.closed = true
-	for _, s := range r.live {
-		r.endLocked(s, Cancelled, "mads stopped")
-	}
-	r.mu.Unlock()
-	done := make(chan struct{})
-	go func() { r.wg.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-ctx.Done():
-	}
+	r.host.Close(ctx, "mads stopped")
 }
 
 // Callback forwards a browser's redirect to the CLI's own listener, as the
@@ -760,36 +671,33 @@ func (r *Runner) Close(ctx context.Context) {
 // caller names the port it listened on, and it must be that one), only
 // once. It never follows a redirect, and returns at most 64 KiB.
 func (r *Runner) Callback(ctx context.Context, id, sessionID string, st Starter, port int, path, query string) (CallbackAnswer, error) {
-	r.mu.Lock()
-	s, err := r.lookupLocked(id, sessionID, st)
-	if err != nil {
-		r.mu.Unlock()
-		return CallbackAnswer{}, err
-	}
+	var s *signIn
 	var lb *provider.Loopback
-	for _, p := range s.prompts {
-		if p.Kind == provider.PromptOpenURL && p.Loopback != nil {
-			lb = p.Loopback
-			break
+	err := r.host.With(id, sessionID, st, func(a *hostaction.Action) error {
+		s = a.Data.(*signIn)
+		for _, p := range s.prompts {
+			if p.Kind == provider.PromptOpenURL && p.Loopback != nil {
+				lb = p.Loopback
+				break
+			}
 		}
-	}
-	switch {
-	case s.state != Waiting || s.exited:
-		err = &RefusedError{"the sign-in isn't waiting for a browser"}
-	case s.callbackUsed:
-		err = &RefusedError{"the sign-in already had its callback"}
-	case lb == nil:
-		err = &RefusedError{"the sign-in has no loopback"}
-	case port != lb.Port || path != lb.Path:
-		err = &RefusedError{"not the sign-in's callback port and path"}
-	case len(query) > MaxCallbackQuery || !validQuery(query):
-		err = &RefusedError{"not a callback query"}
-	default:
+		switch {
+		case s.state != Waiting || s.exited:
+			return &RefusedError{"the sign-in isn't waiting for a browser"}
+		case s.callbackUsed:
+			return &RefusedError{"the sign-in already had its callback"}
+		case lb == nil:
+			return &RefusedError{"the sign-in has no loopback"}
+		case port != lb.Port || path != lb.Path:
+			return &RefusedError{"not the sign-in's callback port and path"}
+		case len(query) > MaxCallbackQuery || !validQuery(query):
+			return &RefusedError{"not a callback query"}
+		}
 		s.callbackUsed = true
-	}
-	r.mu.Unlock()
+		return nil
+	})
 	if err != nil {
-		return CallbackAnswer{}, err
+		return CallbackAnswer{}, mapErr(err)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d%s?%s", lb.Port, lb.Path, query), nil)

@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
 	"net/http"
-	"slices"
 	"strconv"
 	"time"
 
@@ -16,6 +14,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/dataclient"
 	"github.com/drewkidwell/mads/pkg/localauth"
 	"github.com/drewkidwell/mads/providers/provider"
+	"github.com/drewkidwell/mads/services/router/internal/hostaction"
 	"github.com/drewkidwell/mads/services/router/internal/signin"
 )
 
@@ -25,21 +24,6 @@ import (
 // started it. They are session-scoped, so a remote session's are routed to
 // its host like any other route, and bound to their starter: anyone else
 // gets 404.
-
-// signInStarter is who is asking: the paired device whose request the Mesh
-// Service relayed (it names the device), or this device's user. A relayed
-// request that names no device is refused.
-func signInStarter(r *http.Request) (signin.Starter, bool) {
-	node, relayed := dataclient.MeshRelay(r.Context())
-	if !relayed {
-		return signin.Starter{}, true
-	}
-	fp, ok := dataclient.MeshDevice(r.Context())
-	if !ok {
-		return signin.Starter{}, false
-	}
-	return signin.Starter{Device: fp, Name: node}, true
-}
 
 // signInFlow is the provider's headless sign-in for account; false when it
 // has none (provider.SignInFlow) or can't build one.
@@ -65,7 +49,7 @@ func (s *server) signInRequest(w http.ResponseWriter, r *http.Request) (signin.S
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "sign_in_unavailable", "error": "this Router runs no sign-ins"})
 		return signin.Starter{}, false
 	}
-	st, ok := signInStarter(r)
+	st, ok := hostaction.Identify(r)
 	if !ok {
 		writeJSON(w, http.StatusForbidden, map[string]string{"code": "no_device", "error": "a relayed sign-in must name its device"})
 		return signin.Starter{}, false
@@ -248,57 +232,8 @@ func NewSignIns(data *dataclient.Client, dir string) *signin.Runner {
 		MarkSignedIn: func(ctx context.Context, account string) error {
 			return data.AccountAuthOK(ctx, contracts.AccountAuthOK{Account: account, At: time.Now().UTC()})
 		},
-		Record: func(ctx context.Context, v signin.View) {
-			payload, _ := json.Marshal(contracts.DeviceSignIn{Provider: v.Provider, State: string(v.State)})
-			if err := data.Append(ctx, &contracts.Envelope{Type: contracts.SessionDeviceSignIn, SessionID: v.SessionID, Payload: payload}); err != nil {
-				log.Printf("router: record a device's sign-in to %s: %v", v.SessionID, err)
-			}
-		},
+		Milestones: hostaction.AppendTo(data),
 	})
-}
-
-// FollowSignInGrants cancels a paired device's sign-ins once its grant here
-// drops below chat or it is unpaired, following the log from its head
-// until ctx ends.
-func FollowSignInGrants(ctx context.Context, data *dataclient.Client, signIns *signin.Runner) {
-	types := []string{string(contracts.DeviceGrantChanged), string(contracts.DeviceUnpaired)}
-	chat := slices.Index(contracts.GrantLevels, contracts.GrantChat)
-	var since int64 = -1
-	for ctx.Err() == nil {
-		if since < 0 {
-			head, err := data.EventsHead(ctx)
-			if err != nil {
-				sleepCtx(ctx, time.Second)
-				continue
-			}
-			since = head
-		}
-		ch, err := data.Stream(ctx, since, "", types)
-		if err != nil {
-			sleepCtx(ctx, time.Second)
-			continue
-		}
-		for env := range ch {
-			since = env.Seq
-			var c contracts.DeviceChange
-			if json.Unmarshal(env.Payload, &c) != nil {
-				continue
-			}
-			if env.Type == contracts.DeviceUnpaired || slices.Index(contracts.GrantLevels, c.Level) < chat {
-				signIns.DropDevice(c.Fingerprint)
-			}
-		}
-		sleepCtx(ctx, time.Second)
-	}
-}
-
-func sleepCtx(ctx context.Context, d time.Duration) {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-	case <-t.C:
-	}
 }
 
 // selfHandler is the Router's stack below the front door (Options.self).
