@@ -916,6 +916,47 @@ process-group kill.
 These fixes run in the old shell, so proving them from published releases
 takes two releases that both carry them: rc.6 to rc.7.
 
+#### Release tests (rc.6 to rc.7, rc.7 to rc.8, 2026-12-03)
+
+Both ran isolated, like the rc.4 test.
+
+- **rc.6 to rc.7.** These all passed:
+  - A reload from inside the page works.
+  - No service holds the shell's DevTools socket.
+  - The services switched in about 1.6 s.
+  - The AppImage was swapped 2.7 s after the click.
+  - Relaunch from the UI started the new app the same second, with its
+    services up about 1.3 s later.
+  - The old app, its services and its mount were gone, with no orphans.
+
+  It found two more bugs:
+  - **The window never noticed the switch.** The switch fit between two
+    2 s status polls, so no poll failed. The UI now re-checks the version
+    on any status read from services of another version (`dd0afb5b`).
+  - **Killing the app orphaned its services.** `mads up` died of SIGPIPE
+    writing to the dead app's pipe before stopping anything. `mads up` now
+    turns SIGPIPE into EPIPE, and on Linux its services get Pdeathsig,
+    started from one locked thread (`c7659d55`). On macOS a SIGKILLed
+    `mads up` can still leave services behind.
+- **rc.7 to rc.8: every step passed.**
+  - **Reload:** the window reloaded by itself about 7 s after the click,
+    with no focus event. It was running rc.7's bundle, so the reload came
+    from the old poll path (the poll caught the 2 s outage), not from
+    `dd0afb5b`. That fix can only be shown from a release that has it
+    (rc.8 on).
+  - **App swap and relaunch:** the swap and Relaunch worked, and About
+    showed App 0.1.0-rc.8.
+  - **Kill tests:** SIGTERM to Electron and the AppImage runtime, SIGKILL
+    of Electron alone, and SIGKILL of `mads up` alone each left no service
+    running within 0.26 s.
+  - **Smaller findings:**
+    - After the reload the Relaunch banner outranks the "Updated to vX"
+      confirmation, which still shows in About.
+    - With `mads up` killed, the shell stays open with no services and
+      needed two SIGTERMs to exit.
+    - There is no single-instance guard: a second AppImage launch runs
+      beside the first.
+
 ### R5: version checks across the mesh
 
 - The viewer already probes each peer's `/mesh/hello`. Add a comparison of
