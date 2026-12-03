@@ -7,10 +7,10 @@ import { Switch } from "../../../../components/Switch/Switch";
 import { Tooltip } from "../../../../components/Tooltip/Tooltip";
 import { VerbPicker, type VerbOption } from "../../../../components/VerbPicker/VerbPicker";
 import { SettingsCard } from "../../SettingsCard";
-import { LEVELS, type DeviceRow, type Level, type PeerCeilings, type SelfMesh } from "../../../../router/devices";
+import { LEVELS, type DeviceRow, type Level, type PeerCeilings, type SelfMesh, type UpdateBehind } from "../../../../router/devices";
 import { rowProblem } from "./network";
 import { DeviceDetails } from "./DeviceDetails";
-import { hostsSessions, isViewed, kindOfRow, LEVEL_DESC, letsCell, levelOf, needsRepair, platformLabel, showSessionsWhy, statusCell, VERB, versionNote } from "./model";
+import { hostsSessions, isViewed, kindOfRow, LEVEL_DESC, letsCell, levelOf, needsRepair, platformLabel, showSessionsWhy, statusCell, updateBadge, updateOffer, VERB, versionNote } from "./model";
 import styles from "./PairedDevices.module.css";
 
 /** The row's verb options: every level, administer marked "Set here only". */
@@ -42,6 +42,8 @@ export interface DeviceTableProps {
   /** Paste a pairing code… from a row's Troubleshoot connection. */
   onPaste?: () => void;
   onToast?: (t: { tone: "ok" | "info" | "bad"; title: string; description?: string }) => void;
+  /** Which versions are older than the newest release this device knows of (R5). */
+  behind?: UpdateBehind;
 }
 
 // Clicks on a row's own controls don't toggle it.
@@ -54,7 +56,7 @@ const INTERACTIVE = "button, [role=switch], [role=listbox], [role=option], a, in
  * worded by direction. A row opens its details inline beneath it, one at a
  * time; Esc or a second click closes them.
  */
-export function DeviceTable({ rows, host, openId, onToggle, onLevel, onCeilings, onShowSessions, onRemove, onRepair, busy, mesh, onPaste, onToast }: DeviceTableProps) {
+export function DeviceTable({ rows, host, openId, onToggle, onLevel, onCeilings, onShowSessions, onRemove, onRepair, busy, mesh, onPaste, onToast, behind }: DeviceTableProps) {
   const now = new Date();
   return (
     <SettingsCard className={styles.wrap}>
@@ -77,6 +79,8 @@ export function DeviceTable({ rows, host, openId, onToggle, onLevel, onCeilings,
             const toggle = () => onToggle(open ? null : row.id);
             const lets = letsCell(row, host, now);
             const version = versionNote(row, host);
+            const offer = updateOffer(row.mads_version, behind);
+            const update = updateBadge(offer, row.name, host);
             const status = statusCell(row, host, now);
             const why = showSessionsWhy(row, host);
             const viewed = isViewed(row);
@@ -123,6 +127,15 @@ export function DeviceTable({ rows, host, openId, onToggle, onLevel, onCeilings,
                           <Tooltip tip={version.tip}>
                             <span className={styles.versionTag} data-tone={version.tone} data-version-tag="">
                               {version.text}
+                            </span>
+                          </Tooltip>
+                        </span>
+                      )}
+                      {update && (
+                        <span data-tip-anchor="">
+                          <Tooltip tip={update.tip}>
+                            <span className={styles.versionTag} data-tone={update.tone} data-update-available="">
+                              {update.text}
                             </span>
                           </Tooltip>
                         </span>
@@ -192,6 +205,7 @@ export function DeviceTable({ rows, host, openId, onToggle, onLevel, onCeilings,
                         busy={rowBusy}
                         mesh={mesh}
                         host={host}
+                        offer={offer}
                         onPaste={onPaste}
                         onToast={onToast}
                       />

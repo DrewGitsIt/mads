@@ -896,3 +896,28 @@ describe("Paste a pairing code, joiner-first", () => {
     expect(calls.filter((c) => c.path === "/devices/pair").map((c) => (c.body as { update_addresses?: boolean }).update_addresses)).toEqual([undefined, true]);
   });
 });
+
+describe("update available (R5)", () => {
+  const behind = { newest_known: { version: "v0.2.0", checked_at: "2026-12-01T08:12:00" }, behind: ["v0.1.0"] };
+
+  it("badges a peer behind the newest known release, with the line in its details", async () => {
+    const old = { ...STUDIO, mads_version: "v0.1.0", version_compare: "different" as const };
+    const dirty = { ...STUDIO, name: "builder", id: "builder", fingerprint: fp("B"), mads_version: "v0.1.0-dirty", version_compare: "peer_active_work" as const };
+    const calls = mountSection({ ...meshed(), mads_version: "v0.1.0" }, [old, dirty], { "GET /update/behind": behind });
+    await q("[data-update-available]");
+    // The peer and this device, one badge each; the dirty build gets none.
+    expect(document.querySelectorAll("[data-update-available]")).toHaveLength(1);
+    expect(document.querySelector("[data-self-update]")?.textContent).toBe("Update available: v0.2.0");
+    expect(document.querySelector("[data-version-tag][data-tone=warn]")?.textContent).toBe("Different mads");
+    const asked = calls.find((c) => c.path.startsWith("/update/behind"))!;
+    expect(new URLSearchParams(asked.path.split("?")[1]).getAll("v").sort()).toEqual(["v0.1.0", "v0.1.0-dirty"]);
+    fireEvent.click(document.querySelector(`tr[data-device="${old.name}"]`)!);
+    expect((await q("[data-update-detail]")).textContent).toMatch(/^Update available: v0\.2\.0 \(this pop-os knows of it from its last check on Dec 1, 08:12\)$/);
+  });
+
+  it("shows nothing when the Router can't say (no route, no check yet)", async () => {
+    mountSection(meshed(), [{ ...STUDIO, mads_version: "v0.1.0", version_compare: "different" as const }]);
+    await q("[data-version-tag]");
+    expect(document.querySelector("[data-update-available], [data-self-update]")).toBeNull();
+  });
+});

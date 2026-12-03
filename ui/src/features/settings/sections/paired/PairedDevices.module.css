@@ -417,6 +417,11 @@
   background: var(--warn-soft);
   border-color: transparent;
 }
+.versionTag[data-tone="info"] {
+  color: var(--info-fg);
+  background: var(--info-soft);
+  border-color: transparent;
+}
 .versionValue {
   font: 400 var(--fs-sm) var(--mono);
   color: var(--text2);

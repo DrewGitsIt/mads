@@ -20,7 +20,8 @@ import { DeviceTable } from "./paired/DeviceTable";
 import { IntroduceDialog, introduceTargets } from "./paired/IntroduceDialog";
 import { MeshEmptyState } from "./paired/MeshEmptyState";
 import { MeshNetworkCard } from "./paired/MeshNetworkCard";
-import { hostWord, hostsSessions, levelOf, needsConfirm, VERB } from "./paired/model";
+import { hostWord, hostsSessions, levelOf, needsConfirm, updateOffer, VERB } from "./paired/model";
+import { useUpdateBehind } from "./paired/useUpdateBehind";
 import { rowProblem, TAILSCALE_ID, tailscaleHere } from "./paired/network";
 import { chooseNetwork, MeshSetup, type SetupStep } from "./paired/setup/MeshSetup";
 import { RaiseDialog } from "./paired/RaiseDialog";
@@ -58,6 +59,7 @@ export function PairedDevicesSection() {
   const self = useSelfDevice();
   const rows = devices.value ?? [];
   const host = hostWord(self.value);
+  const behind = useUpdateBehind([self.value?.mads_version, ...rows.map((r) => r.mads_version)]);
   const selfName = self.value?.name ?? "This device";
   // undefined: untouched, so the first row with a connection problem
   // opens by itself (its Troubleshoot connection with it).
@@ -204,6 +206,8 @@ export function PairedDevicesSection() {
         onPair={() => setDialog({ type: "copy" })}
         onAdd={() => setDialog({ type: "setup", step: "add" })}
         configured={Boolean(self.value) && configured}
+        offer={updateOffer(self.value?.mads_version, behind)}
+        host={host}
       />
       {showOutcome && (
         <p className={styles.outcome} role="status" data-pair-outcome={showOutcome.approved ? "added" : "declined"}>
@@ -260,6 +264,7 @@ export function PairedDevicesSection() {
       ) : (
         rows.length > 0 && (
           <DeviceTable
+            behind={behind}
             rows={rows}
             host={host}
             openId={openId}

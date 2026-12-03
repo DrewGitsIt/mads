@@ -7,7 +7,7 @@ import { InfoTip } from "../../../../components/Tooltip/Tooltip";
 import { SettingsCard } from "../../SettingsCard";
 import type { DeviceRow, PeerCeilings, SelfMesh } from "../../../../router/devices";
 import { ActivityList } from "./DeviceActivity";
-import { dateTime, hostsSessions, levelOf, versionDetail } from "./model";
+import { dateTime, hostsSessions, levelOf, updateDetail, versionDetail, type UpdateOffer } from "./model";
 import { TroubleshootConnection } from "./TroubleshootConnection";
 import styles from "./PairedDevices.module.css";
 
@@ -45,6 +45,8 @@ export interface DeviceDetailsProps {
   /** This device's mesh network, and this device's short name, for Troubleshoot connection. */
   mesh?: SelfMesh;
   host?: string;
+  /** This device's newest known release, when the row's device runs an older one (R5). */
+  offer?: UpdateOffer | null;
   /** Paste a pairing code… (updates its addresses). */
   onPaste?: () => void;
   onToast?: (t: { tone: "ok" | "info" | "bad"; title: string; description?: string }) => void;
@@ -55,13 +57,14 @@ export interface DeviceDetailsProps {
  * this one dials), its limits (Advanced options), its fingerprint and
  * pairing date, Remove device…, and its slice of the activity log.
  */
-export function DeviceDetails({ row, rows, onCeilings, onRemove, busy, mesh, host = "device", onPaste, onToast }: DeviceDetailsProps) {
+export function DeviceDetails({ row, rows, onCeilings, onRemove, busy, mesh, host = "device", onPaste, onToast, offer }: DeviceDetailsProps) {
   const level = levelOf(row);
   const ceilings = row.grant?.ceilings ?? {};
   const chatOn = level === "chat";
   const controlOn = level === "control" || level === "admin";
   const idp = `adv-${row.id}`;
   const version = versionDetail(row, host);
+  const updateLine = updateDetail(offer ?? null, host);
   const c1 = ceilings.full_trust_chat === "refused" || ceilings.full_trust_chat === "held" ? "refused" : "allowed";
   return (
     <div className={styles.detail} id={`detail-${row.id}`}>
@@ -119,6 +122,9 @@ export function DeviceDetails({ row, rows, onCeilings, onRemove, busy, mesh, hos
                 <OptRow label="mads version" help={version.help}>
                   <span className={styles.versionValue}>{version.value}</span>
                 </OptRow>
+              )}
+              {updateLine && (
+                <OptRow label="Update" help={<span data-update-detail="">{updateLine}</span>} />
               )}
               <OptRow
                 stacked

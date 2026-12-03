@@ -417,8 +417,20 @@ async function call<T>(path: string, init?: RequestInit, timeoutMs = FETCH_TIMEO
 const json = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) });
 const fp = (f: string) => encodeURIComponent(f);
 
+/**
+ * GET /update/behind: this device's own last verified check (null until one
+ * has verified), and which of the asked-about versions are clean releases
+ * older than it. The Update Service answers; nothing here compares versions.
+ */
+export interface UpdateBehind {
+  newest_known: { version: string; checked_at: string } | null;
+  behind: string[];
+}
+
 export const devicesApi = {
   list: () => call<DeviceRow[]>("/devices"),
+  /** Which of these mads versions are older than the newest release this device knows of. */
+  updateBehind: (versions: string[]) => call<UpdateBehind>(`/update/behind?${new URLSearchParams(versions.map((v) => ["v", v]))}`),
   self: () => call<SelfDevice>("/devices/self"),
   setSettings: (s: { require_tailnet: boolean }) => call<SelfDevice>("/devices/settings", json("PUT", s)),
   /** The mesh network (0 or 1 id), the Tailscale check, the internet. */

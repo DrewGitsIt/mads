@@ -8,7 +8,11 @@ import {
   levelOf,
   needsConfirm,
   relTime,
+  selfUpdateNote,
   selfVersion,
+  updateBadge,
+  updateDetail,
+  updateOffer,
   versionDetail,
   versionNote,
   shortFingerprint,
@@ -203,5 +207,44 @@ describe("mads version (docs/RELEASES-DESIGN.md R1)", () => {
     expect(selfVersion("v0.4.0")).toEqual({ text: "mads v0.4.0", activeWork: false });
     expect(selfVersion("v0.4.0-1-gabc1234-dirty")).toEqual({ text: "mads v0.4.0-1-gabc1234-dirty · active work", activeWork: true });
     expect(selfVersion(undefined)).toBeNull();
+  });
+});
+
+describe("update available (docs/RELEASES-DESIGN.md R5)", () => {
+  const behind = { newest_known: { version: "v0.2.0", checked_at: "2026-12-01T08:12:00" }, behind: ["v0.1.0", "v0.1.0-rc.1"] };
+
+  it("offers only to a version the Update Service listed as behind", () => {
+    expect(updateOffer("v0.1.0", behind)).toEqual({ target: "v0.2.0", checkedAt: "2026-12-01T08:12:00" });
+    expect(updateOffer("v0.2.0", behind)).toBeNull();
+    // Active work, dev and unstamped builds are never listed, so never offered (decision 7).
+    expect(updateOffer("v0.1.0-1-gabc1234-dirty", behind)).toBeNull();
+    expect(updateOffer("unstamped", behind)).toBeNull();
+    expect(updateOffer(undefined, behind)).toBeNull();
+  });
+
+  it("offers nothing before this device has a verified check", () => {
+    expect(updateOffer("v0.1.0", undefined)).toBeNull();
+    expect(updateOffer("v0.1.0", { newest_known: null, behind: [] })).toBeNull();
+  });
+
+  it("words the badge, the details line and this device's note from one source", () => {
+    const offer = updateOffer("v0.1.0", behind);
+    expect(updateBadge(offer, "spark", "pop-os")).toEqual({
+      text: "Update available",
+      tone: "info",
+      tip: "spark runs an older mads than v0.2.0; this pop-os knows of it from its last check on Dec 1, 08:12.",
+    });
+    expect(updateDetail(offer, "pop-os")).toBe("Update available: v0.2.0 (this pop-os knows of it from its last check on Dec 1, 08:12)");
+    expect(selfUpdateNote(offer, "pop-os")).toEqual({
+      text: "Update available: v0.2.0",
+      tip: "This pop-os runs an older mads than v0.2.0; this pop-os knows of it from its last check on Dec 1, 08:12. Update it in Settings → About.",
+    });
+    expect([updateBadge(null, "x", "y"), updateDetail(null, "y"), selfUpdateNote(null, "y")]).toEqual([null, null, null]);
+  });
+
+  it("stays beside the different-mads warning, never replacing it", () => {
+    const r = row({ ...MAC, mads_version: "v0.1.0", version_compare: "different" });
+    expect(versionNote(r, "computer")).toMatchObject({ text: "Different mads" });
+    expect(updateBadge(updateOffer(r.mads_version, behind), r.name, "computer")).toMatchObject({ text: "Update available" });
   });
 });

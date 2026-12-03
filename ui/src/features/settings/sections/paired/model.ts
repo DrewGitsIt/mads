@@ -1,4 +1,4 @@
-import type { DeviceRow, Level, SelfDevice } from "../../../../router/devices";
+import type { DeviceRow, Level, SelfDevice, UpdateBehind } from "../../../../router/devices";
 import type { Envelope } from "../../../../router/types";
 import { daysUntil, effectiveReachability, inDays, TAILSCALE_ID } from "./network";
 
@@ -609,4 +609,61 @@ export function selfVersion(version: string | undefined): { text: string; active
   if (!version) return null;
   const activeWork = version.endsWith("-dirty");
   return { text: activeWork ? `mads ${version} · active work` : `mads ${version}`, activeWork };
+}
+
+// --- Update available (docs/RELEASES-DESIGN.md R5, decisions 5, 7, 24) ---------------------
+
+/**
+ * A device runs a release older than the newest this device knows of. The
+ * comparison is the Update Service's (UpdateBehind.behind): a dev, dirty or
+ * unstamped build is never in it (decision 7). `target` and `checkedAt` are
+ * what a later "Update" action (R6) would send and show.
+ */
+export interface UpdateOffer {
+  target: string;
+  checkedAt: string;
+}
+
+/** The offer for a device running `version`, or null: not behind, or nothing known yet. */
+export function updateOffer(version: string | undefined, behind: UpdateBehind | undefined): UpdateOffer | null {
+  const known = behind?.newest_known;
+  if (!version || !known || !behind.behind.includes(version)) return null;
+  return { target: known.version, checkedAt: known.checked_at };
+}
+
+/** Where the target came from: this device's own last check, on a date. */
+function knownFrom(offer: UpdateOffer, host: string): string {
+  const when = dateTime(offer.checkedAt);
+  return `this ${host} knows of it from its last check${when ? ` on ${when}` : ""}`;
+}
+
+export interface UpdateBadge {
+  text: string;
+  tone: "info";
+  tip: string;
+}
+
+/** The badge beside a row's version tag; additional to "Different mads", never instead. */
+export function updateBadge(offer: UpdateOffer | null, deviceName: string, host: string): UpdateBadge | null {
+  if (!offer) return null;
+  const from = knownFrom(offer, host);
+  return {
+    text: "Update available",
+    tone: "info",
+    tip: `${deviceName} runs an older mads than ${offer.target}; ${from}.`,
+  };
+}
+
+/** The "Update available" line in a device's details (this device's own too). */
+export function updateDetail(offer: UpdateOffer | null, host: string): string | null {
+  return offer ? `Update available: ${offer.target} (${knownFrom(offer, host)})` : null;
+}
+
+/** This device's own note for the bar at the top. */
+export function selfUpdateNote(offer: UpdateOffer | null, host: string): { text: string; tip: string } | null {
+  if (!offer) return null;
+  return {
+    text: `Update available: ${offer.target}`,
+    tip: `This ${host} runs an older mads than ${offer.target}; ${knownFrom(offer, host)}. Update it in Settings → About.`,
+  };
 }
