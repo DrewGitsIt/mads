@@ -874,6 +874,48 @@ switch. The path of a remote update through the mesh is drawn under R6.
 - **Not verified**: a real AppImage or deb install, a polkit prompt, any
   macOS step, and the packaged rc-to-rc run (needs real signed releases).
 
+#### Release test (rc.4 to rc.5, 2026-12-03)
+
+The rc.4 AppImage ran isolated:
+- a fresh `HOME`/`MADS_HOME`;
+- services on 274xx ports;
+- a virtual display;
+- driven over DevTools;
+- the user's processes checked unchanged afterwards.
+
+What worked:
+- **Download:** check and download of the services and the 163 MB app
+  package, verified against the signed manifest, took about 6 s.
+- **Switch:** a switch when idle took about 1.5 s. `current` became rc.5
+  and `previous` rc.4, there was a database backup, and the
+  `update.requested`, `staged` and `switched` events were written.
+- **App swap:** the AppImage was swapped. The file's hash equals rc.5's,
+  and exactly one `.previous` holds rc.4's bytes. The Relaunch banner
+  showed.
+
+Three bugs were found and fixed:
+- **The window didn't reload itself.** In Electron 44 a page's
+  `location.reload()` goes through `will-navigate`, which the shell
+  blocked. The shell now lets a same-URL reload through, and
+  `window.mads.app.reload()` was added. On older shells the banner falls
+  back to "press Ctrl+R". (`ed79e3a7`)
+- **Relaunch quit without starting the new app.** Electron's relauncher
+  runs from inside the AppImage mount, which is gone at exit; the same
+  file relaunches fine with no mount. A detached helper outside the mount
+  now waits for the old pid, then execs the AppImage (or `/opt/mads/mads`
+  for the deb). It closes inherited descriptors so the old mount can
+  unmount. (`ed79e3a7`, `89a787a3`)
+- **Leaked descriptors.** Chromium's DevTools socket was inherited by
+  `mads up`, the services and an agent CLI. `mads up` now marks inherited
+  descriptors close-on-exec (`pkg/fdhygiene`, `1f773e8d`).
+
+Separate, on the harness branch: model discovery ran the Goose desktop
+launcher and orphaned it. It is fixed by the desktop-app guard and a
+process-group kill.
+
+These fixes run in the old shell, so proving them from published releases
+takes two releases that both carry them: rc.6 to rc.7.
+
 ### R5: version checks across the mesh
 
 - The viewer already probes each peer's `/mesh/hello`. Add a comparison of
