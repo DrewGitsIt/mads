@@ -179,6 +179,18 @@ func (m *Manager) noteRemote(ctx context.Context, p contracts.Peer, probe Probe)
 	lower := ref != nil && rankOf(merged.Level) < rankOf(ref.Level)
 	write := seen.written == nil || (changed && (lower || now.Sub(seen.writtenAt) >= remoteWriteEvery))
 	seen.remote = merged
+	prev, prevAt := seen.written, seen.writtenAt
+	var claim *contracts.PeerRemote
+	if write {
+		// Claim the write before making it. The row write is what wakes the
+		// peer watcher into probing again at once, so that next probe can
+		// reach here while this write's bookkeeping is still unrecorded; with
+		// written still unset it would read as "the first answer after
+		// start" and skip the once-a-minute hold-back.
+		v := merged
+		claim = &v
+		seen.written, seen.writtenAt = claim, now
+	}
 	m.remote[p.ID] = seen
 	m.mu.Unlock()
 	if !write {
@@ -192,17 +204,18 @@ func (m *Manager) noteRemote(ctx context.Context, p contracts.Peer, probe Probe)
 		cur.Remote = &v
 		return false, nil
 	})
-	switch {
-	case err == nil:
-		m.mu.Lock()
-		if s, ok := m.remote[p.ID]; ok {
-			v := merged
-			s.written, s.writtenAt = &v, now
-			m.remote[p.ID] = s
-		}
-		m.mu.Unlock()
-	case errors.Is(err, errNotEditable) || errors.Is(err, dataclient.ErrNotFound):
-	default:
+	if err == nil {
+		return
+	}
+	// Not written after all: give the claim back, unless a later answer has
+	// already taken over, so the next probe tries again.
+	m.mu.Lock()
+	if s, ok := m.remote[p.ID]; ok && s.written == claim {
+		s.written, s.writtenAt = prev, prevAt
+		m.remote[p.ID] = s
+	}
+	m.mu.Unlock()
+	if !errors.Is(err, errNotEditable) && !errors.Is(err, dataclient.ErrNotFound) {
 		log.Printf("mesh: record what %s lets this device do: %v", p.Name, err)
 	}
 }

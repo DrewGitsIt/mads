@@ -931,3 +931,62 @@ func TestDeviceRouteEdges(t *testing.T) {
 		t.Fatalf("retry: %d %+v", code, res)
 	}
 }
+
+// A raise heard while the first answer's row write is still landing is held
+// back like any other. The write itself is what wakes the peer watcher into
+// probing again at once, so that second answer can arrive before the first
+// write's bookkeeping is recorded; it must not be taken for the first answer
+// after start and written through the minute's hold-back.
+func TestRemoteRaiseDuringTheFirstWriteIsHeldBack(t *testing.T) {
+	base := datatest.Start(t)
+	target, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var puts atomic.Int32
+	inWrite, release := make(chan struct{}), make(chan struct{})
+	gate := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/peers/") && puts.Add(1) == 1 {
+			close(inWrite)
+			<-release // the first row write is held until the test lets it land
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(gate.Close)
+	direct := dataclient.New(base, "test")
+	clk := &clock{now: time.Unix(1_000_000, 0)}
+	mgr := NewManager(dataclient.New(gate.URL, "test"), Options{AllowLoopback: true, SelfName: "mac", Now: clk.Now, Identity: newIdentity(t)})
+
+	p := newFakePeer(t, "pop-os")
+	no := false
+	if err := direct.CreatePeer(context.Background(), &contracts.Peer{Name: "pop-os", MeshURL: p.meshURL(), Viewed: &no, Fingerprint: p.fp,
+		Grant: &contracts.PeerGrant{Level: contracts.GrantView}}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := direct.Peer(context.Background(), "pop-os")
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := func(access ...string) Probe {
+		return Probe{State: contracts.PeerConnected, Status: 200, Hello: Hello{MeshAPI: MeshAPI, Access: access}}
+	}
+
+	first := make(chan struct{})
+	go func() {
+		defer close(first)
+		mgr.noteRemote(context.Background(), row, answer("view", "chat", "control"))
+	}()
+	<-inWrite
+	mgr.noteRemote(context.Background(), row, answer("view", "chat", "control", "admin"))
+	close(release)
+	<-first
+
+	if n := puts.Load(); n != 1 {
+		t.Errorf("%d row writes, want only the first answer's", n)
+	}
+	cur, err := direct.Peer(context.Background(), "pop-os")
+	if err != nil || cur.Remote == nil || cur.Remote.Level != contracts.GrantControl {
+		t.Errorf("row after the raise = %+v (%v), want control", cur.Remote, err)
+	}
+}

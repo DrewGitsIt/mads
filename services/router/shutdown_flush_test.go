@@ -37,11 +37,13 @@ func TestShutdownWritesTheHeldBackReverseLevel(t *testing.T) {
 	var admin atomic.Bool
 	var hellos atomic.Int32
 	peer := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Counted before the answer is decided, so a hello counted after
+		// admin was switched on is certain to carry it.
+		hellos.Add(1)
 		access := []string{"view", "chat", "control"}
 		if admin.Load() {
 			access = append(access, "admin")
 		}
-		hellos.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"node": "pop-os", "mesh_api": 1, "access": access, "device": string(peerID.Fingerprint()), "hosts_sessions": true})
 	}))
