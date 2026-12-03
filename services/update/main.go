@@ -134,6 +134,10 @@ func main() {
 	}
 	log.Printf("update: version %s, listening on %s", buildinfo.Version(), ln.Addr())
 	hs := &http.Server{Handler: newHandler(srv, door)}
+	watchCtx, stopWatch := context.WithCancel(context.Background())
+	defer stopWatch()
+	// The switch's own milestones, written once after the restart.
+	go srv.Watch(watchCtx)
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- hs.Serve(ln) }()
 

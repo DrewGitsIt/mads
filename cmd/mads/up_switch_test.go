@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -371,4 +372,42 @@ func testUpRollback(t *testing.T, svc string) {
 	_ = p.stdin.Close()
 	_ = p.waitExit(t)
 	t.Logf("mads up stderr:\n%s", p.errB)
+}
+
+// Who asked, and which request it was, ride from the request through the
+// waiting, switching and done states and a rollback, so the Update Service
+// can name the device and write each milestone once.
+func TestSwitchStatesCarryTheRequest(t *testing.T) {
+	asked := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	req := upctl.Request{Name: "v2", Mode: upctl.ModeWhenIdle, RequestedAt: asked, By: &upctl.By{Device: "FP-MAC", Name: "mac"}}
+	waiting := forRequest(&upctl.SwitchState{Phase: upctl.PhaseWaitingIdle, To: "v2"}, req)
+	if waiting.By == nil || waiting.By.Name != "mac" || !waiting.RequestedAt.Equal(asked) {
+		t.Fatalf("waiting = %+v", waiting)
+	}
+	prior := &upctl.State{Switch: forRequest(&upctl.SwitchState{Phase: upctl.PhaseSwitching, To: "v2", Mode: req.Mode}, req)}
+
+	// The new version's ready state.
+	home := t.TempDir()
+	u := &upRun{home: home, supervisor: true, stderr: io.Discard, name: "v2", switchedFrom: "v1", prior: prior, info: installdir.Info{Version: "v2"}}
+	u.writeReadyState()
+	st, err := upctl.ReadState(home)
+	if err != nil || st == nil || st.Switch == nil || st.Switch.Phase != upctl.PhaseDone || st.Switch.By == nil || st.Switch.By.Device != "FP-MAC" || !st.Switch.RequestedAt.Equal(asked) {
+		t.Fatalf("done state = %+v, %v", st, err)
+	}
+	// A rollback keeps it too (the old version's ready state copies it).
+	rb := carryRequest(&upctl.SwitchState{Phase: upctl.PhaseRolledBack, To: "v2", From: "v1"}, prior)
+	if rb.By == nil || !rb.RequestedAt.Equal(asked) {
+		t.Fatalf("rolled back = %+v", rb)
+	}
+	// A new request for the same versions is a different switch.
+	other := forRequest(&upctl.SwitchState{Phase: upctl.PhaseWaitingIdle, To: "v2"}, upctl.Request{Name: "v2", Mode: req.Mode, RequestedAt: asked.Add(time.Hour)})
+	if sameSwitch(waiting, other) {
+		t.Error("two requests read as one switch")
+	}
+	// Requests compare by value, not by the By pointer.
+	again := req
+	again.By = &upctl.By{Device: "FP-MAC", Name: "mac"}
+	if !sameRequest(req, again) || sameRequest(req, upctl.Request{Name: "v2", Mode: req.Mode, RequestedAt: asked}) {
+		t.Error("sameRequest")
+	}
 }

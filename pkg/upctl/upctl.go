@@ -45,6 +45,17 @@ type Request struct {
 	Name        string    `json:"name"` // a directory under versions/
 	Mode        string    `json:"mode"` // ModeWhenIdle or ModeNow
 	RequestedAt time.Time `json:"requested_at"`
+	// By is the paired device that asked for this update (docs/RELEASES-
+	// DESIGN.md decision 25); nil when this device's own user did. Optional
+	// so a request file written before remote updates reads the same.
+	By *By `json:"by,omitempty"`
+}
+
+// By names the paired device an update was asked for by: its fingerprint,
+// and the name this device knows it by.
+type By struct {
+	Device string `json:"device"`
+	Name   string `json:"name,omitempty"`
 }
 
 // Busy is what keeps a when-idle switch waiting.
@@ -68,6 +79,13 @@ type SwitchState struct {
 	// e.g. a peer that did not answer a hello once the new services were up.
 	Warnings []string  `json:"warnings,omitempty"`
 	At       time.Time `json:"at"`
+	// By and RequestedAt are the Request this switch acts on (nil and zero
+	// for one this device's own user made before they existed). They ride
+	// through the exec into the new version's state, so the Update Service
+	// can say who asked and tell one switch from another (its milestone
+	// events are written once per RequestedAt).
+	By          *By       `json:"by,omitempty"`
+	RequestedAt time.Time `json:"requested_at,omitzero"`
 }
 
 // State is written by the running `mads up` when its services are ready,

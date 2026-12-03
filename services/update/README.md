@@ -37,6 +37,26 @@ It owns:
   says which of those versions are clean releases older than it (the Paired devices view's
   "Update available"). Only this service orders versions; local, no network.
 
+- **A paired device's request** (R6): `POST /update/stage` and `POST /update/apply` take an
+  optional body from the Router: `{"version", "by":{"device","name"}}` on stage, `{"mode",
+  "version", "by"}` on apply. A named version is only ever what this service's own verified
+  check offers (409 otherwise, and 409 on a dev, dirty or unstamped build); `by` goes into
+  `update-request.json` (`upctl.Request.By`) and on to `mads up`'s switch state, so the status,
+  `mads update status` and the app-wide banner can name the device. Only the install token's
+  holder reaches this service and the mesh denies `/update/*`, so `by` is the Router's word.
+- **Milestone events** (decision 26): durable, session-less `update.*` events in the host's log, for
+  a local update as for a remote one (`by` omitted). This service writes `update.requested` (a
+  local `POST /update/stage` that starts a download; a paired device's is written by the
+  Router's runner, as that device), `update.staged` (the release is installed), and from
+  `run/up.json`: `update.waiting` (once per request's waiting), `update.switched` and
+  `update.rolled_back` (also for a switch `mads up` refused or couldn't make, which ends
+  the asker's wait the same way). The switch restarts every service, so the watcher
+  (`events.go`, every 2 s, a local file read) writes each outcome from the state `mads up`
+  leaves, once: the state names its request (`SwitchState.RequestedAt`), and
+  `run/update-events.json` remembers the keys already written, saved after the event is
+  appended (a crash between the two repeats an event; it never loses one). A Data
+  Service that is down is retried on the next pass.
+
 It does **not**:
 - Make the switch. That is `mads up` (`cmd/mads/up_switch.go`): it reads the
   request file, waits for idle if asked, backs up the database, repoints

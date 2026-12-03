@@ -284,7 +284,7 @@ func cmdUpdateStatus(args []string, out io.Writer) error {
 		_, _ = fmt.Fprintln(out, "mads up: not running")
 	}
 	if r := st.PendingRequest; r != nil {
-		_, _ = fmt.Fprintf(out, "pending: switch to %s (%s)\n", r.Name, r.Mode)
+		_, _ = fmt.Fprintf(out, "pending: switch to %s (%s)%s\n", r.Name, r.Mode, byText(r.By))
 	}
 	if sw := st.Supervisor.Switch; sw != nil {
 		_, _ = fmt.Fprintf(out, "switch: %s to %s", sw.Phase, sw.To)
@@ -295,6 +295,17 @@ func cmdUpdateStatus(args []string, out io.Writer) error {
 	}
 	_, _ = fmt.Fprintf(out, "busy: %s\n", busyText(st.Busy))
 	return nil
+}
+
+// byText says which paired device asked for an update, for status lines.
+func byText(b *upctl.By) string {
+	if b == nil {
+		return ""
+	}
+	if b.Name != "" {
+		return ", asked for by " + b.Name
+	}
+	return ", asked for by a paired device"
 }
 
 func busyText(b upctl.Busy) string {

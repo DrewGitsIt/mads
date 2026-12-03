@@ -150,6 +150,9 @@ func sameSwitch(a, b *upctl.SwitchState) bool {
 	if (a.Busy == nil) != (b.Busy == nil) || (a.Busy != nil && *a.Busy != *b.Busy) {
 		return false
 	}
+	if (a.By == nil) != (b.By == nil) || (a.By != nil && *a.By != *b.By) || !a.RequestedAt.Equal(b.RequestedAt) {
+		return false
+	}
 	return slices.Equal(a.Warnings, b.Warnings) && a.Phase == b.Phase && a.To == b.To && a.From == b.From && a.Mode == b.Mode && a.Detail == b.Detail
 }
 
@@ -159,7 +162,7 @@ func (u *upRun) writeReadyState() {
 	var carried *upctl.SwitchState
 	switch {
 	case u.switchedFrom != "":
-		carried = &upctl.SwitchState{Phase: upctl.PhaseDone, To: u.name, From: u.switchedFrom, Mode: priorMode(u.prior)}
+		carried = carryRequest(&upctl.SwitchState{Phase: upctl.PhaseDone, To: u.name, From: u.switchedFrom, Mode: priorMode(u.prior)}, u.prior)
 		if u.prior != nil && u.prior.Switch != nil {
 			carried.Detail = u.prior.Switch.Detail // where the database backup is
 		}
@@ -190,6 +193,31 @@ func (u *upRun) addWarnings(w []string) {
 	sw := *u.sw
 	sw.Warnings = append(slices.Clone(sw.Warnings), w...)
 	u.setSwitch(&sw)
+}
+
+// sameRequest compares requests by value (By is a pointer).
+func sameRequest(a, b upctl.Request) bool {
+	if (a.By == nil) != (b.By == nil) || (a.By != nil && *a.By != *b.By) {
+		return false
+	}
+	a.By, b.By = nil, nil
+	return a == b
+}
+
+// forRequest stamps sw with the request it acts on (who asked, and which
+// request it was), so the Update Service can name the device and write the
+// switch's milestone once.
+func forRequest(sw *upctl.SwitchState, req upctl.Request) *upctl.SwitchState {
+	sw.By, sw.RequestedAt = req.By, req.RequestedAt
+	return sw
+}
+
+// carryRequest copies the request a prior state's switch acted on.
+func carryRequest(sw *upctl.SwitchState, p *upctl.State) *upctl.SwitchState {
+	if p != nil && p.Switch != nil {
+		sw.By, sw.RequestedAt = p.Switch.By, p.Switch.RequestedAt
+	}
+	return sw
 }
 
 func priorMode(p *upctl.State) string {
@@ -309,18 +337,18 @@ func (u *upRun) pollRequest(ctx context.Context) error {
 		u.logf("update to %s refused: %v", req.Name, err)
 		_ = upctl.ClearRequest(u.home)
 		u.pending = nil
-		u.setSwitch(&upctl.SwitchState{Phase: upctl.PhaseFailed, To: req.Name, Mode: req.Mode, Detail: err.Error()})
+		u.setSwitch(forRequest(&upctl.SwitchState{Phase: upctl.PhaseFailed, To: req.Name, Mode: req.Mode, Detail: err.Error()}, *req))
 		return nil
 	}
 	if req.Mode == upctl.ModeWhenIdle {
-		changed := u.pending == nil || *u.pending != *req
+		changed := u.pending == nil || !sameRequest(*u.pending, *req)
 		if !changed && time.Since(u.lastIdle) < upIdleEvery {
 			return nil
 		}
 		u.pending, u.lastIdle = req, time.Now()
 		busy, idle, detail := busyCheck(ctx, http.DefaultClient, u.routerAddr, u.token)
 		if !idle {
-			sw := &upctl.SwitchState{Phase: upctl.PhaseWaitingIdle, To: req.Name, Mode: req.Mode, Detail: detail}
+			sw := forRequest(&upctl.SwitchState{Phase: upctl.PhaseWaitingIdle, To: req.Name, Mode: req.Mode, Detail: detail}, *req)
 			if detail == "" {
 				sw.Busy = &busy
 			}
@@ -341,7 +369,7 @@ func (u *upRun) doSwitch(ctx context.Context, req upctl.Request) error {
 		detail := fmt.Sprintf(why, a...)
 		u.logf("update to %s failed: %s", to, detail)
 		_ = upctl.ClearRequest(u.home)
-		u.setSwitch(&upctl.SwitchState{Phase: upctl.PhaseFailed, To: to, Mode: req.Mode, Detail: detail})
+		u.setSwitch(forRequest(&upctl.SwitchState{Phase: upctl.PhaseFailed, To: to, Mode: req.Mode, Detail: detail}, req))
 		return nil
 	}
 	// Refuse before stopping anything we couldn't stop afterwards.
@@ -350,7 +378,7 @@ func (u *upRun) doSwitch(ctx context.Context, req upctl.Request) error {
 	}
 
 	u.logf("switching from %s to %s", u.name, to)
-	u.setSwitch(&upctl.SwitchState{Phase: upctl.PhaseSwitching, To: to, Mode: req.Mode})
+	u.setSwitch(forRequest(&upctl.SwitchState{Phase: upctl.PhaseSwitching, To: to, Mode: req.Mode}, req))
 
 	// bringBack restarts the old version's services after an abort; if they
 	// won't start either, there is nothing left to supervise.
@@ -389,7 +417,7 @@ func (u *upRun) doSwitch(ctx context.Context, req upctl.Request) error {
 		return bringBack("could not switch current to %s: %v", to, err)
 	}
 	_ = upctl.ClearRequest(u.home)
-	u.setSwitch(&upctl.SwitchState{Phase: upctl.PhaseSwitching, To: to, Mode: req.Mode, Detail: detail})
+	u.setSwitch(forRequest(&upctl.SwitchState{Phase: upctl.PhaseSwitching, To: to, Mode: req.Mode, Detail: detail}, req))
 
 	newMads := filepath.Join(u.store.Dir(to), "bin", "mads")
 	u.logf("starting %s", newMads)
@@ -447,7 +475,7 @@ func (u *upRun) rollBack(cause error) error {
 	if err := u.store.Switch(back); err != nil {
 		return fmt.Errorf("up: %s; and could not switch back to %s: %w", detail, back, err)
 	}
-	u.sw = &upctl.SwitchState{Phase: upctl.PhaseRolledBack, To: u.name, From: back, Mode: priorMode(u.prior), Detail: detail, At: time.Now().UTC()}
+	u.sw = carryRequest(&upctl.SwitchState{Phase: upctl.PhaseRolledBack, To: u.name, From: back, Mode: priorMode(u.prior), Detail: detail, At: time.Now().UTC()}, u.prior)
 	u.writeState()
 	oldMads := filepath.Join(u.store.Dir(back), "bin", "mads")
 	err := syscall.Exec(oldMads, os.Args, append(append(os.Environ(), upctl.AppEnv(u.app)...), envRolledBack+"="+u.name))

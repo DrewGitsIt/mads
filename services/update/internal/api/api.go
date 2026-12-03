@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/dataclient"
 	"github.com/drewkidwell/mads/pkg/installdir"
 	"github.com/drewkidwell/mads/pkg/upctl"
@@ -58,6 +59,9 @@ type UpdateOptions struct {
 	// AppInstalled replaces the check of whether a staged app package is
 	// what is installed on disk (app.go); tests set it.
 	AppInstalled AppProbe
+	// WatchEvery is how often Watch reads run/up.json (DefaultWatchEvery
+	// when zero); tests shorten it.
+	WatchEvery time.Duration
 }
 
 // updateCheck is the last POST /update/check, kept in memory for
@@ -404,8 +408,33 @@ func (s *Server) handleUpdateBehind(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.behind(url, r.URL.Query()["v"]))
 }
 
+// stageBody is POST /update/stage's optional body. A local request has none.
+// The Router sends one for a paired device's update (docs/RELEASES-DESIGN.md
+// decision 25): the version the device asked for, which must be what this
+// host's own verified check offers, and who asked. Only the install token's
+// holder reaches this service, and the mesh denies /update/*, so By is the
+// Router's word and a paired device can't forge it.
+type stageBody struct {
+	Version string    `json:"version,omitempty"`
+	By      *upctl.By `json:"by,omitempty"`
+}
+
+// readOptionalBody decodes a JSON body into v; no body is fine.
+func readOptionalBody(r *http.Request, v any) error {
+	err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(v)
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
+}
+
 // handleUpdateStage downloads the checked release in the background.
 func (s *Server) handleUpdateStage(w http.ResponseWriter, r *http.Request) {
+	var body stageBody
+	if err := readOptionalBody(r, &body); err != nil {
+		writeErrMsg(w, http.StatusBadRequest, "update stage: ", fmt.Errorf(`want {"version":"…","by":{…}} or nothing: %w`, err))
+		return
+	}
 	st := s.store()
 	if st == nil {
 		writeErrMsg(w, http.StatusInternalServerError, "update stage: ", errors.New("the Update Service has no mads home"))
@@ -420,6 +449,23 @@ func (s *Server) handleUpdateStage(w http.ResponseWriter, r *http.Request) {
 	}
 	m, signed, c := u.manifest, u.signed, u.check
 	u.mu.Unlock()
+	if body.Version != "" {
+		// A named version is only ever the one this host's own check offers
+		// (decision 10: published releases, verified here; never a version the
+		// asker names on its own authority).
+		if !update.IsRelease(s.version) || (c != nil && c.DevBuild) {
+			writeErrMsg(w, http.StatusConflict, "update stage: ", errors.New("this device runs a dev build; updates are for releases"))
+			return
+		}
+		if c == nil || !c.UpdateAvailable || m == nil || c.LatestVersion != body.Version {
+			offered := "no newer release"
+			if c != nil && c.UpdateAvailable {
+				offered = c.LatestVersion
+			}
+			writeErrMsg(w, http.StatusConflict, "update stage: ", fmt.Errorf("%s is not the release this device's own check offers (%s)", body.Version, offered))
+			return
+		}
+	}
 	if c == nil || (!c.UpdateAvailable && !c.AppUpdateAvailable) || m == nil {
 		writeErrMsg(w, http.StatusConflict, "update stage: ", errors.New("no update to download; check for updates first"))
 		return
@@ -441,8 +487,18 @@ func (s *Server) handleUpdateStage(w http.ResponseWriter, r *http.Request) {
 		app, appKind = &art, kind
 	}
 	if services == nil && app == nil {
-		s.writeUpdateStatus(w, r, http.StatusOK) // already staged
+		// Already staged: a paired device's request still gets its milestone
+		// (its requested one was the Router's); a local repeat has nothing new.
+		if c.UpdateAvailable && body.By != nil {
+			s.emitBestEffort(contracts.UpdateStaged, contracts.UpdateStagedPayload{Version: m.Version, By: eventBy(body.By)})
+		}
+		s.writeUpdateStatus(w, r, http.StatusOK)
 		return
+	}
+	// A local update's first milestone is this request; a paired device's was
+	// written by the Router's runner, as that device.
+	if services != nil && body.By == nil {
+		s.emitBestEffort(contracts.UpdateRequested, contracts.UpdateRequestedPayload{Version: m.Version})
 	}
 	u.mu.Lock()
 	if u.stage.Phase == stageDownloading { // lost a race with another request
@@ -457,14 +513,14 @@ func (s *Server) handleUpdateStage(w http.ResponseWriter, r *http.Request) {
 	}
 	u.mu.Unlock()
 
-	go s.runStage(st, m, signed, services, app, appKind)
+	go s.runStage(st, m, signed, services, app, appKind, eventBy(body.By))
 	s.writeUpdateStatus(w, r, http.StatusAccepted)
 }
 
 // runStage fetches the services (if any) and then the app package (if any).
 // A services failure ends it; an app failure leaves the staged services
 // alone and is recorded for the status (app.failed).
-func (s *Server) runStage(st *installdir.Store, m *update.Manifest, signed update.SignedManifest, services, app *update.Artifact, appKind string) {
+func (s *Server) runStage(st *installdir.Store, m *update.Manifest, signed update.SignedManifest, services, app *update.Artifact, appKind string, by *contracts.UpdateBy) {
 	ctx, cancel := context.WithTimeout(context.Background(), stageTimeout)
 	defer cancel()
 	u := s.upd
@@ -485,6 +541,9 @@ func (s *Server) runStage(st *installdir.Store, m *update.Manifest, signed updat
 			return
 		}
 	}
+	if services != nil {
+		s.emitBestEffort(contracts.UpdateStaged, contracts.UpdateStagedPayload{Version: m.Version, By: by})
+	}
 	if app != nil {
 		s.stageApp(ctx, m, *app, appKind) // leaves the stage idle
 		return
@@ -497,6 +556,10 @@ func (s *Server) runStage(st *installdir.Store, m *update.Manifest, signed updat
 
 type applyBody struct {
 	Mode string `json:"mode"`
+	// Version, when set, must be the staged release (a paired device's
+	// request names what it asked for), and By who asked (stageBody).
+	Version string    `json:"version,omitempty"`
+	By      *upctl.By `json:"by,omitempty"`
 }
 
 // handleUpdateApply asks `mads up` to switch to the staged release. The
@@ -522,12 +585,16 @@ func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		writeErrMsg(w, http.StatusConflict, "update apply: ", errors.New("no staged update; download one first"))
 		return
 	}
+	if body.Version != "" && body.Version != name {
+		writeErrMsg(w, http.StatusConflict, "update apply: ", fmt.Errorf("%s is not the staged release (%s)", body.Version, name))
+		return
+	}
 	// Decision 22: not onto services that need a newer app than the one running.
 	if ok, why := s.switchGate(name); !ok {
 		writeErrMsg(w, http.StatusConflict, "update apply: ", errors.New(why))
 		return
 	}
-	if err := upctl.WriteRequest(s.home, upctl.Request{Name: name, Mode: body.Mode}); err != nil {
+	if err := upctl.WriteRequest(s.home, upctl.Request{Name: name, Mode: body.Mode, By: body.By}); err != nil {
 		writeErrMsg(w, http.StatusInternalServerError, "update apply: ", err)
 		return
 	}

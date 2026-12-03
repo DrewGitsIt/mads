@@ -419,6 +419,32 @@ const (
 	// device. Payload: DeviceSignIn.
 	SessionDeviceSignIn EventType = "session.device_sign_in"
 
+	// The milestones of an update on this device (docs/RELEASES-DESIGN.md
+	// decisions 25 and 26). They are session-less events in the host's own log,
+	// type domain "update", written for a local update as for one a paired admin
+	// device asked for, so the host's banner and the asking device's progress
+	// line read the same record. They survive the switch, which restarts the
+	// Router: a milestone about the switch itself is written by the Update
+	// Service, once, after the restart.
+
+	// UpdateRequested is an update to a version being asked for: by this
+	// device's user (no By) or by a paired device (By; the event's actor is
+	// that device). Payload: UpdateRequestedPayload.
+	UpdateRequested EventType = "update.requested"
+	// UpdateStaged is the release being downloaded, verified and unpacked,
+	// ready to switch to. Payload: UpdateStagedPayload.
+	UpdateStaged EventType = "update.staged"
+	// UpdateWaiting is a switch asked for "when idle" that has to wait for
+	// agents and pipeline runs to finish; once per episode, with how busy
+	// the host was then. Payload: UpdateWaitingPayload.
+	UpdateWaiting EventType = "update.waiting"
+	// UpdateSwitched is the services running the new version after a
+	// switch. Payload: UpdateSwitchedPayload.
+	UpdateSwitched EventType = "update.switched"
+	// UpdateRolledBack is a switch whose new version didn't come up, the
+	// old one running again. Payload: UpdateRolledBackPayload.
+	UpdateRolledBack EventType = "update.rolled_back"
+
 	// LinkCreated fires when a linked-sessions grant set is created
 	// (docs/LINKED-SESSIONS-DESIGN.md). Payload: {"granting_session_id":
 	// string, "subject_session_id": string, "grants": []string}. Envelope
@@ -650,6 +676,7 @@ var EventTypes = []EventType{
 	DevicePaired, DeviceUnpaired, DeviceGrantChanged, DeviceRefused,
 	DeviceIntroduced, DeviceCodeCreated, DevicePairRequested, DevicePairDeclined,
 	DeviceSettingsChanged, DeviceDiscoverable, DeviceDiscovered, DeviceLevelUncapped, DevicePairStarted, DevicePairingAbandoned, MeshListening, SessionDeviceMessage, SessionDeviceSignIn,
+	UpdateRequested, UpdateStaged, UpdateWaiting, UpdateSwitched, UpdateRolledBack,
 	LinkCreated, LinkUpdated, LinkDeleted, LinkMessageInjected, LinkDigestDiscarded, LinkDigestRestored, TurnEnded,
 	TemplateCreated, TemplateUpdated, TemplateDeleted,
 	ProfileCreated, ProfileUpdated, ProfileDeleted, ConfigUpdated,
