@@ -137,7 +137,7 @@ type updater struct {
 	signed   update.SignedManifest
 	known    *NewestKnown // the last verified check, kept on disk (decision 24)
 	stage    updateStage  // idle, downloading or failed; "staged" is derived from disk
-	appErr   *appFailure // the last app package download that failed
+	appErr   *appFailure  // the last app package download that failed
 }
 
 // Options builds a Server.
