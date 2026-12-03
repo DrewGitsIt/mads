@@ -645,6 +645,16 @@ const (
 	// HarnessChangedPayload (harness.go; docs/HARNESS-DETECTION-DESIGN.md,
 	// version tracking).
 	HarnessChanged EventType = "harness.changed"
+
+	// HarnessUpdateRequested, HarnessUpdateDone and HarnessUpdateFailed are
+	// a remote harness update's milestones on this host's log, appended
+	// under the requesting device's actor (Router hostaction runner,
+	// docs/RELEASES-DESIGN.md decisions 25-26). HarnessPinChanged is a
+	// remote pin change. Payload: HarnessActionPayload (harness.go).
+	HarnessUpdateRequested EventType = "harness.update_requested"
+	HarnessUpdateDone      EventType = "harness.update_done"
+	HarnessUpdateFailed    EventType = "harness.update_failed"
+	HarnessPinChanged      EventType = "harness.pin_changed"
 )
 
 // EventTypes is the full registry, for validation and enumeration.
@@ -689,7 +699,7 @@ var EventTypes = []EventType{
 	TemplateCreated, TemplateUpdated, TemplateDeleted,
 	ProfileCreated, ProfileUpdated, ProfileDeleted, ConfigUpdated,
 	AttachmentAdded, AccountAuthChanged,
-	HarnessChanged,
+	HarnessChanged, HarnessUpdateRequested, HarnessUpdateDone, HarnessUpdateFailed, HarnessPinChanged,
 	MergeAttempted, MergeConflicted, MergeCompleted, MergeRefused, MergeAutoResolved, LandRetried, LandAutofixed,
 	WorktreeEnsured, RepoChanged, SessionGitStateUpdated,
 	UsageRecorded, CapabilityInvoked,

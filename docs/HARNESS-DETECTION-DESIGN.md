@@ -534,25 +534,44 @@ nothing here makes a network call, so it isn't an update check (spec §14.3).
   device's harnesses, because that would change your installed tools.
   The job path is covered by tests with self-rewriting stand-ins.
 
-## Increment 4: remote harness actions (waiting on releases R6)
+## Increment 4: remote harness actions (built 2026-12-03, on the R6 runner)
 
-Releases decisions 19–26 (`docs/RELEASES-DESIGN.md` on main, d69b340a) set
-the shape. Remote pin and update plug into it rather than building their
-own:
+Built on `services/router/internal/hostaction` (releases decisions 19–26,
+a0cf5efe). New package `services/router/internal/harnessaction` holds two
+kinds, `harness-update` and `harness-pin`, each with its own Runner. The
+key is the harness id; the level is **admin**.
 
-- **One generic remote-action runner in the Router**, pulled out of sign-in
-  from any device. It binds each action to the device that started it,
-  records it in the device activity log, and revokes it when that device's
-  grant is dropped. Admin level only.
-- **Progress is durable milestone events on the host's own log**, read by
-  the requester through `/peers/<host>/events`; the host never pushes. For
-  harnesses: `harness.update_requested`, `harness.update_done` and
-  `harness.update_failed` (and the same shape for a remote pin). The
-  update's output tail stays on the runner's starter-only long-poll, not
-  the log.
-- **The last hop is local.** The runner calls `harnessinv.Service`
-  (`StartUpdate`, `SetPin`) directly. The existing local routes don't
-  change.
-- **Not started:** the runner's API comes after releases R4b and R5. The
-  releases session will say when its interface is on main. Until then,
-  `POST /harnesses/{id}/update` and the pin routes stay Deny over the mesh.
+- **One path for everyone.** Local and relayed requests use the same
+  routes and the same runner. The runner records milestones only for a
+  device's actions, so the device activity log shows exactly what other
+  devices did here.
+- **Routes:**
+  - `PUT`/`DELETE /harnesses/{id}/pin` and `POST /harnesses/{id}/update`:
+    a relayed request must name its device and hold admin (403
+    `no_device` / `needs_admin` otherwise).
+  - `POST` update answers 202 with an action `{id, version, ended, job}`.
+  - `GET /harnesses/{id}/update?action=ID&after=V` is the starter's
+    long-poll. The update's output stays here, never in the log. Another
+    starter gets 404.
+  - `DELETE /harnesses/{id}/update?action=ID` lets the starter cancel.
+  - Another device's live action on the same harness answers 409 `busy`,
+    naming the holder.
+- **Milestones** on the host's log, under the device's actor:
+  - `harness.update_requested`, then `harness.update_done` or
+    `harness.update_failed` (a cancellation reads "cancelled: <reason>");
+  - `harness.pin_changed` when the pin ends.
+  - The payload is `contracts.HarnessActionPayload`: harness, command,
+    from/to version, error, pinned path. The requester reads them through
+    `/peers/<host>/events`.
+- **Grants:** both runners are on `hostaction.FollowGrants`. A device that
+  drops below admin, or is unpaired, has its running update killed (the
+  whole process group) and recorded as failed. Shutdown cancels too.
+- **Mesh authz:** pin, update start and update cancel move from Deny to
+  **Admin**; update status stays Control (the runner binds it to the
+  starter anyway). `authz`'s admin-set test lists them.
+- **harnessinv:** `StartUpdateNotify` (ends the action) and
+  `CancelUpdate`.
+- **Not built:** a UI for driving another device's agents. The local
+  Installed agents card uses the new long-poll. A remote view (a peer's
+  inventory and an Update button relayed through `/peers/<host>/…`) is the
+  next UI step, if wanted.

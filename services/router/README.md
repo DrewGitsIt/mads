@@ -183,9 +183,13 @@ pattern lookup.
 - `GET /harnesses/updates[?refresh=1]` — the newest released version of each
   harness mads drives (npm registry / GitHub releases per the catalog),
   cached an hour; never contacted in hermetic runs.
-- `POST /harnesses/{id}/update` / `GET /harnesses/{id}/update` — run the
-  chosen copy's update command for its install channel (always an explicit
-  request; 202 with the job), and read that job's state and output.
+- `POST /harnesses/{id}/update` (202: a host action), `GET
+  /harnesses/{id}/update?action=&after=` (the starter's long-poll, with the
+  command's output), `DELETE …?action=` (cancel): run the chosen copy's
+  update command for its install channel. Pins and updates run on
+  `internal/hostaction` (kinds in `internal/harnessaction`): a paired device
+  needs admin, and its actions land in its activity log as `harness.*`
+  milestones.
 - `GET /children` — the live session and pipeline children this Router supervises:
   `[{"id","kind":"session"|"pipeline","session_id","pid","socket","started_at"}]`. What
   `mads ps` reads.

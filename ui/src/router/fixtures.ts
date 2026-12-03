@@ -72,6 +72,7 @@ import type {
   HarnessInventory,
   Harness,
   HarnessLatest,
+  HarnessUpdateAction,
   HarnessUpdateJob,
   Profile,
   Proposal,
@@ -2267,22 +2268,29 @@ export class FakeRouterClient implements RouterClient {
   }
 
   // An update "finishes" at once, landing on the latest version.
-  private harnessJobs = new Map<string, HarnessUpdateJob>();
+  private harnessJobs = new Map<string, HarnessUpdateAction>();
 
-  async startHarnessUpdate(id: string): Promise<HarnessUpdateJob> {
+  async startHarnessUpdate(id: string): Promise<HarnessUpdateAction> {
     const h = fixtureHarnessInventory.harnesses.find((x) => x.id === id);
     if (!h?.update?.argv) throw new Error("no update command for this copy");
     const from = h.copies.find((c) => c.chosen)?.version;
     const job: HarnessUpdateJob = { harness: id, argv: h.update.argv, state: "running", started_at: new Date().toISOString(), from_version: from };
-    this.harnessJobs.set(id, { ...job, state: "succeeded", to_version: fixtureHarnessLatest[id]?.version ?? from, output: "updated" });
-    return job;
+    const action = { id: `act-${id}`, version: 1, ended: false, job };
+    this.harnessJobs.set(id, {
+      ...action,
+      version: 2,
+      ended: true,
+      job: { ...job, state: "succeeded", to_version: fixtureHarnessLatest[id]?.version ?? from, output: "updated" },
+    });
+    return action;
   }
 
-  async getHarnessUpdate(id: string): Promise<HarnessUpdateJob> {
+  async getHarnessUpdate(id: string): Promise<HarnessUpdateAction> {
     const j = this.harnessJobs.get(id);
-    if (!j) throw new Error("no update of this harness has run");
+    if (!j) throw new Error("no such action");
     return j;
   }
+
 
   // --- Update (W7.5 §14.3) ---
   async getVersion(): Promise<VersionInfo> {

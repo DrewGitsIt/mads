@@ -2358,7 +2358,20 @@ export interface HarnessLatest {
   source?: string;
 }
 
-/** POST/GET /harnesses/{id}/update: one explicit update of the chosen copy. */
+/**
+ * POST /harnesses/{id}/update and its long-poll GET ?action=&after=: the
+ * update as a host action bound to whoever started it.
+ */
+export interface HarnessUpdateAction {
+  id: string;
+  version: number;
+  ended: boolean;
+  job: HarnessUpdateJob;
+  /** Why it was cancelled, when it was. */
+  reason?: string;
+}
+
+/** One explicit update of the chosen copy. */
 export interface HarnessUpdateJob {
   harness: string;
   argv: string[];

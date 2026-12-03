@@ -33,9 +33,10 @@ type Service struct {
 	mu      sync.Mutex
 	tracker *changeTracker
 
-	latest *LatestChecker
-	jobMu  sync.Mutex
-	jobs   map[string]*UpdateJob
+	latest  *LatestChecker
+	jobMu   sync.Mutex
+	jobs    map[string]*UpdateJob
+	cancels map[string]context.CancelFunc
 }
 
 // NewService returns a Service whose pins and version cache live under
@@ -44,7 +45,7 @@ func NewService(madsHome string, opts Options) *Service {
 	opts.MadsHome = madsHome
 	return &Service{
 		scanner: NewScanner(opts), madsHome: madsHome, tracker: newChangeTracker(madsHome),
-		latest: NewLatestChecker(opts.Latest), jobs: map[string]*UpdateJob{},
+		latest: NewLatestChecker(opts.Latest), jobs: map[string]*UpdateJob{}, cancels: map[string]context.CancelFunc{},
 	}
 }
 
@@ -68,6 +69,13 @@ func (s *Service) Latest(ctx context.Context, force bool) map[string]Latest {
 // rescanned, so the change lands as a harness.changed event and sessions
 // still on the old version say so.
 func (s *Service) StartUpdate(ctx context.Context, id string) (UpdateJob, error) {
+	return s.StartUpdateNotify(ctx, id, nil)
+}
+
+// StartUpdateNotify is StartUpdate, calling onDone (when set) with the
+// finished job, after the rescan, from the job's goroutine. A remote
+// update (the Router's hostaction kind) uses it to end its action.
+func (s *Service) StartUpdateNotify(ctx context.Context, id string, onDone func(UpdateJob)) (UpdateJob, error) {
 	if _, ok := harnesscatalog.ByID(id); !ok {
 		return UpdateJob{}, fmt.Errorf("%w: %q", ErrUnknownHarness, id)
 	}
@@ -87,15 +95,20 @@ func (s *Service) StartUpdate(ctx context.Context, id string) (UpdateJob, error)
 		return UpdateJob{}, ErrUpdateRunning
 	}
 	job := &UpdateJob{Harness: id, Argv: h.Update.Argv, State: UpdateRunning, StartedAt: time.Now().UTC(), FromVersion: chosenVersion(*h)}
+	runCtx, cancel := context.WithCancel(context.Background())
 	s.jobs[id] = job
+	s.cancels[id] = cancel
 	started := *job
 	s.jobMu.Unlock()
 
 	go func() {
-		out, err := runUpdate(context.Background(), job.Argv)
+		defer cancel()
+		out, err := runUpdate(runCtx, job.Argv)
+		if runCtx.Err() == context.Canceled {
+			err = errors.New("cancelled")
+		}
 		after := s.Inventory(context.Background())
 		s.jobMu.Lock()
-		defer s.jobMu.Unlock()
 		job.Output, job.FinishedAt = out, time.Now().UTC()
 		for _, x := range after.Harnesses {
 			if x.ID == id {
@@ -107,8 +120,27 @@ func (s *Service) StartUpdate(ctx context.Context, id string) (UpdateJob, error)
 		} else {
 			job.State = UpdateSucceeded
 		}
+		delete(s.cancels, id)
+		done := *job
+		s.jobMu.Unlock()
+		if onDone != nil {
+			onDone(done)
+		}
 	}()
 	return started, nil
+}
+
+// CancelUpdate stops harness id's running update (its whole process
+// group); the job ends failed, "cancelled". False when none is running.
+func (s *Service) CancelUpdate(id string) bool {
+	s.jobMu.Lock()
+	defer s.jobMu.Unlock()
+	cancel := s.cancels[id]
+	if cancel == nil {
+		return false
+	}
+	cancel()
+	return true
 }
 
 // UpdateStatus returns the latest update job for harness id.

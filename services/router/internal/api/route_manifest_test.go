@@ -94,6 +94,7 @@ var routeManifest = []struct {
 	{"GET", "/harnesses/updates", "GET /harnesses/updates"},
 	{"POST", "/harnesses/goose/update", "POST /harnesses/{id}/update"},
 	{"GET", "/harnesses/goose/update", "GET /harnesses/{id}/update"},
+	{"DELETE", "/harnesses/goose/update", "DELETE /harnesses/{id}/update"},
 	{"GET", "/version", "GET /version"},
 	{"POST", "/update/check", "POST /update/check"},
 	{"GET", "/update/internal/busy", "GET /update/internal/busy"},

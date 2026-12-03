@@ -30,9 +30,12 @@ beforeEach(() => {
       const upd = url.pathname.match(/^\/harnesses\/([^/]+)\/update$/);
       if (upd && method === "POST") {
         updateJob = { harness: upd[1], argv: ["/home/u/.local/bin/goose", "update"], state: "running", started_at: "x", from_version: "1.45.0" };
-        return json(updateJob, 202);
+        return json({ id: "act1", version: 1, ended: false, job: updateJob }, 202);
       }
-      if (upd) return json({ ...updateJob, state: "succeeded", to_version: "1.61.1" });
+      if (upd) {
+        expect(url.searchParams.get("action")).toBe("act1");
+        return json({ id: "act1", version: 2, ended: true, job: { ...updateJob, state: "succeeded", to_version: "1.61.1" } });
+      }
       if (url.pathname === "/sessions") {
         return json([
           { id: "s1", name: "a", provider: "goose", activity: "active" },

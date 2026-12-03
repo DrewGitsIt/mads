@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { router } from "../../../router/client";
-import type { HarnessInventory, HarnessLatest, HarnessUpdateJob } from "../../../router/types";
-
-/** How often a running update's status is read. */
-const UPDATE_POLL_MS = 1500;
+import type { HarnessInventory, HarnessLatest, HarnessUpdateAction, HarnessUpdateJob } from "../../../router/types";
 
 export interface UseHarnesses {
   inventory?: HarnessInventory;
@@ -35,7 +32,6 @@ export function useHarnesses(): UseHarnesses {
   const [latest, setLatest] = useState<Record<string, HarnessLatest>>({});
   const [updates, setUpdates] = useState<Record<string, HarnessUpdateJob>>({});
   const mounted = useRef(true);
-  const timers = useRef(new Set<number>());
 
   const run = useCallback((call: () => Promise<HarnessInventory>, initial = false) => {
     if (initial) setLoading(true);
@@ -53,7 +49,6 @@ export function useHarnesses(): UseHarnesses {
 
   useEffect(() => {
     mounted.current = true;
-    const pending = timers.current;
     run(() => router.getHarnesses(), true);
     // The background check: never blocks the card, and a failure just
     // leaves "update available" unknown.
@@ -63,26 +58,22 @@ export function useHarnesses(): UseHarnesses {
       .catch(() => {});
     return () => {
       mounted.current = false;
-      pending.forEach((t) => window.clearTimeout(t));
-      pending.clear();
     };
   }, [run]);
 
-  const poll = useCallback(
-    (id: string) => {
-      const t = window.setTimeout(() => {
-        timers.current.delete(t);
-        router
-          .getHarnessUpdate(id)
-          .then((job) => {
-            if (!mounted.current) return;
-            setUpdates((u) => ({ ...u, [id]: job }));
-            if (job.state === "running") poll(id);
-            else run(() => router.getHarnesses());
-          })
-          .catch((e: unknown) => mounted.current && setError(e instanceof Error ? e.message : String(e)));
-      }, UPDATE_POLL_MS);
-      timers.current.add(t);
+  // Long-polls the update action: the Router answers when it changes (or
+  // after its long-poll window), so no timer is needed between reads.
+  const follow = useCallback(
+    (id: string, action: HarnessUpdateAction) => {
+      router
+        .getHarnessUpdate(id, action.id, action.version)
+        .then((next) => {
+          if (!mounted.current) return;
+          setUpdates((u) => ({ ...u, [id]: next.job }));
+          if (next.ended) run(() => router.getHarnesses());
+          else follow(id, next);
+        })
+        .catch((e: unknown) => mounted.current && setError(e instanceof Error ? e.message : String(e)));
     },
     [run],
   );
@@ -101,10 +92,10 @@ export function useHarnesses(): UseHarnesses {
       setError(undefined);
       router
         .startHarnessUpdate(id)
-        .then((job) => {
+        .then((action) => {
           if (!mounted.current) return;
-          setUpdates((u) => ({ ...u, [id]: job }));
-          poll(id);
+          setUpdates((u) => ({ ...u, [id]: action.job }));
+          follow(id, action);
         })
         .catch((e: unknown) => mounted.current && setError(e instanceof Error ? e.message : String(e)));
     },

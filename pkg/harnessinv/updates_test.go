@@ -196,7 +196,7 @@ func TestExplicitUpdateRunsTheChannelCommandAndRecordsTheChange(t *testing.T) {
 func TestOneUpdateAtATimeAndOnlyWithACommand(t *testing.T) {
 	d := newDevice(t)
 	codex := filepath.Join(d.path1, "codex")
-	selfUpdating(t, codex, "0.173.0", "0.174.0", "sleep 1")
+	selfUpdating(t, codex, "0.173.0", "0.174.0", "/bin/sleep 1")
 	svc := NewService(d.madsHome, Options{})
 	ctx := context.Background()
 	if _, err := svc.StartUpdate(ctx, "codex"); err != nil {
@@ -241,5 +241,31 @@ func TestCompareVersions(t *testing.T) {
 		if got := CompareVersions(c.a, c.b); got != c.want {
 			t.Errorf("CompareVersions(%s, %s) = %d; want %d", c.a, c.b, got, c.want)
 		}
+	}
+}
+
+func TestCancelUpdateStopsItAndNotifies(t *testing.T) {
+	d := newDevice(t)
+	codex := filepath.Join(d.path1, "codex")
+	selfUpdating(t, codex, "0.173.0", "0.174.0", "/bin/sleep 30")
+	svc := NewService(d.madsHome, Options{})
+	done := make(chan UpdateJob, 1)
+	if _, err := svc.StartUpdateNotify(context.Background(), "codex", func(j UpdateJob) { done <- j }); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if !svc.CancelUpdate("codex") {
+		t.Fatal("CancelUpdate found nothing running")
+	}
+	select {
+	case j := <-done:
+		if j.State != UpdateFailed || j.Error != "cancelled" || j.ToVersion != "0.173.0" {
+			t.Errorf("cancelled job = %+v", j)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a cancelled update didn't end")
+	}
+	if svc.CancelUpdate("codex") {
+		t.Error("CancelUpdate after the end found something running")
 	}
 }

@@ -314,7 +314,7 @@ func runUpdate(ctx context.Context, argv []string) (string, error) {
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
-	if ctx.Err() == context.DeadlineExceeded {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		err = fmt.Errorf("gave up after %s", updateTimeout)
 	}
 	b := out.Bytes()

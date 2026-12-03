@@ -50,6 +50,7 @@ import (
 	"github.com/drewkidwell/mads/services/router/internal/attachments"
 	"github.com/drewkidwell/mads/services/router/internal/digestwatch"
 	"github.com/drewkidwell/mads/services/router/internal/gitstate"
+	"github.com/drewkidwell/mads/services/router/internal/harnessaction"
 	"github.com/drewkidwell/mads/services/router/internal/hostaction"
 	"github.com/drewkidwell/mads/services/router/internal/hostupdate"
 	"github.com/drewkidwell/mads/services/router/internal/job"
@@ -213,7 +214,7 @@ func (f frontDoor) door(classify func(r *http.Request) string) *localauth.Door {
 	return api.NewDoor(classify, f.tokens, f.scoped)
 }
 
-func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runner, providers *provider.Registry, creds *credstore.Store, pf preflight.Checker, vaultRefs *vault.RefStore, vaultSources []vault.Source, staticHandler http.Handler, registry *registryclient.Client, runsDir string, attachmentStore *attachments.Store, fastModelFlagBaseURL string, models *modelcatalog.Catalog, routerURL string, ident identity, guard *localguard.Guard, repoState *repostate.Service, gitState *gitstate.Service, auth frontDoor, meshMgr *mesh.Manager, signIns *signin.Runner, remoteUpdates *hostupdate.Runner, harnesses *harnessinv.Service) http.Handler {
+func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runner, providers *provider.Registry, creds *credstore.Store, pf preflight.Checker, vaultRefs *vault.RefStore, vaultSources []vault.Source, staticHandler http.Handler, registry *registryclient.Client, runsDir string, attachmentStore *attachments.Store, fastModelFlagBaseURL string, models *modelcatalog.Catalog, routerURL string, ident identity, guard *localguard.Guard, repoState *repostate.Service, gitState *gitstate.Service, auth frontDoor, meshMgr *mesh.Manager, signIns *signin.Runner, remoteUpdates *hostupdate.Runner, harnesses *harnessinv.Service, harnessActions *harnessaction.Actions) http.Handler {
 	var devices http.Handler
 	if meshMgr != nil {
 		devices = meshMgr.Devices()
@@ -228,6 +229,7 @@ func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runne
 		Preflight:            pf,
 		Installed:            preflight.ProviderInstalled,
 		Harnesses:            harnesses,
+		HarnessActions:       harnessActions,
 		VaultRefs:            vaultRefs,
 		VaultSources:         vaultSources,
 		StaticHandler:        staticHandler,
@@ -587,9 +589,13 @@ func main() {
 	// from here, its milestones come from here and the Update Service.
 	ident := withUpdate(newIdentity(*uiDist), *updateAddr)
 	remoteUpdates := api.NewRemoteUpdates(data, ident.updateURL, tokens)
+	// Harness pins and updates run on hostaction like sign-in: a paired
+	// admin device may ask for them, and its request lands in its activity
+	// log (docs/HARNESS-DETECTION-DESIGN.md increment 4).
+	harnessActions := harnessaction.New(harnesses, hostaction.AppendTo(data))
 	reqCtx, reqCancel := context.WithCancel(context.Background())
 	defer reqCancel()
-	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return reqCtx }, Handler: newMux(data, sup, jobs, providers, creds, pf, vaultRefs, vaultSources, static.New(*uiDist), reg, filepath.Join(*madsHome, "runs"), attachmentStore, *fastmodelBaseURL, models, "http://"+*addr, ident, guard, repoState, gitState, auth, meshMgr, signIns, remoteUpdates, harnesses)}
+	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return reqCtx }, Handler: newMux(data, sup, jobs, providers, creds, pf, vaultRefs, vaultSources, static.New(*uiDist), reg, filepath.Join(*madsHome, "runs"), attachmentStore, *fastmodelBaseURL, models, "http://"+*addr, ident, guard, repoState, gitState, auth, meshMgr, signIns, remoteUpdates, harnesses, harnessActions)}
 
 	// The first SIGINT/SIGTERM starts shutdown; later ones are logged, never
 	// fatal. Restoring the default action instead (what NotifyContext's stop
@@ -635,7 +641,7 @@ func main() {
 
 	// A device whose grant drops below chat, or that is unpaired, loses its
 	// sign-ins.
-	go hostaction.FollowGrants(ctx, data, signIns.Host(), remoteUpdates.Host())
+	go hostaction.FollowGrants(ctx, data, append([]*hostaction.Runner{signIns.Host(), remoteUpdates.Host()}, harnessActions.Runners()...)...)
 
 	mergeWatcher := digestwatch.NewMergeWatcher(data, jobs)
 	go mergeWatcher.Run(ctx)
@@ -677,6 +683,7 @@ func main() {
 		// No sign-in outlives the Router: their CLIs are killed.
 		signIns.Close(shutdownCtx)
 		remoteUpdates.Close(shutdownCtx)
+		harnessActions.Close(shutdownCtx)
 		sup.Shutdown(shutdownCtx)
 		reqCancel()
 		if err := <-httpDone; err != nil {
