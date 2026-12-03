@@ -499,3 +499,13 @@ func TestUpUpdateServiceCrashIsNotFatal(t *testing.T) {
 		t.Errorf("the crash was not logged:\n%s", p.errB)
 	}
 }
+
+func TestChildEnvDropsTheShellsIdentity(t *testing.T) {
+	in := []string{"PATH=/bin", "MADS_APP_KIND=appimage", "MADS_APP_VERSION=0.1.0", "MADS_SHELL_API=1",
+		"MADS_APP_PATH=/x/mads.AppImage", "MADS_APP_LOG_DIR=/logs", "MADS_HOME=/h"}
+	got := childEnv(in)
+	want := []string{"PATH=/bin", "MADS_APP_LOG_DIR=/logs", "MADS_HOME=/h"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("childEnv = %v, want %v", got, want)
+	}
+}

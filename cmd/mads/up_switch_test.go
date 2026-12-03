@@ -241,12 +241,18 @@ func TestUpSwitch(t *testing.T) {
 	st := installdir.New(home)
 	a, _ := st.Current()
 
+	// The shell says what it is; up.json records it, and it survives the exec of a switch.
+	app := upctl.AppInfo{Kind: upctl.AppAppImage, Version: "0.0.1", ShellAPI: 1, Path: "/x/mads.AppImage"}
+	env = append(env, upctl.AppEnv(&app)...)
 	p := startUp(t, home, env, "--exit-on-stdin-close")
 	p.waitReady(t)
 	pid := p.cmd.Process.Pid
 	s := waitState(t, home, func(s *upctl.State) bool { return s.PID == pid })
 	if s.Version != "v0.0.1-a" || s.RouterAddr != routerAddr || s.Switch != nil {
 		t.Fatalf("state at start: %+v", s)
+	}
+	if s.App == nil || *s.App != app {
+		t.Fatalf("app in up.json = %+v, want %+v", s.App, app)
 	}
 
 	// A request for something that can't work is refused and cleared.
@@ -279,6 +285,9 @@ func TestUpSwitch(t *testing.T) {
 	s = waitState(t, home, func(s *upctl.State) bool { return s.Switch != nil && s.Switch.Phase == upctl.PhaseDone })
 	if s.PID != pid || s.Switch.To != b || s.Switch.From != a.Name || s.Version != "v0.0.2-b" {
 		t.Errorf("done state: %+v %+v", s, s.Switch)
+	}
+	if s.App == nil || *s.App != app {
+		t.Errorf("app after the switch = %+v, want %+v", s.App, app)
 	}
 	if !strings.Contains(s.Switch.Detail, "database backed up to") {
 		t.Errorf("detail: %q", s.Switch.Detail)

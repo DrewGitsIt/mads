@@ -228,7 +228,8 @@ type upRun struct {
 	switchedFrom string // MADS_UP_SWITCHED_FROM: we were exec'd by a switch from this version
 	rolledBack   string // MADS_UP_ROLLED_BACK: this version failed to come up, we are the rollback
 	prior        *upctl.State
-	supervisor   bool // no other live mads up owns run/up.json
+	app          *upctl.AppInfo // the shell that started us (MADS_APP_*), kept across a switch
+	supervisor   bool           // no other live mads up owns run/up.json
 	ready        bool
 	startedAt    time.Time
 	sw           *upctl.SwitchState
@@ -308,6 +309,16 @@ func cmdUp(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	u.meshBefore = readMeshBefore()
 	u.warnings = make(chan []string, 1)
 	u.prior, _ = upctl.ReadState(home)
+	// The shell's identity goes to up.json, not to the services or the agent
+	// CLIs under them. A switch execs us again with it (appEnv).
+	u.app = upctl.AppFromEnv(os.Getenv)
+	if u.app == nil && u.prior != nil && u.prior.Alive() && u.prior.PID == os.Getpid() {
+		u.app = u.prior.App
+	}
+	for _, e := range upctl.AppEnv(u.app) {
+		k, _, _ := strings.Cut(e, "=")
+		_ = os.Unsetenv(k)
+	}
 	u.supervisor = !otherSupervisor(u.prior)
 	if fi, err := os.Stat(filepath.Join(logDir, "mads-data.log")); err == nil {
 		u.dataLogSize = fi.Size()
@@ -602,7 +613,7 @@ func (u *upRun) start(name, bin string, args ...string) (*upService, error) {
 	}
 	cmd := exec.Command(bin, args...)
 	cmd.Stdout, cmd.Stderr = lf, lf
-	cmd.Env = append(os.Environ(), "MADS_HOME="+u.home)
+	cmd.Env = append(childEnv(os.Environ()), "MADS_HOME="+u.home)
 	// The services run from the user's home, not from wherever mads up was
 	// started: the Router makes its own cwd the default directory for new
 	// sessions, and the app may start mads up from "/" or from an AppImage's
@@ -919,4 +930,16 @@ func (u *upRun) stopListener(name, addr string) error {
 	}
 	u.logf("stopped %s pid %d%s", name, pid, from(exe))
 	return nil
+}
+
+// childEnv is env without the shell's identity (upctl.IsAppEnv): the services
+// pass their environment on to every agent CLI, which has no use for it.
+func childEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, e := range env {
+		if !upctl.IsAppEnv(e) {
+			out = append(out, e)
+		}
+	}
+	return out
 }

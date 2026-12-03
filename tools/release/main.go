@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/drewkidwell/mads/pkg/installdir"
+	"github.com/drewkidwell/mads/pkg/shellapi"
 	"github.com/drewkidwell/mads/pkg/update"
 )
 
@@ -209,7 +210,7 @@ func manifest(args []string) error {
 	version := f.String("version", "", "release version, e.g. v0.4.0 (required)")
 	notesFile := f.String("notes-file", "", "file holding the release notes")
 	meshAPI := f.Int("mesh-api", 0, "mesh wire contract version (required)")
-	shellAPI := f.Int("shell-api", 1, "shell-services contract version")
+	shellAPI := f.Int("shell-api", shellapi.Required, "shell-services contract version (default: pkg/shellapi.Required)")
 	if err := f.Parse(args); err != nil {
 		return err
 	}

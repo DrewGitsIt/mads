@@ -112,7 +112,7 @@ func otherSupervisor(prior *upctl.State) bool {
 
 func (u *upRun) baseState() upctl.State {
 	return upctl.State{PID: os.Getpid(), Install: u.installDir, Version: u.info.Version,
-		RouterAddr: u.routerAddr, StartedAt: u.startedAt}
+		RouterAddr: u.routerAddr, StartedAt: u.startedAt, App: u.app}
 }
 
 // writeState records the current Switch, if any, in the state file.
@@ -393,7 +393,7 @@ func (u *upRun) doSwitch(ctx context.Context, req upctl.Request) error {
 
 	newMads := filepath.Join(u.store.Dir(to), "bin", "mads")
 	u.logf("starting %s", newMads)
-	execErr := syscall.Exec(newMads, os.Args, append(os.Environ(), envSwitchedFrom+"="+u.name, meshBeforeEnv(meshBefore)))
+	execErr := syscall.Exec(newMads, os.Args, append(append(os.Environ(), upctl.AppEnv(u.app)...), envSwitchedFrom+"="+u.name, meshBeforeEnv(meshBefore)))
 	// Exec only returns on failure. Put current back and carry on as before.
 	_ = u.store.Switch(u.name)
 	return bringBack("could not run %s: %v", newMads, execErr)
@@ -450,7 +450,7 @@ func (u *upRun) rollBack(cause error) error {
 	u.sw = &upctl.SwitchState{Phase: upctl.PhaseRolledBack, To: u.name, From: back, Mode: priorMode(u.prior), Detail: detail, At: time.Now().UTC()}
 	u.writeState()
 	oldMads := filepath.Join(u.store.Dir(back), "bin", "mads")
-	err := syscall.Exec(oldMads, os.Args, append(os.Environ(), envRolledBack+"="+u.name))
+	err := syscall.Exec(oldMads, os.Args, append(append(os.Environ(), upctl.AppEnv(u.app)...), envRolledBack+"="+u.name))
 	return fmt.Errorf("up: %s; and could not run %s: %w", detail, oldMads, err)
 }
 

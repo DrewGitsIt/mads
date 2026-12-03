@@ -18,6 +18,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -77,6 +79,85 @@ type State struct {
 	RouterAddr string       `json:"router_addr"`
 	StartedAt  time.Time    `json:"started_at"`
 	Switch     *SwitchState `json:"switch,omitempty"`
+	// App is the Electron shell that started this `mads up`, as the shell
+	// told it (AppFromEnv). Absent for a headless or dev run, and in an
+	// up.json written before the app layer updated itself.
+	App *AppInfo `json:"app,omitempty"`
+}
+
+// App kinds, as the shell names them.
+const (
+	AppAppImage = "appimage" // Linux AppImage; replaced in place by the shell
+	AppDeb      = "deb"      // Linux .deb; installed with pkexec
+	AppMac      = "mac"      // macOS .app bundle; swapped by the shell
+	AppNone     = "none"     // no shell: headless, or a dev run
+)
+
+// The environment the shell starts `mads up` with.
+const (
+	EnvAppKind     = "MADS_APP_KIND"
+	EnvAppVersion  = "MADS_APP_VERSION"
+	EnvAppShellAPI = "MADS_SHELL_API"
+	EnvAppPath     = "MADS_APP_PATH" // $APPIMAGE, or the .app bundle's path
+)
+
+// AppInfo says what app is running the services: the shell's own identity,
+// not anything the services can learn for themselves.
+type AppInfo struct {
+	Kind     string `json:"kind"`
+	Version  string `json:"version,omitempty"` // the app's own version, e.g. 0.1.0-rc.3
+	ShellAPI int    `json:"shell_api,omitempty"`
+	Path     string `json:"path,omitempty"`
+}
+
+// HasApp reports whether there is a shell to update.
+func (a *AppInfo) HasApp() bool {
+	return a != nil && a.Kind != "" && a.Kind != AppNone
+}
+
+// AppFromEnv reads the shell's identity; nil when the shell said nothing
+// (a plain `mads up`). An unknown kind is kept as given: the Update Service
+// then has no package to match it with and says so.
+func AppFromEnv(getenv func(string) string) *AppInfo {
+	kind := getenv(EnvAppKind)
+	if kind == "" {
+		return nil
+	}
+	a := &AppInfo{Kind: kind, Version: getenv(EnvAppVersion), Path: getenv(EnvAppPath)}
+	if n, err := strconv.Atoi(getenv(EnvAppShellAPI)); err == nil && n > 0 {
+		a.ShellAPI = n
+	}
+	return a
+}
+
+// AppEnv is AppFromEnv's inverse: what to put in the environment of the
+// `mads up` that replaces this one, so a switch keeps what the shell said.
+func AppEnv(a *AppInfo) []string {
+	if a == nil || a.Kind == "" {
+		return nil
+	}
+	env := []string{EnvAppKind + "=" + a.Kind}
+	if a.Version != "" {
+		env = append(env, EnvAppVersion+"="+a.Version)
+	}
+	if a.ShellAPI > 0 {
+		env = append(env, EnvAppShellAPI+"="+strconv.Itoa(a.ShellAPI))
+	}
+	if a.Path != "" {
+		env = append(env, EnvAppPath+"="+a.Path)
+	}
+	return env
+}
+
+// IsAppEnv reports whether an environment entry ("K=V") is one of the
+// shell's. The services and the agent CLIs they start must not inherit them.
+func IsAppEnv(entry string) bool {
+	for _, k := range []string{EnvAppKind, EnvAppVersion, EnvAppShellAPI, EnvAppPath} {
+		if strings.HasPrefix(entry, k+"=") {
+			return true
+		}
+	}
+	return false
 }
 
 // Alive reports whether the process that wrote s is still running. A

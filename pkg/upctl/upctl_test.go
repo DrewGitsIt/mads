@@ -3,6 +3,7 @@ package upctl
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -73,5 +74,72 @@ func TestCorruptFileIsAnError(t *testing.T) {
 	}
 	if _, err := ReadState(home); err == nil {
 		t.Fatal("a corrupt state file read without error")
+	}
+}
+
+func TestStateAppRoundTripAndOlderFile(t *testing.T) {
+	home := t.TempDir()
+	app := &AppInfo{Kind: AppAppImage, Version: "0.1.0-rc.3", ShellAPI: 1, Path: "/home/u/mads.AppImage"}
+	if err := WriteState(home, State{PID: os.Getpid(), Version: "v0.1.0-rc.3", App: app}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := ReadState(home)
+	if err != nil || s == nil || s.App == nil || *s.App != *app || !s.App.HasApp() {
+		t.Fatalf("read back %+v %v", s, err)
+	}
+	// An up.json written before the app field existed has no app, and no error.
+	old := `{"pid": 1, "install": "/x", "version": "v0.1.0-rc.2", "router_addr": "localhost:1", "started_at": "2026-12-01T00:00:00Z"}`
+	if err := os.WriteFile(filepath.Join(home, "run", stateFile), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err = ReadState(home)
+	if err != nil || s == nil || s.App != nil || s.App.HasApp() {
+		t.Fatalf("older file: %+v %v", s, err)
+	}
+	// A state with no app writes no app key at all.
+	if err := WriteState(home, State{PID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(home, "run", stateFile))
+	if strings.Contains(string(b), `"app"`) {
+		t.Errorf("an absent app was written: %s", b)
+	}
+}
+
+func TestAppEnvRoundTrip(t *testing.T) {
+	app := &AppInfo{Kind: AppDeb, Version: "0.1.0", ShellAPI: 2, Path: "/opt/mads/mads"}
+	env := AppEnv(app)
+	get := func(k string) string {
+		for _, e := range env {
+			if v, ok := strings.CutPrefix(e, k+"="); ok {
+				return v
+			}
+		}
+		return ""
+	}
+	got := AppFromEnv(get)
+	if got == nil || *got != *app {
+		t.Fatalf("round trip = %+v, want %+v", got, app)
+	}
+	for _, e := range env {
+		if !IsAppEnv(e) {
+			t.Errorf("%q is not recognised as the shell's", e)
+		}
+	}
+	if IsAppEnv("MADS_APP_LOG_DIR=/x") || IsAppEnv("MADS_HOME=/x") {
+		t.Error("an unrelated MADS_ variable was taken for the shell's")
+	}
+	if AppFromEnv(func(string) string { return "" }) != nil || AppEnv(nil) != nil {
+		t.Error("no shell should be nil")
+	}
+	// A bad shell api is dropped, the rest kept.
+	g := AppFromEnv(func(k string) string {
+		return map[string]string{EnvAppKind: AppMac, EnvAppShellAPI: "x"}[k]
+	})
+	if g == nil || g.Kind != AppMac || g.ShellAPI != 0 {
+		t.Errorf("bad api: %+v", g)
+	}
+	if (&AppInfo{Kind: AppNone}).HasApp() {
+		t.Error("none counts as an app")
 	}
 }
