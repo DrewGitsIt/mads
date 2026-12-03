@@ -131,7 +131,7 @@ version to send as `clientInfo` (see R1).
 18. **R4 updates the services layer only.** The Electron app (R4b, later)
     shows a "new app version" notice linking to the release when the
     manifest lists a newer app package. AppImage self-replacement and the
-    deb's `pkexec apt` path come with R4b.
+    deb's `pkexec apt` path come with R4b (built: see "As built (R4b)").
 
 ### Decisions for R4b, R5 and R6 (Drew, 2026-12-02/03)
 
@@ -772,6 +772,96 @@ Planned on top of the Update Service (decision 19): app-package staging in
 the Update Service, per-platform install in the shell (decision 21), the
 `shell_api` check, and the app-wide banner with automatic reload after a
 switch. The path of a remote update through the mesh is drawn under R6.
+
+#### As built (R4b, 2026-12-03)
+
+- **The shell says what it is.** Packaged, the shell works out its kind
+  (`ui/electron/appUpdate.ts` `detectApp`): `appimage` when `$APPIMAGE` is
+  set, `deb` when it runs from `/opt/mads/`, `mac` from a `.app` bundle,
+  `none` otherwise (dev, unpacked). It starts `mads up` with
+  `MADS_APP_KIND`, `MADS_APP_VERSION`, `MADS_SHELL_API` and `MADS_APP_PATH`
+  (`$APPIMAGE` or the bundle). `mads up` records them in `run/up.json` as
+  `app` (`pkg/upctl` `AppInfo`; optional, so an older file reads fine), then
+  unsets them: they never reach the services or an agent CLI (`childEnv`).
+  A switch re-adds them to the environment of the `mads up` it execs, and
+  the new process also falls back to its own previous `up.json` entry.
+  No `app` in `up.json` (a plain `mads up`, or a pre-R4b shell) means no
+  shell is known, and nothing about the app is staged or gated.
+- **`shell_api`.** The shell's value is `SHELL_API` in `ui/electron/shellApi.ts`
+  (1), offered to the window as `window.mads.app.info()`. What the services
+  need is `pkg/shellapi.Required` (1): `tools/release` writes it into the
+  manifest as `shell_api` and the Router reports it on `GET /version`. The UI
+  compares the two (`appUpdateView.ts`): a window whose shell is older than
+  what the running services require shows "This version of mads needs a newer
+  app". The Update Service enforces the same before a switch: `POST
+  /update/apply` answers 409 when the staged release's `shell_api` (read
+  from the signed manifest kept beside it, verified again) exceeds the
+  running shell's, unless the app package is already installed on disk. No
+  shell, or one that didn't report its API, never blocks.
+- **Staging the app.** `POST /update/stage` downloads the app package that
+  matches the shell's kind (`.AppImage` for appimage, `.deb` for deb, `.zip`
+  for mac) after the services, into `$MADS_HOME/staged/app/<version>/`,
+  verified for size and sha256 against the signed manifest, with an
+  `app.json` sidecar written last (`pkg/update/app.go`). An app failure
+  doesn't fail the services' stage: `status.app` says `failed` with the
+  release link. If the services already run the release but the app lags it
+  (they were switched without it), the app package alone is an update.
+  `GET /update/status` gains `app` (`kind`, `current_version`, `shell_api`,
+  `shell_api_required`, `needs_newer_app`, `target_version`,
+  `staged_version`, `staged_path`, `action`, `failed`, `detail`,
+  `release_url`) and `stage.part` (`services` or `app`). `action` is
+  `download` (a package exists, not downloaded), `install` (downloaded) or
+  `relaunch` (installed on disk, the running app is the old one).
+- **How "installed" is known** (the move from `install` to `relaunch`) is
+  from the disk, never from the new app running, and the new app is never
+  executed to find out. AppImage: the sha256 of the file at `$APPIMAGE`
+  equals the manifest's (cached by size and mtime). deb: `dpkg-query -W -f
+  '${Version}' mads` equals the staged version (`~` and `-` and a leading `v`
+  are one spelling). mac: the bundle's `CFBundleShortVersionString`. A zero
+  exit status is never taken as success.
+- **Installing** (main process, `appUpdate.ts`; the page can only ask for
+  `installStaged()` and `relaunch()`, takes no path, and main checks the
+  caller is the app's own page):
+  - **AppImage**: copies the staged file to a temp name beside `$APPIMAGE`
+    (re-hashing both), mode 0755, keeps the current one as `<name>.previous`
+    (hard link; one copy), and renames the temp over it. Automatic once the
+    services run the new version, or at once if the services need a newer
+    shell; once per version per window. The running instance is untouched:
+    its mount holds the old inode.
+  - **deb**: an explicit button, `pkexec /bin/sh -c <script> sh <pkg>
+    <sha256>`. The script copies the package into a root-made temp
+    directory, checks the sha256 there as root, then `apt-get install -y
+    --no-install-recommends` (`dpkg -i` where apt-get is missing). `apt-get`
+    over `dpkg -i` so a new Electron's new dependencies resolve and it
+    upgrades in place; the copy-and-hash as root because the staged file sits
+    in the user's home, where another process of theirs could swap it
+    between our check and root reading it (the cost: polkit's prompt names
+    `/bin/sh`, not apt). Spawned asynchronously, never on quit. The result is
+    judged by dpkg's version; the exit code only picks the words (126:
+    cancelled, 127: no polkit agent, ENOENT: no pkexec). Each failure offers
+    the release page.
+  - **macOS**: unzips with `ditto -x -k`, checks the unpacked bundle's
+    version, then swaps in a script (`ditto` to a temp name beside the
+    bundle, old bundle to `<name>.previous`, temp into place, old one
+    restored if that last move fails), run directly when the bundle and its
+    folder are writable, else through `osascript -e 'do shell script "..."
+    with administrator privileges'` (each argument single-quoted for sh, then
+    escaped for AppleScript). Judged by the new bundle's version. **Not run
+    on a Mac**: it needs R2c's signed zip (the manifest has none yet, which
+    the status reports as "no app package").
+  - **Relaunch**: `app.relaunch()` then `app.quit()`; quitting stops the
+    services as always, and relaunch starts after the process exits. An
+    AppImage relaunches with `execPath: $APPIMAGE`, since the mount it is
+    running from is gone by then.
+- **UI.** `appUpdateView.ts` is the one copy source: the app-wide banner
+  (`updateBanner.ts`, `withAppUpdate`) and Settings → About (`AboutSection`)
+  both render it. A services switch (pending, restarting, switched, rolled
+  back) outranks the app states, except "needs a newer app", which shows
+  over everything but a restart in progress. The banner is the same for a
+  local and a remote update. In a browser tab (no `window.mads.app`) no app
+  state is shown and the old release link stays.
+- **Not verified**: a real AppImage or deb install, a polkit prompt, any
+  macOS step, and the packaged rc-to-rc run (needs real signed releases).
 
 ### R5: version checks across the mesh
 
