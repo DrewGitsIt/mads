@@ -284,6 +284,7 @@ var Routes = map[string]Class{
 	// an update on a host is R6, and will get its own route and grant.
 	"POST /update/check":   Deny,
 	"GET /update/status":   Deny,
+	"GET /update/behind":   Deny,
 	"POST /update/stage":   Deny,
 	"POST /update/apply":   Deny,
 	"DELETE /update/apply": Deny,

@@ -231,6 +231,7 @@ func NewMux(opts Options) *http.ServeMux {
 	mux.HandleFunc("GET /children", s.handleListChildren)
 	mux.HandleFunc("POST /update/check", s.handleUpdateProxy)
 	mux.HandleFunc("GET /update/status", s.handleUpdateProxy)
+	mux.HandleFunc("GET /update/behind", s.handleUpdateProxy)
 	mux.HandleFunc("POST /update/stage", s.handleUpdateProxy)
 	mux.HandleFunc("POST /update/apply", s.handleUpdateProxy)
 	mux.HandleFunc("DELETE /update/apply", s.handleUpdateProxy)

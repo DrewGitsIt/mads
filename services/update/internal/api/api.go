@@ -88,9 +88,12 @@ type updateSupervisor struct {
 // updateStatus is GET /update/status. busy is what `mads up` polls to decide
 // when a when_idle switch may happen.
 type updateStatus struct {
-	CurrentVersion string           `json:"current_version"`
-	ManifestURL    string           `json:"manifest_url"`
-	Check          *updateCheck     `json:"check"`
+	CurrentVersion string       `json:"current_version"`
+	ManifestURL    string       `json:"manifest_url"`
+	Check          *updateCheck `json:"check"`
+	// NewestKnown is the last verified check, kept across restarts; nil
+	// until one has verified (or when the manifest URL has changed since).
+	NewestKnown    *NewestKnown     `json:"newest_known"`
 	Stage          updateStage      `json:"stage"`
 	Supervisor     updateSupervisor `json:"supervisor"`
 	PendingRequest *upctl.Request   `json:"pending_request"`
@@ -116,7 +119,8 @@ type updater struct {
 	check    *updateCheck
 	manifest *update.Manifest
 	signed   update.SignedManifest
-	stage    updateStage // idle, downloading or failed; "staged" is derived from disk
+	known    *NewestKnown // the last verified check, kept on disk (decision 24)
+	stage    updateStage  // idle, downloading or failed; "staged" is derived from disk
 }
 
 // Options builds a Server.
@@ -130,7 +134,11 @@ type Options struct {
 
 // New returns the update flow's handler.
 func New(o Options) *Server {
-	return &Server{opts: o.Update, data: o.Data, home: o.Home, version: o.Version, Busy: o.Busy, upd: &updater{}}
+	u := &updater{}
+	if o.Home != "" {
+		u.known = loadNewestKnown(o.Home)
+	}
+	return &Server{opts: o.Update, data: o.Data, home: o.Home, version: o.Version, Busy: o.Busy, upd: u}
 }
 
 // Handler is the Update Service's routes (without the front door).
@@ -139,6 +147,7 @@ func (s *Server) Handler(health http.HandlerFunc) *http.ServeMux {
 	mux.HandleFunc("GET /health", health)
 	mux.HandleFunc("POST /update/check", s.handleUpdateCheck)
 	mux.HandleFunc("GET /update/status", s.handleUpdateStatus)
+	mux.HandleFunc("GET /update/behind", s.handleUpdateBehind)
 	mux.HandleFunc("POST /update/stage", s.handleUpdateStage)
 	mux.HandleFunc("POST /update/apply", s.handleUpdateApply)
 	mux.HandleFunc("DELETE /update/apply", s.handleUpdateCancel)
@@ -201,6 +210,7 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 			m = nil
 			res.Detail = "could not check for updates: " + err.Error()
 		} else {
+			s.recordVerified(url, m, res.CheckedAt)
 			s.judgeManifest(&res, m)
 		}
 	}
@@ -296,7 +306,7 @@ func (s *Server) updateStatus(ctx context.Context) (updateStatus, error) {
 	if err != nil {
 		return updateStatus{}, err
 	}
-	st := updateStatus{CurrentVersion: s.version, ManifestURL: url, Busy: b}
+	st := updateStatus{CurrentVersion: s.version, ManifestURL: url, Busy: b, NewestKnown: s.newestKnown(url)}
 
 	u := s.upd
 	u.mu.Lock()
@@ -338,6 +348,17 @@ func (s *Server) writeUpdateStatus(w http.ResponseWriter, r *http.Request, code 
 
 func (s *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
 	s.writeUpdateStatus(w, r, http.StatusOK)
+}
+
+// handleUpdateBehind says which of ?v=<version> (repeatable) are releases
+// older than the newest known. Local only: it never reaches the network.
+func (s *Server) handleUpdateBehind(w http.ResponseWriter, r *http.Request) {
+	url, err := s.manifestURL(r.Context())
+	if err != nil {
+		writeErrMsg(w, http.StatusInternalServerError, "update behind: ", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.behind(url, r.URL.Query()["v"]))
 }
 
 // handleUpdateStage downloads the checked release in the background.
