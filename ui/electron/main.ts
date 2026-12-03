@@ -15,7 +15,7 @@ import {
 } from "electron";
 import { unwatchFile, watchFile } from "node:fs";
 import { join } from "node:path";
-import { classifyNavigation } from "./externalLinks";
+import { classifyNavigation, isReload } from "./externalLinks";
 import { registerLinkHandlers } from "./linkOpener";
 import { bearerInjector, readTokenChecked, routerFilter, tokenPath } from "./localToken";
 import { ShellRegistryCache } from "./pty/shellRegistryCache";
@@ -33,6 +33,7 @@ import {
   runProcess,
   type InstallOutcome,
 } from "./appUpdate";
+import { planRelaunch, startRelaunch, type RelaunchPlan } from "./relaunch";
 import { bootstrapServices, errorPageHtml, madsHome, stopUp, type UpHandle } from "./services";
 
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
@@ -381,17 +382,39 @@ function registerAppUpdateHandlers(): void {
   });
 
   // Quit (which stops the services first, as always) and start the app again.
-  // An AppImage must be started from its own file: process.execPath is a
-  // mount that is gone once this instance exits.
+  // An AppImage can't use app.relaunch(): its relauncher runs from the mount,
+  // which is gone once this instance exits (relaunch.ts), so a helper outside
+  // it starts the new instance after the services are down.
   ipcMain.handle("app:relaunch", (event) => {
     if (!fromAppPage(event)) return;
-    if (appIdentity.kind === "appimage" && appIdentity.path) {
-      app.relaunch({ execPath: appIdentity.path, args: process.argv.slice(1) });
-    } else {
-      app.relaunch();
-    }
+    const plan = planRelaunch({
+      app: appIdentity,
+      pid: process.pid,
+      execPath: process.execPath,
+      argv: process.argv.slice(1),
+      env: process.env,
+      resourcesPath: process.resourcesPath,
+    });
+    if (plan) pendingRelaunch = plan;
+    else app.relaunch();
     app.quit();
   });
+
+  // Reload this window from main. The page's own location.reload() is a
+  // will-navigate that shells older than this fix cancel; this goes around it.
+  ipcMain.handle("app:reload", (event) => {
+    if (!fromAppPage(event)) return;
+    event.sender.reloadIgnoringCache();
+  });
+}
+// Set by app:relaunch; started once the quit is certain and the services are
+// stopped (a quit the QuitGuard cancels never gets as far as will-quit).
+let pendingRelaunch: RelaunchPlan | undefined;
+function startPendingRelaunch(): void {
+  if (!pendingRelaunch) return;
+  const plan = pendingRelaunch;
+  pendingRelaunch = undefined;
+  startRelaunch(plan, undefined, (m) => console.error(`mads: ${m}`));
 }
 let servicesStopping = false;
 
@@ -420,10 +443,16 @@ function showStartupError(reason: string): void {
 // stops the services it started, and wait for it briefly.
 function stopServicesOnQuit(): void {
   app.on("will-quit", (event) => {
-    if (!servicesUp || servicesStopping) return;
+    if (!servicesUp || servicesStopping) {
+      startPendingRelaunch();
+      return;
+    }
     event.preventDefault();
     servicesStopping = true;
-    void stopUp(servicesUp.child).finally(() => app.quit());
+    void stopUp(servicesUp.child).finally(() => {
+      startPendingRelaunch(); // the helper waits for this process to exit, then starts the app
+      app.quit();
+    });
   });
 }
 
@@ -456,12 +485,16 @@ function createWindow(): void {
   });
 
   // The window never navigates: it has no back button, and nothing in the
-  // app moves between pages (a reload doesn't pass through will-navigate).
+  // app moves between pages. A reload is the exception, and it does pass
+  // through will-navigate (the target is the current URL; Electron 44
+  // reports window.location.reload() that way), so it is let through —
+  // cancelling it left the "Updated — reloading" banner up forever.
   // Markdown links are opened by linkOpener.ts and never get here; this is
   // the backstop for anything else — off-origin http(s) goes to the browser,
   // the rest goes nowhere. will-redirect still lets a same-origin redirect
   // through, since the app's own first load may take one.
   win.webContents.on("will-navigate", (event, url) => {
+    if (isReload(url, win.webContents.getURL(), appUrl)) return;
     event.preventDefault();
     if (classifyNavigation(url, appUrl) === "external") void shell.openExternal(url);
   });

@@ -15,6 +15,8 @@ describe("describeUpdateBanner", () => {
     ["restarting, unknown target", { kind: "restarting", version: "" }, { tone: "info", title: "Updating mads…", actions: [], dismissible: false }],
     ["switched", { kind: "switched", version: "v0.5.0" }, { tone: "ok", title: "Updated to v0.5.0 — reloading", actions: [], dismissible: false }],
     ["switched, by", { kind: "switched", version: "v0.5.0", by: "laptop" }, { tone: "ok", title: "Updated to v0.5.0 — reloading", description: "Staged by laptop.", actions: [], dismissible: false }],
+    ["switched, the window couldn't reload", { kind: "switched", version: "v0.5.0", reloadKey: "Ctrl+R" }, { tone: "warn", title: "Updated to v0.5.0 — press Ctrl+R to finish", description: "This window couldn't reload itself.", actions: [], dismissible: false }],
+    ["switched, couldn't reload, macOS and by", { kind: "switched", version: "", by: "laptop", reloadKey: "\u2318R" }, { tone: "warn", title: "Updated — press \u2318R to finish", description: "This window couldn't reload itself. Staged by laptop.", actions: [], dismissible: false }],
     ["switched, version unknown (lazy chunk)", { kind: "switched", version: "" }, { tone: "ok", title: "Updated — reloading", actions: [], dismissible: false }],
     ["rolled back", { kind: "rolled_back", version: "v0.5.0", reason: "health check failed" }, { tone: "bad", title: "Update to v0.5.0 failed and was rolled back: health check failed", actions: [], dismissible: true }],
     ["rolled back, no reason", { kind: "rolled_back", version: "v0.5.0" }, { tone: "bad", title: "Update to v0.5.0 failed and was rolled back", actions: [], dismissible: true }],

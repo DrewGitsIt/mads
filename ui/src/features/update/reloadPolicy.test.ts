@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isEditingText, reloadReason, reloadWaitMs, RELOAD_DELAY_MS, servicesChanged, TYPING_QUIET_MS } from "./reloadPolicy";
+import { isEditingText, reloadKeyHint, reloadReason, reloadWaitMs, RELOAD_DELAY_MS, servicesChanged, TYPING_QUIET_MS } from "./reloadPolicy";
 
 describe("reloadReason", () => {
   it.each([
@@ -47,5 +47,13 @@ describe("isEditingText", () => {
     expect(isEditingText(box)).toBe(false);
     expect(isEditingText(document.createElement("div"))).toBe(false);
     expect(isEditingText(null)).toBe(false);
+  });
+});
+
+describe("reloadKeyHint", () => {
+  it("names the key per platform", () => {
+    expect(reloadKeyHint("MacIntel")).toBe("\u2318R");
+    expect(reloadKeyHint("Linux x86_64")).toBe("Ctrl+R");
+    expect(reloadKeyHint("Win32")).toBe("Ctrl+R");
   });
 });

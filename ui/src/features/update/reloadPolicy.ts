@@ -1,5 +1,12 @@
 /** After the services change, how long the banner shows before the window reloads. */
 export const RELOAD_DELAY_MS = 3000;
+/**
+ * How long after asking for the reload a window that is still alive counts as
+ * one whose reload didn't happen. A shell older than the will-navigate fix
+ * cancels the page's own location.reload() (ui/electron/externalLinks.ts
+ * isReload); a working reload replaces the page well inside this.
+ */
+export const RELOAD_STUCK_MS = 4000;
 /** A focused text field with a keystroke this recent holds the reload back. */
 export const TYPING_QUIET_MS = 4000;
 
@@ -48,4 +55,9 @@ export function isEditingText(el: Element | null): boolean {
     return !["button", "checkbox", "radio", "submit", "reset", "range", "color", "file", "image"].includes(el.type);
   }
   return el instanceof HTMLElement && el.isContentEditable;
+}
+
+/** The key that reloads a window the page couldn't reload itself: the View menu's reload role. */
+export function reloadKeyHint(platform: string): string {
+  return /^Mac|iPhone|iPad/i.test(platform) ? "\u2318R" : "Ctrl+R";
 }

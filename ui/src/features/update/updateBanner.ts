@@ -15,7 +15,8 @@ export type UpdateBannerState =
   | { kind: "none" }
   | { kind: "pending"; version: string; working: number; supervised: boolean; by?: string }
   | { kind: "restarting"; version: string; by?: string }
-  | { kind: "switched"; version: string; by?: string }
+  /** `reloadKey` is set once the window failed to reload itself: the user finishes it with that key. */
+  | { kind: "switched"; version: string; by?: string; reloadKey?: string }
   | { kind: "rolled_back"; version: string; reason?: string; by?: string }
   | { kind: "confirmed"; version: string }
   /** The Electron app's own update (appUpdateView.ts): ready, installing, relaunch, failed, or needed. */
@@ -65,14 +66,25 @@ export function describeUpdateBanner(state: UpdateBannerState): UpdateBannerView
         actions: [],
         dismissible: false,
       };
-    case "switched":
+    case "switched": {
+      const done = state.version ? `Updated to ${showVersion(state.version)}` : "Updated";
+      if (state.reloadKey) {
+        return {
+          tone: "warn",
+          title: `${done} — press ${state.reloadKey} to finish`,
+          description: ["This window couldn't reload itself.", stagedBy(state.by)].filter(Boolean).join(" "),
+          actions: [],
+          dismissible: false,
+        };
+      }
       return {
         tone: "ok",
-        title: state.version ? `Updated to ${showVersion(state.version)} — reloading` : "Updated — reloading",
+        title: `${done} — reloading`,
         description: stagedBy(state.by),
         actions: [],
         dismissible: false,
       };
+    }
     case "rolled_back":
       return {
         tone: "bad",

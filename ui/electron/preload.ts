@@ -263,6 +263,7 @@ const appUpdate = {
   info: (): Promise<AppInfoDto | null> => ipcRenderer.invoke("app:info"),
   installStaged: (): Promise<InstallOutcome> => ipcRenderer.invoke("app:install-staged"),
   relaunch: (): Promise<void> => ipcRenderer.invoke("app:relaunch"),
+  reload: (): Promise<void> => ipcRenderer.invoke("app:reload"),
 };
 
 contextBridge.exposeInMainWorld("mads", { app: appUpdate, badge, dialog, contextMenu, clipboard, links, shell: shellBridge, auth });

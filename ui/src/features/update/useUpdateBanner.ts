@@ -4,7 +4,8 @@ import { subscribeToBusHealth } from "../../router/events";
 import { setUpdateStatus, useUpdateStatusSnapshot } from "../settings/state/updateStore";
 import { needsPolling } from "../settings/state/updateView";
 import { UPDATE_POLL_MS } from "../settings/state/useUpdateCheck";
-import { isEditingText, reloadReason, reloadWaitMs, servicesChanged, type ReloadReason } from "./reloadPolicy";
+import { getAppBridge } from "../../platform/appBridge";
+import { isEditingText, RELOAD_STUCK_MS, reloadKeyHint, reloadReason, reloadWaitMs, servicesChanged, type ReloadReason } from "./reloadPolicy";
 import { useAppUpdate } from "./useAppUpdate";
 import { askedBy, fromUpdateStatus, switchInFlight, withAppUpdate, type UpdateBannerAction, type UpdateBannerState } from "./updateBanner";
 
@@ -31,6 +32,21 @@ interface Switched {
   by?: string;
 }
 
+/**
+ * Reloads this window. In the app, main reloads it when the shell can
+ * (window.mads.app.reload); otherwise the page does, which a shell from
+ * before the will-navigate fix silently cancels — hence the stuck check in
+ * useUpdateBanner.
+ */
+function reloadWindow(): void {
+  const bridge = getAppBridge();
+  if (bridge?.reload) {
+    void bridge.reload().catch(() => window.location.reload());
+    return;
+  }
+  window.location.reload();
+}
+
 export interface UseUpdateBanner {
   state: UpdateBannerState;
   act: (a: UpdateBannerAction) => void;
@@ -49,7 +65,7 @@ export interface UseUpdateBanner {
  * user is typing).
  */
 export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBanner {
-  const reload = opts.reload ?? (() => window.location.reload());
+  const reload = opts.reload ?? reloadWindow;
   const reloadRef = useRef(reload);
   reloadRef.current = reload;
 
@@ -58,6 +74,7 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
   statusRef.current = status;
   const [restarting, setRestarting] = useState(false);
   const [switched, setSwitched] = useState<Switched | null>(null);
+  const [reloadStuck, setReloadStuck] = useState(false);
   const [confirmed, setConfirmed] = useState<string | null>(null);
   const sawInFlight = useRef(false);
   const restartingRef = useRef(false);
@@ -208,9 +225,16 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
       if (switched.reason === "preload") window.sessionStorage.setItem(PRELOAD_RELOAD_KEY, String(Date.now()));
       if (switched.version) window.sessionStorage.setItem(UPDATED_FLAG_KEY, switched.version);
       reloadRef.current();
+      // A reload replaces this page, and this timer with it. Still here
+      // afterwards means the shell refused: say how to finish by hand.
+      stuckTimer = window.setTimeout(() => setReloadStuck(true), RELOAD_STUCK_MS);
     };
+    let stuckTimer: number | undefined;
     timer = window.setTimeout(tick, 0);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(stuckTimer);
+    };
   }, [switched]);
 
   const appUpdate = useAppUpdate(status);
@@ -225,7 +249,12 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
   );
 
   let state: UpdateBannerState;
-  if (switched) state = { kind: "switched", version: switched.version, by: switched.by };
+  if (switched) state = {
+      kind: "switched",
+      version: switched.version,
+      by: switched.by,
+      ...(reloadStuck ? { reloadKey: reloadKeyHint(window.navigator.platform) } : {}),
+    };
   else {
     state = fromUpdateStatus(status, { restarting, sawInFlight: sawInFlight.current });
     if (state.kind === "none" && confirmed) state = { kind: "confirmed", version: confirmed };

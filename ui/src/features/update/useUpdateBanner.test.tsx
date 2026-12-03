@@ -4,7 +4,7 @@ import { router } from "../../router/client";
 import { fixtureUpdateStatus } from "../../router/fixtures";
 import type { BusHealth } from "../../router/events";
 import { setUpdateStatus } from "../settings/state/updateStore";
-import { RELOAD_DELAY_MS, TYPING_QUIET_MS } from "./reloadPolicy";
+import { RELOAD_DELAY_MS, RELOAD_STUCK_MS, TYPING_QUIET_MS } from "./reloadPolicy";
 import { PRELOAD_RELOAD_KEY, resetBootVersionForTests, UPDATED_FLAG_KEY, useUpdateBanner } from "./useUpdateBanner";
 
 let healthListener: ((h: BusHealth) => void) | null = null;
@@ -74,6 +74,33 @@ describe("useUpdateBanner", () => {
     await act(async () => void (await vi.advanceTimersByTimeAsync(RELOAD_DELAY_MS)));
     expect(reload).toHaveBeenCalledTimes(1);
     expect(window.sessionStorage.getItem(UPDATED_FLAG_KEY)).toBe("v2");
+  });
+
+  it("a window that is still here after asking for the reload says to press the reload key", async () => {
+    const { result } = await boot();
+    await setHealth("live");
+    routerVersion = "v2";
+    await dropAndReturn();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(RELOAD_DELAY_MS)));
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(result.current.state).toEqual({ kind: "switched", version: "v2" });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(RELOAD_STUCK_MS - 1)));
+    expect(result.current.state).toEqual({ kind: "switched", version: "v2" });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1)));
+    expect(result.current.state).toEqual({ kind: "switched", version: "v2", reloadKey: expect.stringMatching(/^(Ctrl\+R|\u2318R)$/) });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("a reload that works never shows the fallback (the page, and its timer, are gone)", async () => {
+    const { result, unmount } = await boot();
+    await setHealth("live");
+    routerVersion = "v2";
+    await dropAndReturn();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(RELOAD_DELAY_MS)));
+    unmount();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(RELOAD_STUCK_MS * 2)));
+    expect(result.current.state.kind).toBe("switched");
+    expect((result.current.state as { reloadKey?: string }).reloadKey).toBeUndefined();
   });
 
   it("the switched banner names the device that asked, as the pending one did", async () => {

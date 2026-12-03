@@ -34,6 +34,8 @@ export interface AppBridge {
   installStaged(): Promise<AppInstallOutcome>;
   /** Quits (stopping the services) and starts the app again. */
   relaunch(): Promise<void>;
+  /** Reloads this window from the shell. Absent in shells from before the will-navigate fix, whose page can't reload itself. */
+  reload?(): Promise<void>;
 }
 
 export function getAppBridge(): AppBridge | undefined {
