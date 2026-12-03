@@ -24,7 +24,16 @@ func (e *Engine) DiscoverModels(ctx context.Context) ([]provider.Model, error) {
 	// ANY Start failure — missing binary, exec failure, initialize failure —
 	// is the "expected runtime condition" class provider.ErrDiscoveryUnavailable
 	// marks (the kirocli Models precedent), never masked by a static fallback.
-	sess, err := e.Start(ctx, provider.StartOptions{Mode: provider.ModeACP, Cwd: tmp, Trust: provider.TrustFull})
+	//
+	// The probe always owns its process tree, whatever the binding says: it
+	// runs unasked, at boot and on a timer, so nothing it starts may outlive
+	// it. A real session may leave the agent's background work running; a
+	// probe that times out against the wrong binary must not (a goose
+	// desktop launcher answering `goose acp` left its GUI and `goose serve`
+	// children as ppid-1 orphans every retry).
+	probe := *e
+	probe.cfg.OwnProcessTree = true
+	sess, err := probe.Start(ctx, provider.StartOptions{Mode: provider.ModeACP, Cwd: tmp, Trust: provider.TrustFull})
 	if err != nil {
 		return nil, fmt.Errorf("%s acp model discovery: %w: %w", e.cfg.Bin, err, provider.ErrDiscoveryUnavailable)
 	}
