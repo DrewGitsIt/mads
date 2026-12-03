@@ -18,7 +18,7 @@ func TestInheritedFDNoLongerReachesAChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer syscall.Close(fd)
+	defer func() { _ = syscall.Close(fd) }()
 	open := func() bool {
 		out, err := exec.Command("/bin/sh", "-c", "[ -e /dev/fd/"+strconv.Itoa(fd)+" ] && echo open || echo closed").Output()
 		if err != nil {
