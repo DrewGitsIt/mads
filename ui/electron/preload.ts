@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
+import type { AppInfoDto, InstallOutcome } from "./appUpdate";
 
 /**
  * Renderer-facing badge namespace — mirrors the BadgeBridge interface in
@@ -249,4 +250,19 @@ const auth = {
   tokenPath: (): Promise<{ path: string; problem?: string }> => ipcRenderer.invoke("auth:token-path"),
 };
 
-contextBridge.exposeInMainWorld("mads", { badge, dialog, contextMenu, clipboard, links, shell: shellBridge, auth });
+/**
+ * Renderer-facing app namespace — mirrors AppBridge in
+ * ui/src/platform/appBridge.ts. What the shell is (its kind and its shell
+ * API, compared with what the services require), and the two things a
+ * window may ask of it for an app update: install what the Update Service
+ * staged (it takes no path: main finds and re-verifies the package), and
+ * relaunch to finish. All the work, and every decision about it, is main's
+ * (appUpdate.ts).
+ */
+const appUpdate = {
+  info: (): Promise<AppInfoDto | null> => ipcRenderer.invoke("app:info"),
+  installStaged: (): Promise<InstallOutcome> => ipcRenderer.invoke("app:install-staged"),
+  relaunch: (): Promise<void> => ipcRenderer.invoke("app:relaunch"),
+};
+
+contextBridge.exposeInMainWorld("mads", { app: appUpdate, badge, dialog, contextMenu, clipboard, links, shell: shellBridge, auth });

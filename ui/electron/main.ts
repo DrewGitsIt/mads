@@ -22,6 +22,16 @@ import { ShellRegistryCache } from "./pty/shellRegistryCache";
 import type { ShellActivity, ShellInfo } from "./pty/shellHostCore";
 import { HostRequests } from "./pty/hostRequests";
 import { describeBusyShells, INSPECT_TIMEOUT_MS, QuitGuard } from "./pty/quitGuard";
+import {
+  appInfoDto,
+  appEnvVars,
+  defaultMacDeps,
+  detectApp,
+  dpkgVersion,
+  installStagedApp,
+  runProcess,
+  type InstallOutcome,
+} from "./appUpdate";
 import { bootstrapServices, errorPageHtml, madsHome, stopUp, type UpHandle } from "./services";
 
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
@@ -321,13 +331,74 @@ function registerShellBroker(): void {
 // packaged) expects the services to be up already, as before;
 // MADS_APP_NO_SERVICES=1 does the same for a packaged app (tests).
 let servicesUp: UpHandle | undefined;
+
+// What this shell is (AppImage, deb, mac bundle, or none), told to `mads up`
+// so the Update Service stages the matching package, and offered to the
+// window through the `app` bridge (docs/RELEASES-DESIGN.md R4b).
+const appIdentity = detectApp({
+  platform: process.platform,
+  packaged: app.isPackaged,
+  env: process.env,
+  execPath: process.execPath,
+  version: app.getVersion(),
+});
+
+// Whether an IPC call comes from the app's own page (the Router's origin, or
+// the dev server's): installing software is not for any other frame.
+function fromAppPage(event: Electron.IpcMainInvokeEvent): boolean {
+  const url = event.senderFrame?.url;
+  if (!url) return false;
+  try {
+    const origin = new URL(url).origin;
+    return origin === new URL(ROUTER_BASE_URL).origin || (!!DEV_SERVER_URL && origin === new URL(DEV_SERVER_URL).origin);
+  } catch {
+    return false;
+  }
+}
+
+let appInstalling = false;
+
+function registerAppUpdateHandlers(): void {
+  ipcMain.handle("app:info", (event) => (fromAppPage(event) ? appInfoDto(appIdentity) : null));
+
+  // Installs what the Update Service staged for this app. Nothing comes from
+  // the page: not a path, not a version. Asynchronous throughout; never on quit.
+  ipcMain.handle("app:install-staged", async (event): Promise<InstallOutcome> => {
+    if (!fromAppPage(event)) return { ok: false, reason: "failed", message: "Not allowed from this page." };
+    if (appInstalling) return { ok: false, reason: "failed", message: "An app update is already installing." };
+    appInstalling = true;
+    try {
+      return await installStagedApp(appIdentity, {
+        home: madsHome(),
+        deb: { run: runProcess, installedVersion: dpkgVersion },
+        mac: defaultMacDeps(join(madsHome(), "staged", "app-unpack")),
+        log: (m) => console.log(`mads: ${m}`),
+      });
+    } finally {
+      appInstalling = false;
+    }
+  });
+
+  // Quit (which stops the services first, as always) and start the app again.
+  // An AppImage must be started from its own file: process.execPath is a
+  // mount that is gone once this instance exits.
+  ipcMain.handle("app:relaunch", (event) => {
+    if (!fromAppPage(event)) return;
+    if (appIdentity.kind === "appimage" && appIdentity.path) {
+      app.relaunch({ execPath: appIdentity.path, args: process.argv.slice(1) });
+    } else {
+      app.relaunch();
+    }
+    app.quit();
+  });
+}
 let servicesStopping = false;
 
 async function startServices(): Promise<void> {
   if (!app.isPackaged || process.env.MADS_APP_NO_SERVICES === "1") return;
   try {
     const servicesDir = join(process.resourcesPath, "services");
-    servicesUp = await bootstrapServices(servicesDir, process.env, (m) => console.log(`mads: ${m}`));
+    servicesUp = await bootstrapServices(servicesDir, process.env, (m) => console.log(`mads: ${m}`), appEnvVars(appIdentity));
     ROUTER_BASE_URL = servicesUp.url;
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e);
@@ -422,6 +493,7 @@ app.whenReady().then(async () => {
   }
   started = true;
   registerAppHandlers();
+  registerAppUpdateHandlers();
   loadToken();
   followTokenRotation();
   injectRouterBearer();

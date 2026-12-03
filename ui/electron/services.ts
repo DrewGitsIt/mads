@@ -360,10 +360,14 @@ export async function bootstrapServices(
   servicesDir: string,
   env: NodeJS.ProcessEnv = process.env,
   log: (msg: string) => void = () => {},
+  /** What the shell tells `mads up` about itself (appUpdate.appEnvVars); never reaches an agent. */
+  shellEnv: NodeJS.ProcessEnv = {},
 ): Promise<UpHandle> {
   // The bundled mads runs from the app, so it too gets the cleaned
-  // environment; the app's own libraries are not for it either.
-  env = cleanChildEnv(env, dirname(servicesDir));
+  // environment; the app's own libraries are not for it either. The shell's
+  // identity is added after the cleaning (cleanChildEnv drops APPIMAGE, which
+  // is where it came from), and `mads up` keeps it out of its services' own.
+  env = { ...cleanChildEnv(env, dirname(servicesDir)), ...shellEnv };
   const decision = await installBundled(servicesDir, env);
   log(`services: ${decision.why}${decision.switchToBundled ? "; switched" : ""}`);
   return startUp(madsHome(env), env, { log });
