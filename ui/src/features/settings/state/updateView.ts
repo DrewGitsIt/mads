@@ -129,7 +129,9 @@ export function describeUpdate({ status, check, checking, restarting }: UpdateVi
     });
   }
   if (sw?.phase === "done" && sw.to === status.current_version) {
-    return view({ tone: "ok", text: `Updated to ${showVersion(sw.to)}.`, actions: [] });
+    // Peers that didn't answer the hello after the switch warn, never block (decision 24).
+    const warn = sw.warnings?.length ? ` ${sw.warnings.map((w) => `${w}.`).join(" ")}` : "";
+    return view({ tone: warn ? "warn" : "ok", text: `Updated to ${showVersion(sw.to)}.${warn}`, actions: [] });
   }
   if (checking) return view({ tone: "muted", text: "Checking for updates…", actions: [] });
   if (!latest) return view({ tone: "muted", text: "Check to see if a newer release is available.", actions: [] });

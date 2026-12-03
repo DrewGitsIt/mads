@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -149,7 +150,7 @@ func sameSwitch(a, b *upctl.SwitchState) bool {
 	if (a.Busy == nil) != (b.Busy == nil) || (a.Busy != nil && *a.Busy != *b.Busy) {
 		return false
 	}
-	return a.Phase == b.Phase && a.To == b.To && a.From == b.From && a.Mode == b.Mode && a.Detail == b.Detail
+	return slices.Equal(a.Warnings, b.Warnings) && a.Phase == b.Phase && a.To == b.To && a.From == b.From && a.Mode == b.Mode && a.Detail == b.Detail
 }
 
 // writeReadyState is the state file for a freshly ready `mads up`: it
@@ -175,6 +176,20 @@ func (u *upRun) writeReadyState() {
 		return
 	}
 	u.writeState()
+}
+
+// addWarnings puts the peer hellos' warnings on the switch this run
+// carries, so the About card can say them.
+func (u *upRun) addWarnings(w []string) {
+	for _, line := range w {
+		u.logf("%s", line)
+	}
+	if u.sw == nil || u.sw.Phase != upctl.PhaseDone {
+		return // a newer switch is under way; its state isn't ours to edit
+	}
+	sw := *u.sw
+	sw.Warnings = append(slices.Clone(sw.Warnings), w...)
+	u.setSwitch(&sw)
 }
 
 func priorMode(p *upctl.State) string {
@@ -221,6 +236,8 @@ func (u *upRun) supervise(ctx context.Context) error {
 			if d, ok := u.restartUpdate(); !ok {
 				retry = time.After(d)
 			}
+		case w := <-u.warnings:
+			u.addWarnings(w)
 		case <-tick:
 			if err := u.pollRequest(ctx); err != nil {
 				return err
@@ -346,6 +363,10 @@ func (u *upRun) doSwitch(ctx context.Context, req upctl.Request) error {
 		return fail("%s", detail)
 	}
 
+	// What the mesh looks like now, before it is stopped: the new version
+	// is held to it (up_meshhealth.go).
+	meshBefore := snapshotMesh(ctx, http.DefaultClient, u.routerAddr, u.token)
+
 	u.shutdown()
 	// Whatever we reused is still running: stop it the way --restart does.
 	if err := u.restart(); err != nil {
@@ -372,7 +393,7 @@ func (u *upRun) doSwitch(ctx context.Context, req upctl.Request) error {
 
 	newMads := filepath.Join(u.store.Dir(to), "bin", "mads")
 	u.logf("starting %s", newMads)
-	execErr := syscall.Exec(newMads, os.Args, append(os.Environ(), envSwitchedFrom+"="+u.name))
+	execErr := syscall.Exec(newMads, os.Args, append(os.Environ(), envSwitchedFrom+"="+u.name, meshBeforeEnv(meshBefore)))
 	// Exec only returns on failure. Put current back and carry on as before.
 	_ = u.store.Switch(u.name)
 	return bringBack("could not run %s: %v", newMads, execErr)

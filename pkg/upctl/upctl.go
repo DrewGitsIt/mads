@@ -56,13 +56,16 @@ func (b Busy) Idle() bool { return b.Turns == 0 && b.PipelineTasks == 0 }
 
 // SwitchState is the latest switch `mads up` worked on.
 type SwitchState struct {
-	Phase  string    `json:"phase"`
-	To     string    `json:"to"`
-	From   string    `json:"from,omitempty"`
-	Mode   string    `json:"mode,omitempty"`
-	Busy   *Busy     `json:"busy,omitempty"` // while waiting_idle
-	Detail string    `json:"detail,omitempty"`
-	At     time.Time `json:"at"`
+	Phase  string `json:"phase"`
+	To     string `json:"to"`
+	From   string `json:"from,omitempty"`
+	Mode   string `json:"mode,omitempty"`
+	Busy   *Busy  `json:"busy,omitempty"` // while waiting_idle
+	Detail string `json:"detail,omitempty"`
+	// Warnings are things that didn't stop the switch but are worth saying,
+	// e.g. a peer that did not answer a hello once the new services were up.
+	Warnings []string  `json:"warnings,omitempty"`
+	At       time.Time `json:"at"`
 }
 
 // State is written by the running `mads up` when its services are ready,

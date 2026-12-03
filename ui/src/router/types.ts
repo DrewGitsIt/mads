@@ -2374,6 +2374,8 @@ export interface UpdateSwitchState {
   mode?: UpdateMode;
   busy?: UpdateBusy;
   detail?: string;
+  /** Peers that didn't answer a hello once the new services were up (a warning, never a rollback). */
+  warnings?: string[];
   at: string;
 }
 

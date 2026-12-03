@@ -236,6 +236,11 @@ type upRun struct {
 	lastIdle     time.Time
 	dataLogSize  int64 // the Data Service log's size when we started
 
+	// The mesh as the previous version left it, after a switch
+	// (up_meshhealth.go), and where the peer hellos' warnings arrive.
+	meshBefore meshSnapshot
+	warnings   chan []string
+
 	updateFails int // consecutive quick deaths of the Update Service (its restart backoff)
 }
 
@@ -300,6 +305,8 @@ func cmdUp(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	// Ours alone: the services we start must not inherit them.
 	_ = os.Unsetenv(envSwitchedFrom)
 	_ = os.Unsetenv(envRolledBack)
+	u.meshBefore = readMeshBefore()
+	u.warnings = make(chan []string, 1)
 	u.prior, _ = upctl.ReadState(home)
 	u.supervisor = !otherSupervisor(u.prior)
 	if fi, err := os.Stat(filepath.Join(logDir, "mads-data.log")); err == nil {
@@ -361,10 +368,29 @@ func (u *upRun) run(ctx context.Context) error {
 	if _, ok := u.health(u.routerAddr); !ok {
 		return fmt.Errorf("up: the Router on %s stopped answering", u.routerAddr)
 	}
+	// After a switch, the local Mesh Service must answer if it did before:
+	// failing that, this version rolls back like any service that didn't
+	// come up (decision 24).
+	if u.switchedFrom != "" && u.meshBefore.Answering {
+		if err := requireLocalMesh(ctx, http.DefaultClient, u.routerAddr, u.token, upMeshAnswerWait); err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+	}
 	u.ready = true
 	// The state first: whoever sees the ready line may read it at once.
 	u.writeReadyState()
 	_, _ = fmt.Fprintf(u.stdout, "mads up: ready http://%s\n", u.routerAddr)
+	if u.switchedFrom != "" && len(u.meshBefore.Peers) > 0 {
+		// Not waited for: the window is on its way back up meanwhile.
+		go func() {
+			if w := helloPeers(ctx, http.DefaultClient, u.routerAddr, u.token, u.meshBefore.Peers, upPeerHelloWait); len(w) > 0 {
+				u.warnings <- w
+			}
+		}()
+	}
 	return u.supervise(ctx)
 }
 

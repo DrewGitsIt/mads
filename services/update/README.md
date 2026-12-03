@@ -22,6 +22,12 @@ It owns:
   (`pkg/upctl`: switch to this version, now or when idle); `DELETE /update/apply`
   withdraws it. It also reports the switch's progress and `mads up`'s state in
   `GET /update/status`.
+- **The newest known release** (docs/RELEASES-DESIGN.md decision 24): each check whose
+  manifest verified is kept in `$MADS_HOME/run/update-check.json` (0600) and loaded at
+  start; a failed check never replaces it, and a different manifest URL ignores it.
+  `GET /update/status` reports it as `newest_known`, and `GET /update/behind?v=<version>…`
+  says which of those versions are clean releases older than it (the Paired devices view's
+  "Update available"). Only this service orders versions; local, no network.
 
 It does **not**:
 - Make the switch. That is `mads up` (`cmd/mads/up_switch.go`): it reads the

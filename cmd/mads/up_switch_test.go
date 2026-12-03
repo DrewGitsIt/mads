@@ -311,12 +311,19 @@ func TestUpSwitch(t *testing.T) {
 }
 
 // TestUpRollback: a version whose Data Service dies at start is rolled
-// back, and not retried unless asked to "now".
+// back, and not retried unless asked to "now". The Mesh Service counts the
+// same (decision 24): a version that can't bring it up is no update.
 func TestUpRollback(t *testing.T) {
+	for _, svc := range []string{"data", "mesh"} {
+		t.Run(svc, func(t *testing.T) { testUpRollback(t, svc) })
+	}
+}
+
+func testUpRollback(t *testing.T, svc string) {
 	home, env, dataAddr, _ := switchEnv(t)
 	buildInstall(t, home, "v0.0.1-a")
 	bad := installVersion(t, home, "v0.0.2-b", false, func(dist string) {
-		bin := filepath.Join(dist, "bin", "data")
+		bin := filepath.Join(dist, "bin", svc)
 		_ = os.Remove(bin)
 		if err := os.WriteFile(bin, []byte("#!/bin/sh\necho boom >&2\nexit 1\n"), 0o755); err != nil {
 			t.Fatal(err)
@@ -337,7 +344,7 @@ func TestUpRollback(t *testing.T) {
 		t.Errorf("current = %s, want %s", cur.Name, a.Name)
 	}
 	if s.PID != pid || s.Version != "v0.0.1-a" || s.Switch.To != bad || s.Switch.From != a.Name ||
-		!strings.Contains(s.Switch.Detail, "did not come up") || !strings.Contains(s.Switch.Detail, "database backed up to") {
+		!strings.Contains(s.Switch.Detail, "did not come up") || !strings.Contains(s.Switch.Detail, svc) || !strings.Contains(s.Switch.Detail, "database backed up to") {
 		t.Errorf("rolled back state: %+v %+v", s, s.Switch)
 	}
 	if v := healthVersion(t, dataAddr, home); v != "v0.0.1-a" {

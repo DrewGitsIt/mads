@@ -110,6 +110,15 @@ describe("describeUpdate", () => {
     expect(view({ status: s })).toMatchObject({ tone: "ok", text: "Updated to v0.5.0." });
   });
 
+  it("done: peers that didn't answer after the switch are a warning, not an error", () => {
+    const warnings = ["nas did not answer a hello after the switch (unreachable)", "mac did not answer a hello after the switch (no answer in time)"];
+    const s = status({ current_version: "v0.5.0", supervisor: { present: true, switch: { phase: "done", to: "v0.5.0", from: "v0.4.0", at: "", warnings } } });
+    expect(view({ status: s })).toMatchObject({
+      tone: "warn",
+      text: "Updated to v0.5.0. nas did not answer a hello after the switch (unreachable). mac did not answer a hello after the switch (no answer in time).",
+    });
+  });
+
   it("an old done doesn't mask a newer update", () => {
     const s = status({ current_version: "v0.5.0", supervisor: { present: true, switch: { phase: "done", to: "v0.5.0", at: "" } } });
     const v = view({ status: s, check: { ...checkNewer, latest_version: "v0.6.0" } });
