@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { router } from "../../../router/client";
+import { selfHarnessApi, type HarnessApi } from "../../../router/harnessPeers";
 import type { HarnessInventory, HarnessLatest, HarnessUpdateAction, HarnessUpdateJob } from "../../../router/types";
 
 export interface UseHarnesses {
@@ -24,7 +25,7 @@ export interface UseHarnesses {
  * for the newest released versions in the background (decision 7: opening
  * Settings may check; installing never happens without a click).
  */
-export function useHarnesses(): UseHarnesses {
+export function useHarnesses(api: HarnessApi = selfHarnessApi): UseHarnesses {
   const [inventory, setInventory] = useState<HarnessInventory>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -49,7 +50,7 @@ export function useHarnesses(): UseHarnesses {
 
   useEffect(() => {
     mounted.current = true;
-    run(() => router.getHarnesses(), true);
+    run(() => api.getHarnesses(), true);
     // The background check: never blocks the card, and a failure just
     // leaves "update available" unknown.
     router
@@ -59,23 +60,24 @@ export function useHarnesses(): UseHarnesses {
     return () => {
       mounted.current = false;
     };
-  }, [run]);
+    // A new source (another device's chip) is a fresh card.
+  }, [run, api]);
 
   // Long-polls the update action: the Router answers when it changes (or
   // after its long-poll window), so no timer is needed between reads.
   const follow = useCallback(
     (id: string, action: HarnessUpdateAction) => {
-      router
+      api
         .getHarnessUpdate(id, action.id, action.version)
         .then((next) => {
           if (!mounted.current) return;
           setUpdates((u) => ({ ...u, [id]: next.job }));
-          if (next.ended) run(() => router.getHarnesses());
+          if (next.ended) run(() => api.getHarnesses());
           else follow(id, next);
         })
         .catch((e: unknown) => mounted.current && setError(e instanceof Error ? e.message : String(e)));
     },
-    [run],
+    [run, api],
   );
 
   return {
@@ -85,12 +87,12 @@ export function useHarnesses(): UseHarnesses {
     error,
     latest,
     updates,
-    rescan: () => run(() => router.rescanHarnesses()),
-    pin: (id, path) => run(() => router.pinHarness(id, path)),
-    clearPin: (id) => run(() => router.clearHarnessPin(id)),
+    rescan: () => run(() => api.rescanHarnesses()),
+    pin: (id, path) => run(() => api.pinHarness(id, path)),
+    clearPin: (id) => run(() => api.clearHarnessPin(id)),
     update: (id) => {
       setError(undefined);
-      router
+      api
         .startHarnessUpdate(id)
         .then((action) => {
           if (!mounted.current) return;

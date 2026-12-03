@@ -575,3 +575,51 @@ key is the harness id; the level is **admin**.
   Installed agents card uses the new long-poll. A remote view (a peer's
   inventory and an Update button relayed through `/peers/<host>/…`) is the
   next UI step, if wanted.
+
+## Increment 5: agents on all my devices (built 2026-12-03)
+
+The screens for increment 4, per `docs/mockups/remote-agents-v2.html`
+(Drew approved v2). Drew's use: "make sure the agents are updated on all
+of my machines when I want them to be."
+
+- **Device chips on Installed agents**, not a dropdown: **All devices**,
+  This device, then each paired device that hosts sessions and lets this
+  one control or administer it (`allDevices.gridDevices`). A chip's badge
+  counts what this device may update there. No paired devices means no
+  chips: the card is this device's, as before (the first-run wizard).
+- **All devices is the default.** A grid of agents × devices:
+  - each cell is the version that device runs, judged against the newest
+    release from this device's own check (decision: one check for every
+    device);
+  - "Update N" per agent and "Update all (N)" count only what this device
+    may update: behind, on a device it administers, with an update command
+    for that copy's install channel;
+  - view-only devices, copies that update themselves, and offline devices
+    (last-known inventory from `localStorage`) are shown, never counted;
+  - a device whose mads has no harness routes (404) says so in its column
+    header.
+- **Confirm, then run.** The dialog lists every update (from → to, the
+  exact command, a checkbox each) and the running sessions they reach.
+  Each item runs on its own device, all at once. Cells change in place
+  (running → ✓ / ✗ with the error) and a summary line counts the results.
+- **One device:** a chip opens the existing card for that device through
+  `/peers/<device>/harnesses` (`router/harnessPeers.ts`). On a view-only
+  device it is read-only.
+- **The host names who asked** (Drew: use the paired device's name):
+  - the device activity log words `harness.*` milestones ("spark updated
+    goose 1.45.0 → 1.61.1");
+  - the host's own card tags "updated by spark" while that version runs;
+  - a running session's banner reads "goose was updated to 1.61.1 by
+    spark".
+- **Test hook:** `MADS_HARNESS_LATEST_URL` points latest-version checks at
+  a stand-in registry, and works even in hermetic runs.
+- **Tests:**
+  - vitest: the grid model, the card across devices (chips, counts,
+    confirm, run, untick, view-only, older mads), the activity wording,
+    the drift banner's name.
+  - e2e (`mesh-mode.spec.ts`): a real peer Router behind the stand-in Mesh
+    Service, with admin granted; Update all runs the peer's `codex update`
+    stand-in, the cell reads 0.173.0 ✓, and the peer's log records
+    `harness.update_requested` / `_done` under `device:laptop`.
+  - The mesh-network tests allow the 404 their stand-in devices give for
+    `/harnesses`.

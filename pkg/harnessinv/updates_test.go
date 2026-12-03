@@ -269,3 +269,15 @@ func TestCancelUpdateStopsItAndNotifies(t *testing.T) {
 		t.Error("CancelUpdate after the end found something running")
 	}
 }
+
+func TestLatestURLOverrideWorksInHermeticRuns(t *testing.T) {
+	var hits atomic.Int32
+	srv := latestServer(t, &hits, "0.173.0", nil)
+	t.Setenv(binlocate.EnvAgentBinDir, t.TempDir())
+	t.Setenv(EnvLatestURL, srv.URL)
+	e, _ := harnesscatalog.ByID("codex")
+	got := NewLatestChecker(LatestOptions{}).Check(context.Background(), []harnesscatalog.Harness{e}, true)
+	if got["codex"].Version != "0.173.0" {
+		t.Errorf("with %s set: %+v", EnvLatestURL, got)
+	}
+}

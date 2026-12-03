@@ -6,7 +6,7 @@ import type { Envelope } from "../../../router/types";
 import { harnessDrift, latestHarnessStart, type HarnessDrift } from "./harnessDrift";
 
 const PROVISIONING = ["session.provisioning"];
-const CHANGED = ["harness.changed"];
+const CHANGED = ["harness.changed", "harness.update_done"];
 
 /**
  * Whether the harness this session's agent runs has been updated, switched

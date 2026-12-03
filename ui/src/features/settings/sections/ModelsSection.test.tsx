@@ -1,9 +1,17 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FakeEventSource } from "../../../router/testFakeEventSource";
+import { resetDevicesForTests } from "../../../router/devices";
 import { ModelsSection } from "./ModelsSection";
 import { fixtureConfig } from "../../../router/fixtures";
 import type { BehaviorInfo, ProviderInfo } from "../../../router/types";
 import type { UseConfig } from "../state/useConfig";
+
+// The Installed agents card reads the live paired-devices list (All devices), which follows the event stream.
+beforeEach(() => {
+  vi.stubGlobal("EventSource", FakeEventSource);
+  resetDevicesForTests();
+});
 
 function makeConfig(overrides: Partial<UseConfig> = {}): UseConfig {
   return {

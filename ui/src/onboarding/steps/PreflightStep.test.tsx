@@ -1,7 +1,15 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FakeEventSource } from "../../router/testFakeEventSource";
+import { resetDevicesForTests } from "../../router/devices";
 import { PreflightStep } from "./PreflightStep";
 import { fixtureHarnessInventory, fixturePreflightChecks } from "../../router/fixtures";
+
+// The Installed agents card reads the live paired-devices list (All devices), which follows the event stream.
+beforeEach(() => {
+  vi.stubGlobal("EventSource", FakeEventSource);
+  resetDevicesForTests();
+});
 import type { PreflightCheck } from "../../router/types";
 
 /** A fresh Response per call: /preflight answers checks, /harnesses the fixture inventory. */

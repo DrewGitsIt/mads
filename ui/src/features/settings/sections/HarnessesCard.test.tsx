@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FakeEventSource } from "../../../router/testFakeEventSource";
+import { resetDevicesForTests } from "../../../router/devices";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HarnessesCard } from "./HarnessesCard";
 import { applyHarnessPins, fixtureHarnessInventory, fixtureHarnessLatest } from "../../../router/fixtures";
+
+// The Installed agents card reads the live paired-devices list (All devices), which follows the event stream.
+beforeEach(() => {
+  vi.stubGlobal("EventSource", FakeEventSource);
+  resetDevicesForTests();
+});
 import type { HarnessInventory } from "../../../router/types";
 
 type Call = { method: string; path: string; body?: unknown };

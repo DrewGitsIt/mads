@@ -1,0 +1,164 @@
+.root {
+  border-top: 1px solid var(--line-soft);
+}
+
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--fs-sm);
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+.grid {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.grid th {
+  text-align: left;
+  vertical-align: bottom;
+  padding: var(--space-2) var(--space-3);
+  font: 600 var(--fs-chip) var(--sans);
+  color: var(--text3);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+
+.grid td {
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--line-soft);
+  vertical-align: middle;
+}
+
+.grid th:first-child,
+.grid td:first-child {
+  padding-left: var(--space-4);
+}
+
+.grid th:last-child,
+.grid td:last-child {
+  padding-right: var(--space-4);
+}
+
+.action {
+  text-align: right;
+}
+
+.devLink {
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--text2);
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+
+.devLink:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.sub {
+  display: block;
+  font: 400 var(--fs-chip) var(--sans);
+  color: var(--text3);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.agent {
+  font: 500 var(--fs-body) var(--sans);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.cell {
+  font: var(--fs-sm) var(--mono);
+  white-space: nowrap;
+}
+
+.note {
+  display: block;
+  font: var(--fs-chip) var(--sans);
+  color: var(--text3);
+}
+
+.ok {
+  color: var(--ok-fg);
+}
+
+.warn {
+  color: var(--warn-fg);
+}
+
+.bad {
+  color: var(--bad-fg);
+}
+
+.info {
+  color: var(--info-fg);
+}
+
+.muted {
+  color: var(--text3);
+}
+
+.dim {
+  opacity: 0.5;
+}
+
+.foot {
+  padding: var(--space-2) var(--space-4) var(--space-3);
+  border-top: 1px solid var(--line-soft);
+  color: var(--text3);
+  font-size: var(--fs-sm);
+}
+
+.plan {
+  max-height: 16rem;
+  overflow: auto;
+  margin: var(--space-2) 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-sm);
+}
+
+.plan li {
+  padding: 6px 10px;
+  font-size: var(--fs-sm);
+}
+
+.plan li + li {
+  border-top: 1px solid var(--line-soft);
+}
+
+.plan label {
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.cmd {
+  display: block;
+  font: var(--fs-chip) var(--mono);
+  color: var(--text3);
+}
+
+.dlgLine {
+  display: block;
+}
+
+.dlgLine + .dlgLine {
+  margin-top: var(--space-2);
+}

@@ -283,3 +283,21 @@ describe("update available (docs/RELEASES-DESIGN.md R5)", () => {
     expect(versionNote(r, "computer")).toMatchObject({ text: "Different mads" });
   });
 });
+
+describe("harness actions in the activity log", () => {
+  const dev = "device:mac/ABCD-EFGH";
+  it("names the device and the agent", () => {
+    expect(text(env("harness.update_requested", { harness: "goose", command: "/u/goose update" }, dev))).toBe("mac asked to update goose (/u/goose update)");
+    expect(text(env("harness.update_done", { harness: "codex", from_version: "0.172.0", to_version: "0.173.0" }, dev))).toBe(
+      "mac updated Codex (ChatGPT) 0.172.0 → 0.173.0",
+    );
+    expect(text(env("harness.update_done", { harness: "goose", from_version: "1.45.0", to_version: "1.45.0" }, dev))).toBe("mac updated goose: still 1.45.0");
+    expect(text(env("harness.update_failed", { harness: "goose", error: "cancelled: This device's access here changed" }, dev))).toBe(
+      "mac couldn't update goose: cancelled: This device's access here changed",
+    );
+    expect(text(env("harness.pin_changed", { harness: "goose", path: "/usr/lib/goose/resources/bin/goose" }, dev))).toBe(
+      "mac chose which copy of goose runs: /usr/lib/goose/resources/bin/goose",
+    );
+    expect(activityLine(env("harness.update_failed", { harness: "goose" }, dev), [MAC]).chip).toEqual({ tone: "bad", label: "Agents" });
+  });
+});

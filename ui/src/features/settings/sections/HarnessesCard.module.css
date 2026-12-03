@@ -137,3 +137,42 @@
 .confirmLine + .confirmLine {
   margin-top: var(--space-2);
 }
+
+/* Device chips: All devices, This device, each paired device. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: var(--space-2) var(--space-4) var(--space-2);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: none;
+  color: var(--text2);
+  font: 500 var(--fs-sm) var(--sans);
+  cursor: pointer;
+}
+
+.chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.chipDim {
+  opacity: 0.55;
+}
+
+.chipCount {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn-fg);
+  font: 650 var(--fs-chip) var(--sans);
+}

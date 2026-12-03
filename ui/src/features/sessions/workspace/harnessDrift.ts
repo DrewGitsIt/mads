@@ -1,3 +1,4 @@
+import { deviceNameOf } from "../../settings/sections/harnesses/remoteUpdatedBy";
 import type { Envelope, HarnessChangedPayload, SessionProvisioningPayload } from "../../../router/types";
 
 /** What this session's agent started with: its latest provider_ready. */
@@ -15,6 +16,8 @@ export interface HarnessDrift {
   startedPath: string;
   nowVersion?: string;
   nowPath?: string;
+  /** The paired device that updated it, when one did (its harness.update_done). */
+  by?: string;
 }
 
 /**
@@ -52,6 +55,13 @@ export function harnessDrift(start: SessionHarnessStart | undefined, events: Env
   }
   if (!last) return undefined;
   const p = last.p;
+  // Who asked, when a paired device's update produced this change.
+  let by: string | undefined;
+  for (const env of events) {
+    if (env.type !== "harness.update_done" || env.seq <= start.seq) continue;
+    const u = env.payload as { harness?: string; to_version?: string } | undefined;
+    if (u?.harness === start.provider && u.to_version === p.version) by = deviceNameOf(env.actor) ?? by;
+  }
   if (p.change !== "removed" && p.path === start.path && (p.version ?? "") === (start.version ?? "")) return undefined;
   return {
     change: p.change,
@@ -59,6 +69,7 @@ export function harnessDrift(start: SessionHarnessStart | undefined, events: Env
     startedVersion: start.version,
     nowPath: p.path,
     nowVersion: p.version,
+    ...(by ? { by } : {}),
   };
 }
 
@@ -74,7 +85,10 @@ export function driftMessage(name: string, d: HarnessDrift): { title: string; de
   }
   const now = d.nowVersion ? `${name} ${d.nowVersion}` : d.nowPath;
   return {
-    title: d.change === "switched" ? `mads now runs ${now}` : `${name} was updated to ${d.nowVersion ?? "a new build"}`,
+    title:
+      d.change === "switched"
+        ? `mads now runs ${now}`
+        : `${name} was updated to ${d.nowVersion ?? "a new build"}${d.by ? ` by ${d.by}` : ""}`,
     description: `This session started on ${started} and keeps running it until the agent restarts.`,
     canRestart: true,
   };

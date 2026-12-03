@@ -78,4 +78,15 @@ describe("harness drift", () => {
     expect(removed.canRestart).toBe(false);
     expect(removed.title).toBe("goose was removed from this device");
   });
+
+  it("names the paired device whose update it was", () => {
+    const events = [
+      ready(10, "goose", "/a/goose", "1.45.0"),
+      { seq: 20, type: "harness.changed", payload: { adapter: "goose", change: "updated", path: "/a/goose", version: "1.61.1" } } as unknown as Envelope,
+      { seq: 21, type: "harness.update_done", actor: "device:spark/ABCD-EFGH", payload: { harness: "goose", from_version: "1.45.0", to_version: "1.61.1" } } as unknown as Envelope,
+    ];
+    const d = harnessDrift(latestHarnessStart(events), events);
+    expect(d?.by).toBe("spark");
+    expect(driftMessage("goose", d!).title).toBe("goose was updated to 1.61.1 by spark");
+  });
 });

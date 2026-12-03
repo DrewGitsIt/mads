@@ -1,12 +1,17 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "../../../components/Button/Button";
 import { ConfirmDialog } from "../../../components/ConfirmDialog/ConfirmDialog";
 import { router } from "../../../router/client";
-import type { Harness, HarnessCopy, HarnessUpdateJob } from "../../../router/types";
+import { getAllEvents } from "../../../router/eventPages";
+import type { Harness, HarnessCopy, HarnessUpdateJob, Session } from "../../../router/types";
 import { SettingRow, SettingTag, type SettingTagTone } from "../SettingRow";
 import { SettingsCard } from "../SettingsCard";
 import { StatusLine } from "../StatusLine";
 import { useHarnesses } from "../state/useHarnesses";
+import { compareVersions, SELF, updatePlan } from "./harnesses/allDevices";
+import { AllDevicesGrid } from "./harnesses/AllDevicesGrid";
+import { remoteUpdates } from "./harnesses/remoteUpdatedBy";
+import { apiFor, useAllDevices } from "./harnesses/useAllDevices";
 import styles from "./HarnessesCard.module.css";
 
 // Readable names for install channels and reported-copy roles
@@ -39,26 +44,14 @@ function copyOrigin(c: HarnessCopy): string {
   return c.channel ? (CHANNEL_LABELS[c.channel] ?? c.channel) : "";
 }
 
-/** Dotted numeric version order (1.10.0 > 1.9.2); anything after "-" or "+" is ignored. */
-export function compareVersions(a: string, b: string): number {
-  const parts = (v: string) =>
-    v
-      .split(/[-+]/)[0]
-      .split(".")
-      .map((n) => Number.parseInt(n, 10) || 0);
-  const pa = parts(a);
-  const pb = parts(b);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (d !== 0) return d < 0 ? -1 : 1;
-  }
-  return 0;
-}
+/** The All devices chip's key. */
+const ALL = "all";
 
 /** What a finished update job reads as. */
 function jobResult(job: HarnessUpdateJob): { tone: "ok" | "bad" | "muted"; text: string } {
   if (job.state === "failed") return { tone: "bad", text: `Update failed${job.error ? `: ${job.error}` : ""}` };
-  if (job.to_version && job.to_version !== job.from_version) return { tone: "ok", text: `Updated to v${job.to_version}` };
+  if (job.to_version && job.to_version !== job.from_version)
+    return { tone: "ok", text: `Updated to v${job.to_version}` };
   return { tone: "muted", text: `The update ran; still v${job.to_version ?? job.from_version ?? "?"}` };
 }
 
@@ -95,8 +88,31 @@ function status(h: Harness): { tone: SettingTagTone; text: string } {
  * copies, "N copies" opens them with a "Use this copy" per runnable one, a pin kept
  * on this device. Below, agents found that mads can't drive yet.
  */
-export function HarnessesCard() {
-  const { inventory, loading, busy, error, latest, updates, rescan, pin, clearPin, update } = useHarnesses();
+export interface DeviceHarnessesProps {
+  /** The device shown: "self", or a paired device's name. */
+  device?: string;
+  /** What that device lets this one do: control reads only. */
+  readOnly?: boolean;
+}
+
+/** One device's agents: this device's, or a paired device's through /peers/<device>. */
+export function DeviceHarnesses({ device = SELF, readOnly = false }: DeviceHarnessesProps) {
+  const api = useMemo(() => apiFor(device), [device]);
+  const { inventory, loading, busy, error, latest, updates, rescan, pin, clearPin, update } = useHarnesses(api);
+  const where = device === SELF ? "this device" : device;
+  // On this device: which paired device updated an agent here (its
+  // harness.update_done milestone), named on the row while that version runs.
+  const [updatedBy, setUpdatedBy] = useState<Map<string, { by: string; to?: string }>>(new Map());
+  useEffect(() => {
+    if (device !== SELF) return;
+    let live = true;
+    getAllEvents(router, { sessionId: "", types: ["harness.update_done"] })
+      .then((evs) => live && setUpdatedBy(remoteUpdates(evs)))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [device, inventory]);
   const [expanded, setExpanded] = useState<string>();
   // The update awaiting confirmation, with how many running sessions use it.
   const [confirming, setConfirming] = useState<{ h: Harness; version: string; sessions?: number }>();
@@ -104,9 +120,10 @@ export function HarnessesCard() {
   function askUpdate(h: Harness, version: string) {
     setConfirming({ h, version });
     router
-      .listSessions()
+      .listSessions({ scope: "all" })
       .then((all) => {
-        const n = all.filter((s) => s.provider === h.adapter && s.activity === "active").length;
+        const onDevice = (s: Session) => (device === SELF ? (s.host?.self ?? true) : s.host?.name === device);
+        const n = all.filter((s) => s.provider === h.adapter && s.activity === "active" && onDevice(s)).length;
         setConfirming((c) => (c && c.h.id === h.id ? { ...c, sessions: n } : c));
       })
       .catch(() => {});
@@ -121,11 +138,11 @@ export function HarnessesCard() {
   const detected = harnesses.filter((h) => !h.adapter && h.copies.length > 0);
 
   return (
-    <SettingsCard title="Installed agents" className={styles.card} id="harnesses-card">
+    <>
       <div className={styles.lede}>
         <span>
-          The agent CLIs mads found on this device, and the copy it runs: the one your terminal runs, unless you choose
-          another.
+          {`The agent CLIs mads found on ${where}, and the copy it runs: the one ${device === SELF ? "your" : "its"} terminal runs, unless you choose another.`}
+          {readOnly && ` ${device} lets this device view its agents, not change them.`}
         </span>
         <Button size="sm" variant="ghost" onClick={rescan} disabled={loading || busy} data-testid="harnesses-rescan">
           {busy ? "Scanning…" : "Rescan"}
@@ -142,7 +159,7 @@ export function HarnessesCard() {
         const running = job?.state === "running";
         const newest = latest[h.id]?.version;
         const behind = !!newest && !!chosen?.version && compareVersions(newest, chosen.version) > 0;
-        const canUpdate = behind && !!h.update?.argv?.length && !running;
+        const canUpdate = !readOnly && behind && !!h.update?.argv?.length && !running;
         const result = job && !running ? jobResult(job) : undefined;
         return (
           <div key={h.id} className={styles.harness} data-harness={h.id}>
@@ -157,6 +174,9 @@ export function HarnessesCard() {
                   <SettingTag tone={st.tone}>{st.text}</SettingTag>
                   {si && <SettingTag tone={si.tone}>{si.text}</SettingTag>}
                   {h.chosen_by === "pin" && <SettingTag tone="info">chosen</SettingTag>}
+                  {updatedBy.get(h.id)?.to === chosen?.version && updatedBy.get(h.id) && (
+                    <SettingTag tone="info">{`updated by ${updatedBy.get(h.id)!.by}`}</SettingTag>
+                  )}
                   {running ? (
                     <SettingTag tone="info">updating…</SettingTag>
                   ) : (
@@ -237,7 +257,7 @@ export function HarnessesCard() {
                     </div>
                     {c.chosen ? (
                       <SettingTag tone="ok">in use</SettingTag>
-                    ) : pinnable(c) ? (
+                    ) : !readOnly && pinnable(c) ? (
                       <Button size="sm" variant="secondary" disabled={busy} onClick={() => pin(h.id, c.path)}>
                         Use this copy
                       </Button>
@@ -251,7 +271,7 @@ export function HarnessesCard() {
       })}
       {detected.length > 0 && (
         <div className={styles.detected} data-testid="harnesses-detected">
-          <div className={styles.detectedTitle}>Also on this device</div>
+          <div className={styles.detectedTitle}>{`Also on ${where}`}</div>
           <ul>
             {detected.map((h) => {
               const c = chosenCopy(h) ?? h.copies[0];
@@ -275,7 +295,8 @@ export function HarnessesCard() {
           confirming && (
             <>
               <span className={styles.confirmLine}>
-                mads runs <code>{confirming.h.update?.argv?.join(" ")}</code> on this device.
+                {device === SELF ? "mads runs" : `${device} runs`} <code>{confirming.h.update?.argv?.join(" ")}</code>{" "}
+                {device === SELF ? "on this device." : "now, and its activity log records that this device asked."}
               </span>
               {confirming.sessions !== undefined && confirming.sessions > 0 && (
                 <span className={styles.confirmLine}>
@@ -296,6 +317,54 @@ export function HarnessesCard() {
         <StatusLine tone="bad" testId="harnesses-error">
           {error}
         </StatusLine>
+      )}
+    </>
+  );
+}
+
+/**
+ * Settings › Agents & models › Installed agents. With paired devices that host
+ * sessions and let this one control or administer them, device chips choose
+ * All devices (the default: agents × devices, Update all) or one device's card
+ * (docs/mockups/remote-agents-v2.html). With none, it is this device's card.
+ */
+export function HarnessesCard() {
+  const all = useAllDevices();
+  const peers = all.devices.filter((d) => d.key !== SELF);
+  const [view, setView] = useState<string>(ALL);
+  const shown = peers.length === 0 ? SELF : view === ALL || all.devices.some((d) => d.key === view) ? view : ALL;
+  const counts = new Map<string, number>();
+  for (const p of updatePlan(all.devices, all.invs, all.latest))
+    counts.set(p.device.key, (counts.get(p.device.key) ?? 0) + 1);
+  const total = [...counts.values()].reduce((a, b) => a + b, 0);
+  const chip = (key: string, label: string, n: number, dim = false) => (
+    <button
+      key={key}
+      type="button"
+      className={[styles.chip, dim && styles.chipDim].filter(Boolean).join(" ")}
+      aria-pressed={shown === key}
+      onClick={() => setView(key)}
+      data-chip={key}
+    >
+      {label}
+      {n > 0 && !all.running && <span className={styles.chipCount}>{n}</span>}
+    </button>
+  );
+  const device = all.devices.find((d) => d.key === shown);
+  return (
+    <SettingsCard title="Installed agents" className={styles.card} id="harnesses-card">
+      {peers.length > 0 && (
+        <div className={styles.chips} role="group" aria-label="Devices">
+          {chip(ALL, "All devices", total)}
+          {all.devices.map((d) =>
+            chip(d.key, d.key === SELF ? "This device" : d.name, counts.get(d.key) ?? 0, !d.online),
+          )}
+        </div>
+      )}
+      {shown === ALL ? (
+        <AllDevicesGrid all={all} onOpenDevice={setView} />
+      ) : (
+        <DeviceHarnesses key={shown} device={shown} readOnly={device?.level === "control"} />
       )}
     </SettingsCard>
   );

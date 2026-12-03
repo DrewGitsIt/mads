@@ -80,6 +80,8 @@ type LatestOptions struct {
 	GitHubBase string // default https://api.github.com
 	TTL        time.Duration
 	Now        func() time.Time
+	// stub: the bases came from EnvLatestURL, so hermetic runs may check.
+	stub bool
 }
 
 // LatestChecker reads latest released versions from each harness's catalog
@@ -92,8 +94,22 @@ type LatestChecker struct {
 	cache map[string]Latest
 }
 
+// EnvLatestURL, when set, is where every latest-version check goes (npm and
+// GitHub shapes both answered there), and checks run even in hermetic runs:
+// an e2e stack's stand-in registry. Never set in production.
+const EnvLatestURL = "MADS_HARNESS_LATEST_URL"
+
 // NewLatestChecker returns a checker.
 func NewLatestChecker(opts LatestOptions) *LatestChecker {
+	if u := os.Getenv(EnvLatestURL); u != "" {
+		if opts.NPMBase == "" {
+			opts.NPMBase = u
+		}
+		if opts.GitHubBase == "" {
+			opts.GitHubBase = u
+		}
+		opts.stub = true
+	}
 	if opts.HTTP == nil {
 		opts.HTTP = &http.Client{Timeout: 10 * time.Second}
 	}
@@ -116,7 +132,7 @@ func NewLatestChecker(opts LatestOptions) *LatestChecker {
 // fetching (in parallel) those not cached within TTL, or all when force.
 func (l *LatestChecker) Check(ctx context.Context, entries []harnesscatalog.Harness, force bool) map[string]Latest {
 	out := map[string]Latest{}
-	hermetic := os.Getenv(binlocate.EnvAgentBinDir) != ""
+	hermetic := os.Getenv(binlocate.EnvAgentBinDir) != "" && !l.opts.stub
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	for _, e := range entries {
