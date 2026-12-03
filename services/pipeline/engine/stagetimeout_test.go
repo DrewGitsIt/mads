@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -13,7 +15,7 @@ import (
 const sleepTemplate = `name: sleeper
 stages:
   - name: build
-    command: sleep 5
+    command: sh -c 'touch started && sleep 5'
 `
 
 // A suspended machine must not let a stage run for the wall-clock duration
@@ -41,8 +43,23 @@ func TestStageTimeoutUsesWallClock(t *testing.T) {
 	})
 
 	// Let the stage actually start, then jump the wall clock past the
-	// hour-long budget without ever letting real time catch up to it.
-	time.Sleep(100 * time.Millisecond)
+	// hour-long budget without ever letting real time catch up to it. The
+	// stage reads the clock for its start time before it launches the
+	// command, so the command's marker means that reading is taken; jumping
+	// the clock earlier (a fixed sleep guessed at it) would be before the
+	// start time was read, and the stage would be timed from the far side
+	// of the jump and left to run its whole sleep.
+	marker := filepath.Join(h.cwd, "started")
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the stage never started")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	clock.Advance(2 * time.Hour)
 
 	select {
