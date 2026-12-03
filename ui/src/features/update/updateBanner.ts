@@ -1,0 +1,119 @@
+import type { UpdateStatus } from "../../router/types";
+import { restartsWhenIdleText, showVersion, workingCount } from "../settings/state/updateView";
+
+/**
+ * What the app-wide update banner is told, as a small pure type. Today it is
+ * derived from GET /update/status plus what this window observed
+ * (fromUpdateStatus); decision 26's update.* events (requested, staged,
+ * waiting, switched, rolled_back) map onto the same states later. `by` is the
+ * device that asked for it, when the source knows (remote updates).
+ */
+export type UpdateBannerState =
+  | { kind: "none" }
+  | { kind: "pending"; version: string; working: number; supervised: boolean; by?: string }
+  | { kind: "restarting"; version: string; by?: string }
+  | { kind: "switched"; version: string; by?: string }
+  | { kind: "rolled_back"; version: string; reason?: string; by?: string }
+  | { kind: "confirmed"; version: string };
+
+export type UpdateBannerAction = "restart_now" | "later";
+
+export interface UpdateBannerView {
+  tone: "warn" | "bad" | "info" | "ok";
+  title: string;
+  description?: string;
+  actions: UpdateBannerAction[];
+  dismissible: boolean;
+}
+
+const stagedBy = (by?: string) => (by ? `Staged by ${by}.` : undefined);
+
+/** The banner's copy and buttons for a state; null for none. Every state is a test row. */
+export function describeUpdateBanner(state: UpdateBannerState): UpdateBannerView | null {
+  switch (state.kind) {
+    case "none":
+      return null;
+    case "pending": {
+      const v = showVersion(state.version);
+      if (!state.supervised) {
+        return {
+          tone: "warn",
+          title: `mads ${v} ready`,
+          description: [`Restart mads to finish (its services weren't started by mads up).`, stagedBy(state.by)].filter(Boolean).join(" "),
+          actions: ["later"],
+          dismissible: true,
+        };
+      }
+      return {
+        tone: "warn",
+        title: `mads ${v} ready — ${restartsWhenIdleText(state.working)}`,
+        description: stagedBy(state.by),
+        actions: ["restart_now", "later"],
+        dismissible: true,
+      };
+    }
+    case "restarting":
+      return {
+        tone: "info",
+        title: state.version ? `Updating mads to ${showVersion(state.version)}…` : "Updating mads…",
+        description: stagedBy(state.by),
+        actions: [],
+        dismissible: false,
+      };
+    case "switched":
+      return {
+        tone: "ok",
+        title: state.version ? `Updated to ${showVersion(state.version)} — reloading` : "Updated — reloading",
+        description: stagedBy(state.by),
+        actions: [],
+        dismissible: false,
+      };
+    case "rolled_back":
+      return {
+        tone: "bad",
+        title: `Update to ${showVersion(state.version)} failed and was rolled back${state.reason ? `: ${state.reason}` : ""}`,
+        description: stagedBy(state.by),
+        actions: [],
+        dismissible: true,
+      };
+    case "confirmed":
+      return { tone: "ok", title: `Updated to ${showVersion(state.version)}`, actions: [], dismissible: false };
+  }
+}
+
+/**
+ * The state the Router's own status implies. `restarting` is this window
+ * seeing the Router stop answering mid-switch; `sawInFlight` is whether this
+ * window has seen a switch pending or under way (a rollback from long ago, or
+ * from before the window opened, is the About card's to show, not a banner).
+ */
+export function fromUpdateStatus(
+  status: UpdateStatus | null,
+  ctx: { restarting: boolean; sawInFlight: boolean },
+): UpdateBannerState {
+  if (!status || !status.supervisor) return ctx.restarting ? { kind: "restarting", version: "" } : { kind: "none" };
+  const sw = status.supervisor.switch;
+  const pending = status.pending_request;
+  const version = pending?.name ?? sw?.to ?? status.stage.version ?? "";
+  if (ctx.restarting || sw?.phase === "switching" || (pending && pending.mode === "now" && status.supervisor.present)) {
+    return { kind: "restarting", version };
+  }
+  if (pending) {
+    return {
+      kind: "pending",
+      version,
+      working: workingCount(sw?.busy ?? status.busy),
+      supervised: status.supervisor.present,
+    };
+  }
+  if ((sw?.phase === "rolled_back" || sw?.phase === "failed") && ctx.sawInFlight) {
+    return { kind: "rolled_back", version: sw.to ?? "", reason: sw.detail || undefined };
+  }
+  return { kind: "none" };
+}
+
+/** Whether the status shows a switch pending or under way. */
+export function switchInFlight(status: UpdateStatus | null): boolean {
+  const phase = status?.supervisor?.switch?.phase;
+  return Boolean(status?.pending_request) || phase === "switching" || phase === "waiting_idle";
+}

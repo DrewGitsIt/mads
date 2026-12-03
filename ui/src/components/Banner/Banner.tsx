@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "../Button/Button";
 import styles from "./Banner.module.css";
 
-export type BannerTone = "warn" | "bad" | "info";
+export type BannerTone = "warn" | "bad" | "info" | "ok";
 
 export interface BannerProps {
   /** Whether the condition holds. The banner shows while it does, unless dismissed. */
@@ -11,6 +11,12 @@ export interface BannerProps {
   title: string;
   description?: string;
   action?: { label: string; onClick: () => void };
+  /** A second button beside `action` ("Restart now" / "Later"). */
+  secondaryAction?: { label: string; onClick: () => void };
+  /** False for a notice that clears itself; the dismiss button is hidden. Default true. */
+  dismissible?: boolean;
+  /** Called when the user dismisses it (the banner also hides itself). */
+  onDismiss?: () => void;
   /**
    * Shown for a moment, in the ok tone, when the condition clears by itself —
    * "Live updates resumed". Absent, the banner just goes.
@@ -41,6 +47,9 @@ export function Banner({
   title,
   description,
   action,
+  secondaryAction,
+  dismissible = true,
+  onDismiss,
   resolvedTitle,
   variant = "bar",
   className,
@@ -89,26 +98,40 @@ export function Banner({
   return (
     <div role={tone === "bad" ? "alert" : "status"} className={cls}>
       <span className={styles.icon} aria-hidden="true">
-        {tone === "bad" ? "✕" : tone === "info" ? "i" : "!"}
+        {tone === "bad" ? "✕" : tone === "info" ? "i" : tone === "ok" ? "✓" : "!"}
       </span>
       <div className={styles.message}>
         <span className={styles.title}>{title}</span>
         {description && <span className={styles.description}>{description}</span>}
       </div>
-      {action && (
-        <Button variant="ghost" size="sm" className={styles.action} onClick={action.onClick}>
-          {action.label}
-        </Button>
+      {(action || secondaryAction) && (
+        <div className={styles.action}>
+          {action && (
+            <Button variant="ghost" size="sm" onClick={action.onClick}>
+              {action.label}
+            </Button>
+          )}
+          {secondaryAction && (
+            <Button variant="ghost" size="sm" onClick={secondaryAction.onClick}>
+              {secondaryAction.label}
+            </Button>
+          )}
+        </div>
       )}
-      <button
-        type="button"
-        className={styles.x}
-        aria-label="Dismiss"
-        title="Hide until this happens again"
-        onClick={() => setDismissed(true)}
-      >
-        ✕
-      </button>
+      {dismissible && (
+        <button
+          type="button"
+          className={styles.x}
+          aria-label="Dismiss"
+          title="Hide until this happens again"
+          onClick={() => {
+            setDismissed(true);
+            onDismiss?.();
+          }}
+        >
+          ✕
+        </button>
+      )}
     </div>
   );
 }

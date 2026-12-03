@@ -39,6 +39,11 @@ export function workingCount(b: { turns: number; pipeline_tasks: number } | unde
   return b ? b.turns + b.pipeline_tasks : 0;
 }
 
+/** "restarts when idle (2 working)": the one wording for a pending switch, in the About card and the app banner. */
+export function restartsWhenIdleText(working: number): string {
+  return working > 0 ? `restarts when idle (${working} working)` : "restarts when idle";
+}
+
 /**
  * Settings → About's update state as copy and buttons. Pure, so every state
  * the update flow can reach is a test row. Order matters: what is happening
@@ -76,12 +81,7 @@ export function describeUpdate({ status, check, checking, restarting }: UpdateVi
   }
   if (pending) {
     const n = workingCount(sw?.busy ?? status.busy);
-    const text =
-      pending.mode === "now"
-        ? `Restarting to ${target}…`
-        : n > 0
-          ? `${target} restarts when idle (${n} working)`
-          : `${target} restarts when idle`;
+    const text = pending.mode === "now" ? `Restarting to ${target}…` : `${target} ${restartsWhenIdleText(n)}`;
     return view({ tone: "warn", text, actions: pending.mode === "now" ? [] : ["restart_now", "later"] });
   }
   if ((sw?.phase === "rolled_back" || sw?.phase === "failed") && status.stage.phase !== "downloading") {
@@ -141,8 +141,8 @@ export function describeUpdate({ status, check, checking, restarting }: UpdateVi
 export function needsPolling(status: UpdateStatus | null, restarting: boolean): boolean {
   if (restarting) return true;
   if (!status) return false;
-  const phase = status.supervisor.switch?.phase;
-  return status.stage.phase === "downloading" || status.pending_request !== null || phase === "switching" || phase === "waiting_idle";
+  const phase = status.supervisor?.switch?.phase;
+  return status.stage?.phase === "downloading" || Boolean(status.pending_request) || phase === "switching" || phase === "waiting_idle";
 }
 
 /**

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { useMeshLive } from "./router/mesh";
 import { Banner } from "./components/Banner/Banner";
+import { UpdateBanner } from "./features/update/UpdateBanner";
 import { ErrorBoundary } from "./components/ErrorBoundary/ErrorBoundary";
 import { ToastViewport } from "./components/Toast/Toast";
 import { IconRail, type IconRailItem } from "./components/IconRail/IconRail";
@@ -229,6 +230,7 @@ export function App() {
     <div className={styles.shell}>
       <IconRail items={railItems} activeId={activeId} onSelect={(id) => setActiveId(id)} />
       <div className={styles.main}>
+        <UpdateBanner />
         <Banner
           active={busHealth.state === "failing"}
           tone="warn"
