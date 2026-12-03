@@ -62,6 +62,15 @@ func TestReverseLevelFromHello(t *testing.T) {
 	if row.Remote == nil || row.Remote.Level != contracts.GrantControl || row.Remote.Platform != "linux" || row.Remote.AsOf == nil {
 		t.Fatalf("remote = %+v", row.Remote)
 	}
+	// Connecting the first time also records, from a goroutine of its own,
+	// which address answered (last_good). That is a different field, written
+	// once; wait for it so the row is settled before judging whether the
+	// unchanged answer below writes it again.
+	eventually(t, func() bool {
+		r, _ := h.data.Peer(context.Background(), "pop-os")
+		row = r
+		return r.LastGood != nil && r.Remote != nil && r.Remote.AsOf != nil
+	}, "pop-os's last good address on its row")
 	written := row.UpdatedAt
 	// Unchanged: nothing more is written, but the time it was read moves.
 	h.clk.Add(time.Minute)
