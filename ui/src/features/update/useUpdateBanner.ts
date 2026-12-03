@@ -207,6 +207,15 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
     return () => clearInterval(id);
   }, [polling, status, checkVersion]);
 
+  // Any status read (this hook's poll, About's, the indicator's) that comes
+  // from services of another version means the switch already happened. A
+  // fast switch fits between two polls without one failing, so "a poll
+  // failed, then answered" is not enough to notice it (rc.6 to rc.7 test).
+  const statusVersion = status?.current_version ?? "";
+  useEffect(() => {
+    if (statusVersion && bootVersion && statusVersion !== bootVersion) void checkVersion();
+  }, [statusVersion, checkVersion]);
+
   // The reload itself: after the banner delay, and not under someone's typing.
   useEffect(() => {
     if (!switched) return;

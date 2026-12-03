@@ -179,4 +179,22 @@ describe("useUpdateBanner", () => {
     );
     expect(result.current.state).toMatchObject({ kind: "pending", version: "v2" });
   });
+
+  it("a switch fast enough that no poll failed is noticed from the next status", async () => {
+    const { result } = await boot();
+    // No stream drop, no focus: only a status read from the new services.
+    routerVersion = "v2";
+    act(() => setUpdateStatus({ ...fixtureUpdateStatus, current_version: "v2" }));
+    await flush();
+    expect(result.current.state).toEqual({ kind: "switched", version: "v2" });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(RELOAD_DELAY_MS)));
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("a status at the version the window booted with changes nothing", async () => {
+    const { result } = await boot();
+    act(() => setUpdateStatus({ ...fixtureUpdateStatus, current_version: "v1" }));
+    await flush();
+    expect(result.current.state.kind).toBe("none");
+  });
 });
