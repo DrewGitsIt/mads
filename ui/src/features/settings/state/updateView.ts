@@ -100,7 +100,7 @@ export function describeUpdate({ status, check, checking, restarting }: UpdateVi
   if (stage.phase === "downloading") {
     return view({
       tone: "warn",
-      text: `Downloading ${showVersion(stage.version)}…`,
+      text: stage.part === "app" ? `Downloading the app for ${showVersion(stage.version)}…` : `Downloading ${showVersion(stage.version)}…`,
       progress: { done: stage.done, total: stage.total },
       actions: [],
     });

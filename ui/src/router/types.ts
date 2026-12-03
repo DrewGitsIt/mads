@@ -2317,6 +2317,8 @@ export interface DiagnoseResult {
 
 // mirrors pkg/buildinfo Info (services/router/internal/api/version.go)
 export interface VersionInfo {
+  /** The lowest Electron shell API these services work with (pkg/shellapi); absent from an older Router. */
+  shell_api?: number;
   /** "v0.4.0", "v0.4.0-3-g561a23b", "…-dirty" (active work), or "unstamped". */
   version: string;
   commit?: string;
@@ -2352,6 +2354,8 @@ export type UpdateStagePhase = "idle" | "downloading" | "staged" | "failed";
 
 export interface UpdateStage {
   phase: UpdateStagePhase;
+  /** While downloading: the services or the app package. */
+  part?: "services" | "app";
   version?: string;
   done: number;
   total: number;
@@ -2388,6 +2392,28 @@ export interface UpdateRequest {
   requested_at: string;
 }
 
+/** What the shell should do about the app package (services/update app.go). */
+export type UpdateAppAction = "" | "download" | "install" | "relaunch";
+
+/** GET /update/status's `app`; null without a shell (headless, or a dev run). */
+export interface UpdateAppStatus {
+  /** appimage, deb or mac (none never appears). */
+  kind: string;
+  current_version?: string;
+  /** The running shell's API, and what the release being staged requires. */
+  shell_api?: number;
+  shell_api_required?: number;
+  needs_newer_app?: boolean;
+  target_version?: string;
+  staged_version?: string;
+  staged_path?: string;
+  action: UpdateAppAction;
+  /** The app can't be updated from here (a failed download, or no package); detail says why. */
+  failed?: boolean;
+  detail?: string;
+  release_url?: string;
+}
+
 /** GET /update/status. */
 export interface UpdateStatus {
   current_version: string;
@@ -2397,6 +2423,8 @@ export interface UpdateStatus {
   supervisor: { present: boolean; version?: string; switch: UpdateSwitchState | null };
   pending_request: UpdateRequest | null;
   busy: UpdateBusy;
+  /** Absent from an older Update Service. */
+  app?: UpdateAppStatus | null;
 }
 
 /**

@@ -7,10 +7,19 @@ import { StatusLine } from "../StatusLine";
 import type { UseConfig } from "../state/useConfig";
 import { useUpdateCheck } from "../state/useUpdateCheck";
 import { describeUpdate } from "../state/updateView";
+import { useAppUpdate } from "../../update/useAppUpdate";
+import { appUpdateText, type AppUpdateAction } from "../../update/appUpdateView";
 import input from "../settingInput.module.css";
 import styles from "./AboutSection.module.css";
 
 export const DEFAULT_MANIFEST_URL = "https://github.com/DrewGitsIt/mads/releases/latest/download/manifest.json";
+
+const APP_ACTION_LABELS: Record<AppUpdateAction, string> = {
+  install_app: "Install app update",
+  relaunch: "Relaunch",
+  download_app: "Download app update",
+  release_page: "Open release page",
+};
 
 export interface AboutSectionProps {
   config: UseConfig;
@@ -27,6 +36,7 @@ export function AboutSection({ config }: AboutSectionProps) {
   const { currentVersion, status, result, checking, restarting, acting, error } = update;
   const view = describeUpdate({ status, check: result, checking, restarting });
   const has = (a: (typeof view.actions)[number]) => view.actions.includes(a);
+  const app = useAppUpdate(status);
 
   return (
     <div className={styles.panel}>
@@ -77,7 +87,23 @@ export function AboutSection({ config }: AboutSectionProps) {
               )}
             </div>
           )}
-          {view.appNotice && (
+          {app.view && (
+            <div className={styles.appUpdate} data-testid="app-update-state">
+              <StatusLine tone={app.view.tone === "info" ? "muted" : app.view.tone} testId="app-update-status">
+                {appUpdateText(app.view)}
+              </StatusLine>
+              {app.view.actions.length > 0 && (
+                <div className={styles.actions}>
+                  {app.view.actions.map((a) => (
+                    <Button key={a} variant={a === "release_page" ? "secondary" : "primary"} size="sm" onClick={() => app.act(a)}>
+                      {APP_ACTION_LABELS[a]}
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {view.appNotice && !app.view && (
             <p className={styles.appNotice}>
               A new mads app version is available.{" "}
               <a href={view.appNotice.url} target="_blank" rel="noreferrer">

@@ -43,3 +43,9 @@
   color: var(--text2);
   font: 400 var(--fs-body) / 1.5 var(--sans);
 }
+
+.appUpdate {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}

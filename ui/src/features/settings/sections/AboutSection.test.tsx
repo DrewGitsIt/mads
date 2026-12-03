@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AboutSection } from "./AboutSection";
 import { fixtureConfig, fixtureUpdateStatus, fixtureVersionInfo } from "../../../router/fixtures";
 import { setUpdateStatus } from "../state/updateStore";
+import { resetAppUpdateForTests } from "../../update/useAppUpdate";
 import type { UseConfig } from "../state/useConfig";
 import type { UpdateCheckResult, UpdateStatus } from "../../../router/types";
 
@@ -126,6 +127,30 @@ describe("AboutSection", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Later" }));
     await waitFor(() => expect(screen.getByText("v0.5.0 is ready.")).toBeTruthy());
+  });
+
+  it("in the app, a downloaded deb offers its install button; in a browser tab the release link stays", async () => {
+    const withApp: UpdateStatus = {
+      ...fixtureUpdateStatus,
+      stage: { phase: "staged", version: "v0.5.0", done: 0, total: 0 },
+      app: { kind: "deb", action: "install", staged_version: "v0.5.0", target_version: "v0.5.0" },
+    };
+    stubRouter({ check: newer, status: withApp });
+    const installStaged = vi.fn().mockResolvedValue({ ok: true, version: "v0.5.0" });
+    window.mads = {
+      app: { info: vi.fn().mockResolvedValue({ kind: "deb", version: "0.1.0", shellApi: 1, canInstall: true }), installStaged, relaunch: vi.fn() },
+    } as Window["mads"];
+    resetAppUpdateForTests();
+    try {
+      render(<AboutSection config={makeConfig()} />);
+      await waitFor(() => expect(screen.getByTestId("app-update-status").textContent).toMatch(/mads app v0\.5\.0 is ready to install\. Installing asks for your administrator password\./));
+      expect(screen.queryByRole("link", { name: /see the release/i })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Install app update" }));
+      await waitFor(() => expect(installStaged).toHaveBeenCalledTimes(1));
+    } finally {
+      delete window.mads;
+      resetAppUpdateForTests();
+    }
   });
 
   it("a dev build is explained, with no buttons", async () => {

@@ -1,5 +1,6 @@
 import type { UpdateStatus } from "../../router/types";
 import { restartsWhenIdleText, showVersion, workingCount } from "../settings/state/updateView";
+import { describeAppUpdate, type AppUpdateAction, type AppUpdateState } from "./appUpdateView";
 
 /**
  * What the app-wide update banner is told, as a small pure type. Today it is
@@ -14,9 +15,11 @@ export type UpdateBannerState =
   | { kind: "restarting"; version: string; by?: string }
   | { kind: "switched"; version: string; by?: string }
   | { kind: "rolled_back"; version: string; reason?: string; by?: string }
-  | { kind: "confirmed"; version: string };
+  | { kind: "confirmed"; version: string }
+  /** The Electron app's own update (appUpdateView.ts): ready, installing, relaunch, failed, or needed. */
+  | { kind: "app"; app: AppUpdateState };
 
-export type UpdateBannerAction = "restart_now" | "later";
+export type UpdateBannerAction = "restart_now" | "later" | AppUpdateAction;
 
 export interface UpdateBannerView {
   tone: "warn" | "bad" | "info" | "ok";
@@ -78,7 +81,31 @@ export function describeUpdateBanner(state: UpdateBannerState): UpdateBannerView
       };
     case "confirmed":
       return { tone: "ok", title: `Updated to ${showVersion(state.version)}`, actions: [], dismissible: false };
+    case "app": {
+      const v = describeAppUpdate(state.app);
+      if (!v || !v.banner) return null;
+      return {
+        tone: v.tone,
+        title: v.title,
+        description: v.description,
+        actions: v.actions,
+        // An app the services can't work without stays until it is dealt with.
+        dismissible: state.app.kind !== "needs_newer" && state.app.kind !== "installing" && state.app.kind !== "relaunching",
+      };
+    }
   }
+}
+
+/**
+ * What the banner shows: a services switch (pending, restarting, switched,
+ * rolled back, confirmed) outranks the app's own update, which shows once
+ * the services are settled, and always when the services can't work without it.
+ */
+export function withAppUpdate(state: UpdateBannerState, app: AppUpdateState): UpdateBannerState {
+  if (app.kind === "none") return state;
+  if (app.kind === "needs_newer" && state.kind !== "restarting" && state.kind !== "switched") return { kind: "app", app };
+  if (state.kind === "none" || state.kind === "confirmed") return describeAppUpdate(app)?.banner ? { kind: "app", app } : state;
+  return state;
 }
 
 /**

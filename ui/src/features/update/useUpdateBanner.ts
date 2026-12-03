@@ -5,7 +5,8 @@ import { setUpdateStatus, useUpdateStatusSnapshot } from "../settings/state/upda
 import { needsPolling } from "../settings/state/updateView";
 import { UPDATE_POLL_MS } from "../settings/state/useUpdateCheck";
 import { isEditingText, reloadReason, reloadWaitMs, servicesChanged, type ReloadReason } from "./reloadPolicy";
-import { fromUpdateStatus, switchInFlight, type UpdateBannerAction, type UpdateBannerState } from "./updateBanner";
+import { useAppUpdate } from "./useAppUpdate";
+import { fromUpdateStatus, switchInFlight, withAppUpdate, type UpdateBannerAction, type UpdateBannerState } from "./updateBanner";
 
 /** Set just before an update reload, read once after it: the "Updated to vX" confirmation. */
 export const UPDATED_FLAG_KEY = "mads.updatedTo";
@@ -208,16 +209,23 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
     return () => window.clearTimeout(timer);
   }, [switched]);
 
-  const act = useCallback((a: UpdateBannerAction) => {
-    const run = a === "restart_now" ? router.applyUpdate("now") : router.cancelUpdate();
-    run.then((s) => s?.stage && setUpdateStatus(s)).catch(() => {});
-  }, []);
+  const appUpdate = useAppUpdate(status);
+  const appAct = appUpdate.act;
+  const act = useCallback(
+    (a: UpdateBannerAction) => {
+      if (a !== "restart_now" && a !== "later") return appAct(a);
+      const run = a === "restart_now" ? router.applyUpdate("now") : router.cancelUpdate();
+      run.then((s) => s?.stage && setUpdateStatus(s)).catch(() => {});
+    },
+    [appAct],
+  );
 
   let state: UpdateBannerState;
   if (switched) state = { kind: "switched", version: switched.version };
   else {
     state = fromUpdateStatus(status, { restarting, sawInFlight: sawInFlight.current });
     if (state.kind === "none" && confirmed) state = { kind: "confirmed", version: confirmed };
+    state = withAppUpdate(state, appUpdate.state);
   }
   return { state, act };
 }

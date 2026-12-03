@@ -1,0 +1,41 @@
+/**
+ * Renderer-side accessor for the Electron shell's own identity and the two
+ * things a window may ask of it for an app update (ui/electron/appUpdate.ts,
+ * docs/RELEASES-DESIGN.md R4b). Mirrors the preload's `app` namespace;
+ * undefined outside Electron (a plain browser tab, vitest), where the app
+ * can't be updated from the page and nothing about it is shown.
+ */
+export interface AppInfo {
+  kind: "appimage" | "deb" | "mac" | "none";
+  /** The app's own version (Electron's), e.g. 0.1.0-rc.3. */
+  version: string;
+  /** The shell API this shell implements (ui/electron/shellApi.ts). */
+  shellApi: number;
+  canInstall: boolean;
+}
+
+export type AppInstallFailure =
+  | "nothing_staged"
+  | "unsupported"
+  | "damaged"
+  | "not_writable"
+  | "no_helper"
+  | "no_agent"
+  | "cancelled"
+  | "unverified"
+  | "failed";
+
+export type AppInstallOutcome = { ok: true; version: string } | { ok: false; reason: AppInstallFailure; message: string };
+
+export interface AppBridge {
+  /** null when the calling page isn't the app's own. */
+  info(): Promise<AppInfo | null>;
+  /** Installs what the Update Service staged for this app; takes no arguments. */
+  installStaged(): Promise<AppInstallOutcome>;
+  /** Quits (stopping the services) and starts the app again. */
+  relaunch(): Promise<void>;
+}
+
+export function getAppBridge(): AppBridge | undefined {
+  return typeof window !== "undefined" ? window.mads?.app : undefined;
+}

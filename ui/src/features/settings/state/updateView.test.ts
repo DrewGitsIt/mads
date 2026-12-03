@@ -57,6 +57,11 @@ describe("describeUpdate", () => {
     expect(v).toMatchObject({ text: "Downloading v0.5.0…", progress: { done: 5, total: 20 }, actions: [] });
   });
 
+  it("the app package's download says so", () => {
+    const v = view({ check: checkNewer, status: status({ stage: { phase: "downloading", part: "app", version: "v0.5.0", done: 5, total: 20 } }) });
+    expect(v).toMatchObject({ text: "Downloading the app for v0.5.0…", progress: { done: 5, total: 20 } });
+  });
+
   it("a failed download names the reason and offers a retry", () => {
     const v = view({ check: checkNewer, status: status({ stage: { phase: "failed", version: "v0.5.0", done: 0, total: 0, detail: "sha256 mismatch" } }) });
     expect(v).toMatchObject({ tone: "bad", text: "Download failed: sha256 mismatch", actions: ["download"] });

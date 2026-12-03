@@ -1,3 +1,5 @@
+import type { AppBridge } from "../../platform/appBridge";
+
 /**
  * Renderer-side contract for a PTY transport. `TerminalView` and everything
  * under ui/src/conversation/ talk only to this interface — never to
@@ -158,6 +160,8 @@ declare global {
        * 401 screen (docs/LOCAL-FRONT-DOOR-DESIGN.md H7) — never the token.
        */
       auth?: { tokenPath(): Promise<{ path: string; problem?: string }> };
+      /** The shell's identity and app-update actions (ui/src/platform/appBridge.ts). */
+      app?: AppBridge;
     };
   }
 }

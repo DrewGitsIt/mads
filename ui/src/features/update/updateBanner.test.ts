@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { fixtureUpdateStatus } from "../../router/fixtures";
 import type { UpdateStatus } from "../../router/types";
-import { describeUpdateBanner, fromUpdateStatus, type UpdateBannerState } from "./updateBanner";
+import { describeUpdateBanner, fromUpdateStatus, withAppUpdate, type UpdateBannerState } from "./updateBanner";
+import type { AppUpdateState } from "./appUpdateView";
 
 describe("describeUpdateBanner", () => {
   const rows: [string, UpdateBannerState, { tone: string; title: string; description?: string; actions: string[]; dismissible: boolean } | null][] = [
@@ -59,5 +60,40 @@ describe("fromUpdateStatus", () => {
     const s = withStatus({ sw: { phase: "rolled_back", to: "v0.5.0", at: "", detail: "unhealthy" } });
     expect(fromUpdateStatus(s, ctx)).toEqual({ kind: "none" });
     expect(fromUpdateStatus(s, { ...ctx, sawInFlight: true })).toEqual({ kind: "rolled_back", version: "v0.5.0", reason: "unhealthy" });
+  });
+});
+
+describe("app states in the banner", () => {
+  const ready: AppUpdateState = { kind: "ready", version: "v0.2.0", mode: "button", platform: "deb" };
+  const auto: AppUpdateState = { kind: "ready", version: "v0.2.0", mode: "auto", platform: "appimage" };
+  const relaunch: AppUpdateState = { kind: "relaunch", version: "v0.2.0" };
+  const needed: AppUpdateState = { kind: "needs_newer", step: "install", version: "v0.2.0", mode: "button", platform: "deb", releaseUrl: "u" };
+  const pending: UpdateBannerState = { kind: "pending", version: "v0.2.0", working: 0, supervised: true };
+
+  it("describes the app states with their own buttons", () => {
+    expect(describeUpdateBanner({ kind: "app", app: ready })).toMatchObject({ tone: "warn", actions: ["install_app"], dismissible: true });
+    expect(describeUpdateBanner({ kind: "app", app: relaunch })).toMatchObject({ title: "Restart mads to finish updating the app", actions: ["relaunch"] });
+    expect(describeUpdateBanner({ kind: "app", app: needed })).toMatchObject({ title: "This version of mads needs a newer app", dismissible: false });
+    expect(describeUpdateBanner({ kind: "app", app: { kind: "installing", version: "v" } })).toMatchObject({ dismissible: false, actions: [] });
+    // About-only states have no banner.
+    expect(describeUpdateBanner({ kind: "app", app: auto })).toBeNull();
+    expect(describeUpdateBanner({ kind: "app", app: { kind: "available", version: "v" } })).toBeNull();
+  });
+
+  it("a services switch outranks the app's own update; settled services let it through", () => {
+    expect(withAppUpdate(pending, relaunch)).toBe(pending);
+    expect(withAppUpdate({ kind: "restarting", version: "v" }, relaunch).kind).toBe("restarting");
+    expect(withAppUpdate({ kind: "rolled_back", version: "v" }, relaunch).kind).toBe("rolled_back");
+    expect(withAppUpdate({ kind: "none" }, relaunch)).toEqual({ kind: "app", app: relaunch });
+    expect(withAppUpdate({ kind: "confirmed", version: "v" }, ready)).toEqual({ kind: "app", app: ready });
+  });
+  it("an app the services can't work without shows over anything but a restart in progress", () => {
+    expect(withAppUpdate(pending, needed)).toEqual({ kind: "app", app: needed });
+    expect(withAppUpdate({ kind: "restarting", version: "v" }, needed).kind).toBe("restarting");
+    expect(withAppUpdate({ kind: "switched", version: "v" }, needed).kind).toBe("switched");
+  });
+  it("no app state, or one with no banner, leaves the state alone", () => {
+    expect(withAppUpdate(pending, { kind: "none" })).toBe(pending);
+    expect(withAppUpdate({ kind: "none" }, auto)).toEqual({ kind: "none" });
   });
 });
