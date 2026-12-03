@@ -133,6 +133,84 @@ version to send as `clientInfo` (see R1).
     manifest lists a newer app package. AppImage self-replacement and the
     deb's `pkexec apt` path come with R4b.
 
+### Decisions for R4b, R5 and R6 (Drew, 2026-12-02/03)
+
+19. **A separate Update Service (`services/update`) owns updates.** It
+    checks and verifies manifests, downloads and stages releases, and
+    writes switch requests. The Router keeps the public `/update/*` routes
+    and passes them through, so it no longer links the trust code
+    (`pkg/update`). `mads up` still does the switch. Reason: a clean
+    separation of what routes and what installs, which agents working in
+    the repo can see and keep. A spike on 2026-12-02 (branch
+    `spike-update-svc`) measured the cost:
+    - code: 18 files, +713/−189, and the Router lost 442 lines;
+    - runtime: 10.5 MB RSS idle, 3.5 MB gzipped in the tarball, healthy in
+      2–3 ms;
+    - startup: `mads up` 0.21 s slower, only because the start is serial.
+
+    It's accepted on three conditions:
+    - the Update Service isn't critical: a crash restarts it with backoff
+      and doesn't stop mads;
+    - it starts in parallel with the other services;
+    - test signing keys are injected only by a build tag, never by a
+      runtime flag in a release binary.
+
+    The busy count stays Router knowledge, read back through an internal,
+    mesh-Deny route.
+20. **One update covers both layers.** One *Update* stages the services and,
+    when the manifest lists one for this platform, the app package.
+    Services switch when idle; the app is replaced on disk and finishes on
+    the next launch, with the previous app kept for rollback.
+21. **App installs per platform.** Whatever the platform, success is
+    judged by the version installed afterwards, never by an exit code.
+    - AppImage: an atomic rename, with no prompt.
+    - deb: an explicit *Install* button runs `pkexec` (polkit's standard
+      admin prompt, which electron-updater's DebUpdater also uses):
+      - asynchronously, never on quit;
+      - judged by the installed version, not an exit code;
+      - falling back to the download link when no polkit agent exists.
+    - macOS: replace the bundle, and ask for an admin password through the
+      system dialog only when the user can't write it. This is what
+      Squirrel.Mac/ShipIt does. It's tested once R2c signing exists.
+22. **`shell_api` is checked now.** It is the contract between the
+    Electron shell (window, terminals, the `window.mads` bridge, token
+    injection, service bootstrap) and the UI the Router serves. The shell
+    reports its own value; a UI that needs a newer shell says "update the
+    app".
+23. **After every services switch the open UI reloads itself**, behind a
+    banner that looks the same whether the update was local or remote.
+    - Bug found on 2026-12-02: the open window kept running the old bundle
+      after rc.2 to rc.3, and 16 of rc.2's 61 UI assets no longer exist in
+      rc.3, so a lazy route could fail to load.
+    - The banner, pending switch included, is app-wide, not only in
+      Settings.
+24. **R5:** "newest release known" is this device's own last verified
+    check, kept on disk. The switch's health check requires the local Mesh
+    Service to answer (else roll back); a peer hello that fails only warns.
+25. **R6: one generic remote-action runner**, pulled out of sign-in from
+    any device. It binds an action to the device that started it, records
+    it in the activity log, and revokes it on a grant drop.
+    - Sign-in moves onto it, and its tests are the regression suite.
+    - The harness workstream's remote actions reuse it.
+    - Remote updates are one request ("stage `{version}`, then switch when
+      idle"), at admin level, for published releases only.
+    - There's no remote *Restart now*. The host still decides when to
+      switch.
+26. **Progress is durable milestone events in the host's own log**,
+    read by the requester through the host's event stream. The host never
+    pushes to the requester:
+    - mesh grants are one-way, so a push would need a reverse grant;
+    - a requester may be asleep;
+    - the host's Router (and any in-memory action state) restarts during
+      the switch, but its events survive in its database.
+
+    The milestones are `update.requested {version, by}`, `update.staged`,
+    `update.waiting {busy}`, `update.switched {from, to}` and
+    `update.rolled_back {from, to, reason}`. They're visible to whoever
+    can view the host. The runner's starter-only long-poll remains for
+    live detail that mustn't reach the log, such as sign-in prompts or a
+    download percentage.
+
 ## The problem today
 
 - **Every build reports `"dev"`** (`cmd/mads/version.go`). Two devices on
@@ -688,6 +766,13 @@ approval and published as prereleases (`latest` untouched).
   (a fresh home sat on the first-run wizard even after `onboarding_complete`
   was set; not yet understood).
 
+### R4b: the app updates itself (decisions 20–23)
+
+Planned on top of the Update Service (decision 19): app-package staging in
+the Update Service, per-platform install in the shell (decision 21), the
+`shell_api` check, and the app-wide banner with automatic reload after a
+switch. The path of a remote update through the mesh is drawn under R6.
+
 ### R5: version checks across the mesh
 
 - The viewer already probes each peer's `/mesh/hello`. Add a comparison of
@@ -711,12 +796,28 @@ approval and published as prereleases (`latest` untouched).
 - The host's own `mads up` still decides when to switch over (the idle rule).
   "Restart now" from a remote device would be a separate, explicit action.
 - Today `/update/check` is blocked from peers
-  (`services/mesh/internal/authz/routes.go:280`). This changes that to admin
+  (`services/mesh/internal/authz/routes.go`, the `/update/*` entries). This changes that to admin
   for check and stage. Spec §14.3 "the user decides" is read as "an admin
   device the user owns counts as the user".
 - Published releases only (decision 10): there is no `{commit}` form, and
   no remote build from source. Syncing dev checkouts stays a local
   `make install-local` on each device.
+- Revised by decisions 25 and 26. The path of one remote update:
+
+```
+A's UI -> A's Router /peers/B/update {version}
+  -> B's Mesh Service: route class Admin, A's grant checked, identity headers stamped
+  -> B's Router: remote-action runner (starter A, activity log, one at a time)
+  -> B's Update Service: verify manifest, download, check sha256, unpack versions/<v>
+     -> events update.requested, update.staged
+  -> writes run/update-request.json (when_idle)
+  -> B's mads up: waits for idle (busy from B's Router) -> update.waiting
+     -> stop, back up, switch, exec the new mads up, health (local mesh required)
+     -> update.switched or update.rolled_back
+  -> B's window: banner, then it reloads itself
+A reads B's events through /peers/B/events, catching up after B restarts
+or A wakes; B's hello then reports the new version (R5).
+```
 
 ## Phases
 
