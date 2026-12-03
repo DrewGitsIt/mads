@@ -83,6 +83,16 @@ func TestClassify(t *testing.T) {
 		// Marking a login signed in stays the host's own.
 		{"POST", "/accounts/signed-in", "POST /accounts/signed-in", Deny},
 		{"POST", "/sign-in-forwards", "POST /sign-in-forwards", Deny},
+		// Updating this host: the Update Service's own routes stay the host's
+		// user's; a paired device asks through the one request, at admin.
+		{"POST", "/update/stage", "POST /update/stage", Deny},
+		{"POST", "/update/apply", "POST /update/apply", Deny},
+		{"DELETE", "/update/apply", "DELETE /update/apply", Deny},
+		{"POST", "/update/check", "POST /update/check", Deny},
+		{"GET", "/update/status", "GET /update/status", Deny},
+		{"POST", "/update/remote", "POST /update/remote", Admin},
+		{"GET", "/update/remote/abc?after=2", "GET /update/remote/{id}", Admin},
+		{"DELETE", "/update/remote/abc", "DELETE /update/remote/{id}", Admin},
 		{"PUT", "/config", "PUT /config", Deny},
 		{"GET", "/credentials", "GET /credentials", Deny},
 		// The live-only bus: a viewer reads the log head for a session here;
@@ -214,8 +224,8 @@ func TestLevelsReach(t *testing.T) {
 	if len(control) <= len(chat) {
 		t.Errorf("control (%d routes) must extend chat (%d)", len(control), len(chat))
 	}
-	// Admin adds exactly the narrow device-management routes;
-	// the Router's /peers CRUD is never among them.
+	// Admin adds exactly the narrow device-management routes and the one
+	// update request (R6); the Router's /peers CRUD is never among them.
 	var adminAdds []string
 	for _, p := range admin {
 		if !slices.Contains(control, p) {
@@ -224,8 +234,11 @@ func TestLevelsReach(t *testing.T) {
 	}
 	wantAdmin := []string{
 		"DELETE /devices/{fp}",
+		"DELETE /update/remote/{id}",
 		"GET /devices",
+		"GET /update/remote/{id}",
 		"POST /devices/introduce",
+		"POST /update/remote",
 		"PUT /devices/{fp}/grant",
 	}
 	if strings.Join(adminAdds, "\n") != strings.Join(wantAdmin, "\n") {

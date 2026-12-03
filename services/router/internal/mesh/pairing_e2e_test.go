@@ -44,26 +44,40 @@ func (n *node) setAhead(d time.Duration) { n.ahead.Store(int64(d)) }
 
 func newNode(t *testing.T, name string, host bool) *node {
 	t.Helper()
+	return newNodeWith(t, name, host, nil)
+}
+
+// newNodeWith is newNode with the Router's API behind its mesh layer built
+// by api from the node's own Data client (nil: the stand-in that answers
+// /devices, a stream on /events and an empty list for anything else).
+func newNodeWith(t *testing.T, name string, host bool, api func(n *node) http.Handler) *node {
+	t.Helper()
 	g := datatest.StartGuarded(t)
 	n := &node{name: name, id: newIdentity(t), data: dataclient.New(g.URL, "router", dataclient.WithToken(g.Token)), dataURL: g.URL, token: g.Token}
 	n.mgr = NewManager(n.data, Options{AllowLoopback: true, SelfName: name, Identity: n.id, PairPoll: 20 * time.Millisecond, Platform: "darwin",
 		SearchBackoff: []time.Duration{50 * time.Millisecond},
 		Now:           func() time.Time { return time.Now().Add(time.Duration(n.ahead.Load())) }})
 	devices := n.mgr.Devices()
-	api := http.NewServeMux()
-	api.Handle("/devices", devices)
-	api.Handle("/devices/", devices)
-	api.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
-		// A live stream: open until the caller (or its grant) goes.
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte("data: hi\n\n"))
-		w.(http.Flusher).Flush()
-		<-r.Context().Done()
-	})
-	api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, []map[string]any{})
-	})
-	n.router = httptest.NewServer(n.mgr.Handler(api))
+	var inner http.Handler
+	if api != nil {
+		inner = api(n)
+	} else {
+		stub := http.NewServeMux()
+		stub.Handle("/devices", devices)
+		stub.Handle("/devices/", devices)
+		stub.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
+			// A live stream: open until the caller (or its grant) goes.
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: hi\n\n"))
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		})
+		stub.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusOK, []map[string]any{})
+		})
+		inner = stub
+	}
+	n.router = httptest.NewServer(n.mgr.Handler(inner))
 	t.Cleanup(n.router.Close)
 	if host {
 		// The tailnet capability allows admin, so the grant alone decides.

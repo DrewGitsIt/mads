@@ -90,6 +90,10 @@ var routeManifest = []struct {
 	{"GET", "/version", "GET /version"},
 	{"POST", "/update/check", "POST /update/check"},
 	{"GET", "/update/internal/busy", "GET /update/internal/busy"},
+	// A viewer's own router calls these on a peer (ui/src/router/updateRemote.ts).
+	{"POST", "/update/remote", "POST /update/remote"},
+	{"GET", "/update/remote/u1?after=2", "GET /update/remote/{id}"},
+	{"DELETE", "/update/remote/u1", "DELETE /update/remote/{id}"},
 	{"GET", "/providers", "GET /providers"},
 	{"GET", "/providers/behaviors", "GET /providers/behaviors"},
 	{"GET", "/providers/openai/models", "GET /providers/{name}/models"},

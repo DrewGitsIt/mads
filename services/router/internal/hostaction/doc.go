@@ -1,6 +1,7 @@
 // Package hostaction is the Router's runner for actions a paired device asks
 // this host to take (docs/RELEASES-DESIGN.md decisions 25 and 26): sign in to
-// a session's login, and later stage an update or pin a harness. It owns what
+// a session's login, update this host (internal/hostupdate), and later pin a
+// harness. It owns what
 // every such action shares and nothing about any one of them:
 //
 //   - Starter binding. An action belongs to whoever started it: a paired

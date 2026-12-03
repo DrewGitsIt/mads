@@ -26,6 +26,7 @@ import (
 	"github.com/drewkidwell/mads/services/router/internal/attachments"
 	"github.com/drewkidwell/mads/services/router/internal/dircomplete"
 	"github.com/drewkidwell/mads/services/router/internal/gitstate"
+	"github.com/drewkidwell/mads/services/router/internal/hostupdate"
 	"github.com/drewkidwell/mads/services/router/internal/job"
 	"github.com/drewkidwell/mads/services/router/internal/modelcatalog"
 	"github.com/drewkidwell/mads/services/router/internal/signin"
@@ -79,10 +80,12 @@ type server struct {
 	// signIns runs headless sign-ins (signin.go); nil answers their routes
 	// with 503. forwards are this device's callback forwards for sign-ins
 	// on other devices, reaching them through self.
-	signIns   *signin.Runner
-	forwards  *signin.Forwards
-	self      *selfHandler
-	updateURL string // the Update Service
+	signIns *signin.Runner
+	// remoteUpdates is the runner for updates paired devices ask for.
+	remoteUpdates *hostupdate.Runner
+	forwards      *signin.Forwards
+	self          *selfHandler
+	updateURL     string // the Update Service
 }
 
 // Options bundles server's dependencies so New takes a single argument —
@@ -174,6 +177,9 @@ type Options struct {
 	// SignIns runs sign-ins headless (NewSignIns,
 	// docs/SIGNIN-ANYWHERE-DESIGN.md). Nil answers their routes with 503.
 	SignIns *signin.Runner
+	// RemoteUpdates runs updates a paired admin device asks of this host
+	// (NewRemoteUpdates); nil serves none.
+	RemoteUpdates *hostupdate.Runner
 
 	// OriginAllowed says which browser pages CORS lets call the Router —
 	// the same list localguard enforces in front of it (main.go). Nil
@@ -208,7 +214,7 @@ func NewMux(opts Options) *http.ServeMux {
 	if opts.StaticHandler == nil {
 		opts.StaticHandler = http.NotFoundHandler()
 	}
-	s := &server{data: opts.Data, sup: opts.Sup, jobs: opts.Jobs, providers: opts.Providers, creds: opts.Creds, preflight: opts.Preflight, installed: opts.Installed, vaultRefs: opts.VaultRefs, vaultSources: opts.VaultSources, version: opts.Version, registry: opts.Registry, runsDir: opts.RunsDir, attachments: opts.Attachments, fastModelFlagBaseURL: opts.FastModelFlagBaseURL, models: opts.Models, routerURL: opts.RouterURL, root: opts.Root, uiDist: opts.UIDist, startedAt: opts.StartedAt, repoState: opts.RepoState, gitState: opts.GitState, home: opts.Home, tokens: opts.Tokens, scoped: opts.Scoped, dirs: opts.Dirs, signIns: opts.SignIns, self: opts.self, updateURL: opts.UpdateURL}
+	s := &server{data: opts.Data, sup: opts.Sup, jobs: opts.Jobs, providers: opts.Providers, creds: opts.Creds, preflight: opts.Preflight, installed: opts.Installed, vaultRefs: opts.VaultRefs, vaultSources: opts.VaultSources, version: opts.Version, registry: opts.Registry, runsDir: opts.RunsDir, attachments: opts.Attachments, fastModelFlagBaseURL: opts.FastModelFlagBaseURL, models: opts.Models, routerURL: opts.RouterURL, root: opts.Root, uiDist: opts.UIDist, startedAt: opts.StartedAt, repoState: opts.RepoState, gitState: opts.GitState, home: opts.Home, tokens: opts.Tokens, scoped: opts.Scoped, dirs: opts.Dirs, signIns: opts.SignIns, remoteUpdates: opts.RemoteUpdates, self: opts.self, updateURL: opts.UpdateURL}
 	if s.dirs == nil {
 		s.dirs = &dircomplete.Completer{}
 	}
@@ -235,6 +241,9 @@ func NewMux(opts Options) *http.ServeMux {
 	mux.HandleFunc("POST /update/stage", s.handleUpdateProxy)
 	mux.HandleFunc("POST /update/apply", s.handleUpdateProxy)
 	mux.HandleFunc("DELETE /update/apply", s.handleUpdateProxy)
+	mux.HandleFunc("POST /update/remote", s.handleStartRemoteUpdate)
+	mux.HandleFunc("GET /update/remote/{id}", s.handleGetRemoteUpdate)
+	mux.HandleFunc("DELETE /update/remote/{id}", s.handleCancelRemoteUpdate)
 	mux.HandleFunc("GET /update/internal/busy", s.handleUpdateBusy)
 	mux.HandleFunc("POST /sessions", s.handleCreateSession)
 	mux.HandleFunc("GET /sessions/defaults", s.handleSessionDefaults)

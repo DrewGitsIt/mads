@@ -280,14 +280,20 @@ var Routes = map[string]Class{
 	"POST /sign-in-forwards":      Deny,
 	"GET /imports/conversations":  Deny,
 	"POST /imports/conversations": Deny,
-	// Updating mads is this device's user's alone; an admin device staging
-	// an update on a host is R6, and will get its own route and grant.
+	// Updating mads is this device's user's alone, except through the
+	// remote-update routes below: an admin device asks for one request,
+	// "stage this version, then switch when idle", which the Router's
+	// runner binds to that device (docs/RELEASES-DESIGN.md decision 25).
 	"POST /update/check":   Deny,
 	"GET /update/status":   Deny,
 	"GET /update/behind":   Deny,
 	"POST /update/stage":   Deny,
 	"POST /update/apply":   Deny,
 	"DELETE /update/apply": Deny,
+	// Admin, not control: it replaces the software this host runs.
+	"POST /update/remote":        Admin,
+	"GET /update/remote/{id}":    Admin,
+	"DELETE /update/remote/{id}": Admin,
 	// Router-to-Update-Service callback (its idle test); nobody else calls it.
 	"GET /update/internal/busy": Deny,
 	"GET /registry/index":       Deny,

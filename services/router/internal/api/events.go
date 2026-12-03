@@ -79,7 +79,30 @@ func redactDevice(env contracts.Envelope) contracts.Envelope {
 	if strings.HasPrefix(env.Actor, "device:") {
 		env.Actor = "device"
 	}
+	if env.Type.Domain() == "update" {
+		env.Payload = withoutBy(env.Payload)
+	}
 	return env
+}
+
+// withoutBy drops "by" (the paired device that asked for an update: its
+// fingerprint and this host's name for it) from an update.* payload. The
+// milestones are visible to anyone who can view this host; who asked is the
+// registry's, admin's alone.
+func withoutBy(payload json.RawMessage) json.RawMessage {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(payload, &m) != nil {
+		return payload
+	}
+	if _, ok := m["by"]; !ok {
+		return payload
+	}
+	delete(m, "by")
+	out, err := json.Marshal(m)
+	if err != nil {
+		return payload
+	}
+	return out
 }
 
 // handleEventsHead proxies the Data Service's GET /events/head: {"seq": N},

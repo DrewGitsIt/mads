@@ -149,6 +149,23 @@ pattern lookup.
   downloads the checked release in the background (409 while one runs); `POST /update/apply
   {"mode":"when_idle"|"now"}` and `DELETE /update/apply` write and clear the request `mads up`
   acts on (`pkg/upctl`). The Router never switches versions itself.
+- `POST /update/remote {version}`, `GET /update/remote/{id}?after=<version>`, `DELETE
+  /update/remote/{id}` — a paired **admin** device updating this host (docs/RELEASES-DESIGN.md
+  decisions 25 and 26), through `/peers/{name}/update/remote` from the asking device. One request
+  does "stage this version, then switch when idle" (always when idle: there is no remote Restart
+  now). The version must be the release this host's own verified check offers (the Router runs
+  the check when the last one is over 10 minutes old or doesn't offer it): otherwise 409
+  `not_offered`; a dev, dirty or unstamped host answers 409 `dev_build`; another device's request
+  in progress is 409 `update_in_progress`. 201/200 carry `{id, target, state, version, done?,
+  total?, reason?}` with `state` one of `checking`, `downloading`, `staged`, `switch_requested`,
+  `failed`, `cancelled`; the GET long-polls up to 25 s for a change (download progress lives only
+  here). The request is bound to the device that made it (anyone else, 404), is cancelled by a
+  grant drop below admin or an unpair until the switch is requested, and ends once it is
+  (`DELETE` afterwards is a no-op: the host's user postpones it with *Later*). Built on
+  `internal/hostaction` (`internal/hostupdate`). The milestones are events in this host's log:
+  `update.requested` (written here, as the asking device), then the Update Service's
+  `update.staged`, `update.waiting`, `update.switched` and `update.rolled_back`. `GET /events`
+  hides `by` (who asked) from a device below admin.
 - `GET /preflight` — per-check environment health (git, Data Service reachability, disk
   space, registered provider binaries + versions against `pkg/preflight`'s compatibility
   matrix), each with `{name, healthy, detail?, fix_hint?}` (spec §14.8-9); no request body,
