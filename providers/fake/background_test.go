@@ -29,13 +29,21 @@ func bgTurn(t *testing.T, f *fake.Fake, prompt string, trust provider.Trust) (pr
 	if !ended {
 		t.Fatal("stream closed without turn end")
 	}
-	started := false
+	// The process runs on its own goroutine, so it may already have left the
+	// running list before the turn ended: the empty list is then among the
+	// events collect gathered, and waiting for another would hang forever.
+	started, done := false, false
 	for _, ev := range events {
-		if ev.Kind == provider.EventBackground && len(ev.Background) > 0 {
-			started = true
+		if ev.Kind != provider.EventBackground {
+			continue
+		}
+		if len(ev.Background) > 0 {
+			started, done = true, false
+		} else if started {
+			done = true
 		}
 	}
-	if !started {
+	if !started || done {
 		return sess, events
 	}
 	deadline := time.After(5 * time.Second)
