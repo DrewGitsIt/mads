@@ -182,3 +182,43 @@ func TestPerfCodeIsTagged(t *testing.T) {
 		}
 	}
 }
+
+// TestReleaseTrustsOnlyEmbeddedKeys: the updatetest build tag (extra trusted
+// keys from MADS_UPDATE_TEST_KEYS, pkg/update/keys_testtag.go) is for the
+// update smoke's own build and nothing a release ships. A release builds with
+// no tags, so keys_testtag.go must not be in pkg/update's file set then, and
+// no script that builds release binaries may ask for the tag.
+func TestReleaseTrustsOnlyEmbeddedKeys(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "list", "-f", "{{range .GoFiles}}{{.}} {{end}}", "./pkg/update")
+	cmd.Dir = root
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list ./pkg/update: %v", err)
+	}
+	files := strings.Fields(string(out))
+	var gotRelease bool
+	for _, f := range files {
+		switch f {
+		case "keys_testtag.go":
+			t.Errorf("an untagged build of pkg/update includes keys_testtag.go: %v", files)
+		case "keys_release.go":
+			gotRelease = true
+		}
+	}
+	if !gotRelease {
+		t.Errorf("an untagged build of pkg/update lacks keys_release.go: %v", files)
+	}
+	for _, script := range []string{"scripts/build-release.sh", "scripts/release-gate.sh", "scripts/build-app.sh", "Makefile"} {
+		b, err := os.ReadFile(filepath.Join(root, script))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "updatetest") {
+			t.Errorf("%s mentions the updatetest build tag; no release build may use it", script)
+		}
+	}
+}

@@ -54,8 +54,20 @@ var keysFS embed.FS
 // TrustedKeys returns the release public keys built into this binary
 // (keys/*.pem). It is empty until a real key is added, and Verify then
 // refuses everything.
+//
+// A release build trusts these and nothing else. Only a binary built with
+// -tags updatetest (keys_testtag.go) also trusts the test keys named by
+// MADS_UPDATE_TEST_KEYS; there is no runtime switch for that.
 func TrustedKeys() ([]ed25519.PublicKey, error) {
-	return trustedKeysFrom(keysFS, "keys")
+	keys, err := trustedKeysFrom(keysFS, "keys")
+	if err != nil {
+		return nil, err
+	}
+	extra, err := extraTrustedKeys()
+	if err != nil {
+		return nil, err
+	}
+	return append(keys, extra...), nil
 }
 
 func trustedKeysFrom(fsys fs.FS, dir string) ([]ed25519.PublicKey, error) {

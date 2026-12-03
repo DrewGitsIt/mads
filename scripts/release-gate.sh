@@ -85,7 +85,7 @@ build_matrix() {
 # -tags perf) must not: no release binary may carry their marker strings.
 check_no_perf_strings() {
     for bin in "$1"/*; do
-        if grep -aqE 'MADS_FAKE_START_DELAY_MS|MADS_FAKE_PERF_HISTORY_DIR|the permission dialect always asks' "$bin"; then
+        if grep -aqE 'MADS_FAKE_START_DELAY_MS|MADS_FAKE_PERF_HISTORY_DIR|the permission dialect always asks|MADS_UPDATE_TEST_KEYS' "$bin"; then
             die "FATAL: $bin contains perf-only fake-provider code (built with -tags perf?)"
         fi
     done
@@ -121,7 +121,16 @@ log "health check: $candidate/mads --version"
 log "install/first-run/uninstall smoke (W7.2)"
 MADS_RELEASE_CANDIDATE_DIR="$candidate" go test -count=1 ./scripts/smoketest/... || die "install/first-run/uninstall smoke failed"
 
-log "update smoke (W7.5): mads update check/stage/apply against a real Router and a signed test release"
-go test -count=1 -run 'TestUpdate' ./services/update/... ./services/router/internal/api/... ./cmd/mads/... || die "update smoke failed"
+log "update smoke (W7.5): real mads update CLI -> real Router proxy -> real Update Service (built with the test-keys tag) -> signed test release"
+# The e2e test builds its own Update Service with the test-keys build tag (the
+# only kind of build that trusts a test key, see pkg/update/keys_testtag.go); no release binary above is built that way.
+# -v and the PASS grep make a selector that matches nothing fail the gate
+# (go test reports "no tests to run" with exit 0).
+update_smoke_out="$(mktemp)"
+go test -count=1 -v -run '^TestUpdateEndToEnd$' ./scripts/updatesmoke/... >"$update_smoke_out" 2>&1 \
+    || { cat "$update_smoke_out" >&2; die "update smoke failed"; }
+grep -q -- '^--- PASS: TestUpdateEndToEnd' "$update_smoke_out" \
+    || { cat "$update_smoke_out" >&2; die "update smoke ran no TestUpdateEndToEnd (selector matches nothing, or it was skipped)"; }
+rm -f "$update_smoke_out"
 
 log "release gate passed"
