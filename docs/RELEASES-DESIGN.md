@@ -2,8 +2,9 @@
 
 **Status:** R0 (CI green, 891f4da3), R1 (version stamping and reporting),
 R2a (the Go release pipeline: tarballs, manifest, signing, workflow), R2b
-(Linux AppImage and deb, shell bootstrap), R3a (install layout) and R4 (self-
-update of the services layer) built; the rest is the agreed design. The
+(Linux AppImage and deb, shell bootstrap), R3a (install layout), R4 (self-
+update of the services layer), R4b (the app updates itself), R5 (versions
+across the mesh) and R6 (remote updates on the host-action runner) built; the rest is the agreed design. The
 packaged AppImage was launched end to end on 2026-12-02 (see R2b's "Launch
 test"), and R4 updated v0.1.0-rc.2 to rc.3 from published releases (see
 R4's "Release test").
@@ -876,7 +877,31 @@ switch. The path of a remote update through the mesh is drawn under R6.
   switch-over's health check should cover a mesh hello to at least one known
   peer when there is one.
 
-### R6: an admin device stages an update on a host (later)
+#### As built (R5, 2026-12-03)
+
+- **Newest known release:** the Update Service keeps the last verified check
+  in `run/update-check.json` (0600, atomic). A failed check never replaces
+  it, a dev build never writes it, and a different manifest URL hides it.
+  `GET /update/status` reports it as `newest_known`.
+- **Who is behind:** `GET /update/behind?v=...` (Update Service, through the
+  Router, Deny over the mesh) returns which of the given versions are clean
+  releases older than the newest known one. The ordering rules stay in
+  `pkg/update`, not copied into the UI or the Router.
+  - Paired Devices shows "Update available vX" beside the existing version
+    note, with the check's date in the details. The same note appears next
+    to "This device".
+  - A dev, dirty or unstamped device never gets the badge.
+- **Mesh in the switch's health:**
+  - Before stopping, `mads up` records whether the local mesh answered
+    (`/devices/self` `service_answering`) and which peers had answered. It
+    hands this to the new process in `MADS_UP_MESH_BEFORE`.
+  - If the mesh answered before and doesn't answer within 20 s after the
+    switch, the switch rolls back.
+  - Each recorded peer is redialled (10 s in total), and a failure is only
+    a warning in `up.json`'s switch state, which About shows.
+  - Commits: `7ffea84e`, `c6bfc3e1`, `ee9b9f93`.
+
+### R6: an admin device stages an update on a host
 
 - Reuse the sign-in-from-any-device host-runner pattern:
   `POST /update/stage {version}`.
@@ -908,6 +933,50 @@ A's UI -> A's Router /peers/B/update {version}
 A reads B's events through /peers/B/events, catching up after B restarts
 or A wakes; B's hello then reports the new version (R5).
 ```
+
+#### As built (R6, 2026-12-03)
+
+- **The runner:** `services/router/internal/hostaction` (`a0cf5efe`) handles
+  what every remote action shares:
+  - binding an action to the device that started it (404 for anyone else);
+  - private live state behind a long-poll;
+  - one action at a time per key;
+  - durable milestones written under the device actor (session-less events
+    are fine);
+  - grant following;
+  - request identity.
+
+  Sign-in from any device runs on it (`0d9fdddd`) with its tests unchanged.
+  The harness workstream was told the contract (`doc.go`, "Writing a kind").
+- **Remote update** (`f1297af1`, `2a72b622`, `cc136b9e`): kind
+  `internal/hostupdate`, admin level, key `host`.
+  - Routes: `POST /update/remote {version}`, `GET /update/remote/{id}?after=`
+    and `DELETE /update/remote/{id}`, Admin at the mesh gate and re-checked by
+    the Router.
+  - Refusals (409): `not_offered` (not what the host's own check offers),
+    `dev_build`, `update_in_progress`.
+  - It stages and then applies `when_idle`. There is no remote Restart now.
+  - A grant drop cancels it until the switch is requested.
+- **Events:**
+  - `update.requested` (from the runner, or the Update Service for a local
+    stage), then `update.staged`.
+  - `update.waiting`, `update.switched` and `update.rolled_back` come from
+    an Update Service watcher on `up.json`. The `failed` phase is also
+    reported as `rolled_back`.
+  - They are written once per request; keys already written are kept in
+    `run/update-events.json`.
+  - `by` (device fingerprint and name) travels in the update request and is
+    hidden from viewers below admin on `/events`.
+- **UI:**
+  - Paired Devices shows "Update to vX" when there's an offer and this
+    device holds admin there.
+  - Progress comes from the long-poll, then the host's `update.*` events,
+    then its hello version.
+  - The host's banner says who staged the update.
+- **Verified:** through the real Mesh Service gate with the real Update
+  Service handler. An admin device's request stages, the request file names
+  it, and the event's actor is that device; a control-level device gets 403.
+- **Not verified:** a real two-device run, with a Router restart mid-request.
 
 ## Phases
 
