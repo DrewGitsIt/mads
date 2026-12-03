@@ -32,20 +32,13 @@ func TestStageTimeoutUsesWallClock(t *testing.T) {
 	seeded := h.seed(contracts.Task{Title: "sleeper"})
 	clock := newFakeClock(time.Now())
 
-	done := make(chan *Summary, 1)
 	start := time.Now()
-	go func() {
-		sum, err := Run(context.Background(), Config{
-			Data: h.data, Provider: fake.New(), SessionID: h.sess.ID,
-			Template: parsed, Cwd: h.cwd, Concurrency: 1,
-			StageTimeout: time.Hour, LeaseTTL: time.Minute,
-			Clock: clock,
-		})
-		if err != nil {
-			t.Error(err)
-		}
-		done <- sum
-	}()
+	done := runUntilCleanup(t, Config{
+		Data: h.data, Provider: fake.New(), SessionID: h.sess.ID,
+		Template: parsed, Cwd: h.cwd, Concurrency: 1,
+		StageTimeout: time.Hour, LeaseTTL: time.Minute,
+		Clock: clock,
+	})
 
 	// Let the stage actually start, then jump the wall clock past the
 	// hour-long budget without ever letting real time catch up to it.

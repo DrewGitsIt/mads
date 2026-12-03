@@ -129,19 +129,12 @@ func TestWallClockGapTriggersAbortWithoutRejectedRenewal(t *testing.T) {
 	}
 	const ttl = 200 * time.Millisecond
 	clock := newFakeClock(time.Now())
-	done := make(chan *Summary, 1)
-	go func() {
-		sum, err := Run(context.Background(), Config{
-			Data: h.data, Provider: f, SessionID: h.sess.ID,
-			Template: parsed, Cwd: h.cwd, Concurrency: 1,
-			StageTimeout: 30 * time.Second, LeaseTTL: ttl,
-			Clock: clock,
-		})
-		if err != nil {
-			t.Error(err)
-		}
-		done <- sum
-	}()
+	done := runUntilCleanup(t, Config{
+		Data: h.data, Provider: f, SessionID: h.sess.ID,
+		Template: parsed, Cwd: h.cwd, Concurrency: 1,
+		StageTimeout: 30 * time.Second, LeaseTTL: ttl,
+		Clock: clock,
+	})
 
 	// Wait for the task's lease (the heartbeat starts right after it is
 	// taken, reading the clock), then give it a tick, then jump the fake
@@ -166,7 +159,12 @@ func TestWallClockGapTriggersAbortWithoutRejectedRenewal(t *testing.T) {
 	time.Sleep(ttl / 2)
 	clock.Advance(10 * ttl)
 
-	sum := <-done
+	var sum *Summary
+	select {
+	case sum = <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("Run did not return after the wall-clock gap")
+	}
 	if len(sum.Done) != 0 {
 		t.Fatalf("engine completed a task after a wall-clock gap past the TTL: %+v", sum)
 	}

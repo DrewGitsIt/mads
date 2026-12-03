@@ -420,7 +420,10 @@ func (e *engine) run(ctx context.Context) (*Summary, error) {
 		id string
 		taskResult
 	}
-	results := make(chan result)
+	// Buffered to the concurrency cap: at most that many tasks run at once
+	// and each sends exactly once, so a finished task can never be left
+	// blocked on a scheduler that has stopped receiving.
+	results := make(chan result, max(e.cfg.Concurrency, 1))
 	running := map[string]bool{}
 	excluded := map[string]bool{} // attempted but unclaimable (leased elsewhere): not ours this run
 	leftOut := map[string]bool{}  // cfg.ExcludeTaskIDs: never launched, never counted
@@ -459,10 +462,17 @@ func (e *engine) run(ctx context.Context) (*Summary, error) {
 			var err error
 			tasks, err = e.cfg.Data.Tasks(ctx, e.cfg.SessionID, "")
 			if err != nil {
-				if len(running) > 0 {
-					continue // drain in-flight tasks before giving up
+				if len(running) == 0 {
+					return nil, err
 				}
-				return nil, err
+				// In-flight tasks must finish and be collected before the
+				// error is returned. Don't loop straight back into the
+				// read: while the service is down that is a hot loop of
+				// failing requests that never reaches the select below,
+				// so no result is ever received. Treat the scan as empty
+				// and fall through to wait for a completion, an event or
+				// the poll tick, which paces the next attempt.
+				tasks = nil
 			}
 		}
 		byID := map[string]contracts.Task{}
