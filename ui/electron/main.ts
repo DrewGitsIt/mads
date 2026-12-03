@@ -27,6 +27,7 @@ import {
   appEnvVars,
   defaultMacDeps,
   detectApp,
+  debHelperTrusted,
   dpkgVersion,
   installStagedApp,
   runProcess,
@@ -370,7 +371,7 @@ function registerAppUpdateHandlers(): void {
     try {
       return await installStagedApp(appIdentity, {
         home: madsHome(),
-        deb: { run: runProcess, installedVersion: dpkgVersion },
+        deb: { run: runProcess, installedVersion: dpkgVersion, helperTrusted: debHelperTrusted },
         mac: defaultMacDeps(join(madsHome(), "staged", "app-unpack")),
         log: (m) => console.log(`mads: ${m}`),
       });

@@ -78,3 +78,14 @@ deb:
   # where it has always been (main.ts); the package is just "mads".
   packageName: mads
   packageCategory: devel
+  # The app's update install, run through pkexec under its own polkit action
+  # so the password prompt reads "install a mads update" rather than naming
+  # /bin/sh (appUpdate.ts; docs/RELEASES-DESIGN.md decision 21). Both go
+  # outside /opt/mads, root-owned; the helper's 0755 and the policy's 0644
+  # come from the files' modes in git. The package's postinst stays
+  # electron-builder's own (chrome-sandbox, AppArmor).
+  fpm:
+    - --deb-user=root
+    - --deb-group=root
+    - packaging/deb/mads-install-update=/usr/lib/mads/install-update
+    - packaging/deb/com.drewkidwell.mads.install-update.policy=/usr/share/polkit-1/actions/com.drewkidwell.mads.install-update.policy

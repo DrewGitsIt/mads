@@ -9,9 +9,11 @@ import {
   appInfoDto,
   appleScriptEscape,
   classifyPkexecExit,
+  DEB_HELPER_PATH,
   DEB_SCRIPT,
   debInstallCommand,
   detectApp,
+  helperTrusted,
   installAppImage,
   installDeb,
   installMac,
@@ -210,6 +212,85 @@ describe("deb", () => {
     writeFileSync(log, "");
     expect(() => execFileSync("/bin/sh", ["-c", DEB_SCRIPT, "sh", pkg, sha("other")], { env, stdio: "ignore" })).toThrow();
     expect(readFileSync(log, "utf8")).toBe("");
+  });
+
+  it("runs the named helper when it is trusted, with the package and hash as its only arguments", () => {
+    const c = debInstallCommand("/home/u/it's a dir/mads.deb", staged.sha256, true);
+    expect(c).toEqual({ file: "pkexec", args: [DEB_HELPER_PATH, "/home/u/it's a dir/mads.deb", staged.sha256] });
+    expect(DEB_HELPER_PATH).toBe("/usr/lib/mads/install-update");
+  });
+
+  it("installDeb picks the helper form only when helperTrusted says so", async () => {
+    const seen: string[][] = [];
+    const rec: RunProcess = async (_f, args) => (seen.push(args), { code: 0, stderr: "" });
+    const v = async () => "1.1.0";
+    await installDeb(staged, { run: rec, installedVersion: v, helperTrusted: () => true });
+    await installDeb(staged, { run: rec, installedVersion: v, helperTrusted: () => false });
+    await installDeb(staged, { run: rec, installedVersion: v });
+    expect(seen[0]).toEqual([DEB_HELPER_PATH, staged.path, staged.sha256]);
+    expect(seen[1].slice(0, 2)).toEqual(["/bin/sh", "-c"]);
+    expect(seen[2].slice(0, 2)).toEqual(["/bin/sh", "-c"]);
+  });
+
+  it("trusts the helper only as a regular, root-owned file nobody else can write", () => {
+    const st = (o: { file?: boolean; uid?: number; mode?: number }) => () => ({ isFile: () => o.file ?? true, uid: o.uid ?? 0, mode: o.mode ?? 0o100755 });
+    expect(helperTrusted("/h", st({}))).toBe(true);
+    expect(helperTrusted("/h", st({ mode: 0o100700 }))).toBe(true);
+    expect(helperTrusted("/h", () => null)).toBe(false); // missing
+    expect(helperTrusted("/h", st({ file: false }))).toBe(false);
+    expect(helperTrusted("/h", st({ uid: 1000 }))).toBe(false);
+    expect(helperTrusted("/h", st({ mode: 0o100775 }))).toBe(false); // group-writable
+    expect(helperTrusted("/h", st({ mode: 0o100757 }))).toBe(false); // world-writable
+    expect(helperTrusted("/definitely/not/here")).toBe(false);
+  });
+
+  describe("the shipped helper script (run here with stubs, as a normal user)", () => {
+    const helper = join(__dirname, "..", "packaging", "deb", "mads-install-update");
+    const setup = (pkgName: string) => {
+      const work = tmp();
+      const bin = join(work, "bin");
+      mkdirSync(bin);
+      const log = join(work, "apt.log");
+      writeFileSync(join(bin, "apt-get"), `#!/bin/sh\necho "$@" > ${log}\n`, { mode: 0o755 });
+      writeFileSync(join(bin, "dpkg-deb"), `#!/bin/sh\necho ${pkgName}\n`, { mode: 0o755 });
+      const pkg = join(work, "a pkg's name.deb");
+      writeFileSync(pkg, "deb");
+      return { work, bin, log, pkg };
+    };
+    // The helper pins PATH, so the stubs are reached through a copy that
+    // keeps the stub directory first.
+    const runHelper = (t: { bin: string; work: string }, args: string[]) => {
+      const copy = join(t.work, "helper");
+      writeFileSync(copy, readFileSync(helper, "utf8").replace(/^PATH=.*$/m, `PATH=${t.bin}:/usr/bin:/bin`), { mode: 0o755 });
+      return execFileSync("/bin/sh", [copy, ...args], { stdio: "pipe" });
+    };
+
+    it("installs a hash-checked package named mads", () => {
+      const t = setup("mads");
+      runHelper(t, [t.pkg, sha("deb")]);
+      expect(readFileSync(t.log, "utf8")).toMatch(/^install -y --no-install-recommends \/.*\/mads\.deb$/m);
+    });
+
+    it("refuses a package that is not mads, a wrong hash and bad arguments before apt runs", () => {
+      const t = setup("openssh-server");
+      const bad: string[][] = [
+        [t.pkg, sha("deb")], // wrong Package
+        [],
+        [t.pkg],
+        [t.pkg, sha("deb"), "extra"],
+        [t.pkg, "abc"], // short hash
+        [t.pkg, "z".repeat(64)], // not hex
+        ["relative.deb", sha("deb")],
+        [join(t.work, "missing.deb"), sha("deb")],
+        [t.work, sha("deb")], // a directory
+      ];
+      for (const a of bad) expect(() => runHelper(t, a), a.join(" ")).toThrow();
+      const ok = setup("mads");
+      expect(() => runHelper(ok, [ok.pkg, sha("other")])).toThrow(); // wrong hash
+      symlinkSync(ok.pkg, join(ok.work, "link.deb"));
+      expect(() => runHelper(ok, [join(ok.work, "link.deb"), sha("deb")])).toThrow();
+      expect(existsSync(t.log) || existsSync(ok.log)).toBe(false);
+    });
   });
 
   const run = (code: number | null, extra: { spawnError?: NodeJS.ErrnoException; stderr?: string } = {}): RunProcess => async () => ({ code, stderr: extra.stderr ?? "", spawnError: extra.spawnError });

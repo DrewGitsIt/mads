@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, constants as fsc, promises as fsp } from "node:fs";
+import { createReadStream, constants as fsc, promises as fsp, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { compareSemver, parseSemver } from "./services";
 import { SHELL_API } from "./shellApi";
@@ -254,13 +254,50 @@ export const DEB_SCRIPT = [
 ].join("\n");
 
 /**
- * The argv for the deb install. The package is copied into a root-owned
+ * Where the deb ships its root-owned install helper (ui/packaging/deb), and
+ * the polkit action naming it, so pkexec's prompt says "install a mads
+ * update". Installs that predate the helper fall back to DEB_SCRIPT.
+ */
+export const DEB_HELPER_PATH = "/usr/lib/mads/install-update";
+
+/** What a stat says: just the fields the helper check reads. */
+export interface HelperStat {
+  isFile(): boolean;
+  uid: number;
+  mode: number;
+}
+
+/**
+ * The helper runs as root, so it is only used when nobody else could have
+ * replaced it: a regular file, owned by root, writable by no one else.
+ */
+export function helperTrusted(path: string, stat: (p: string) => HelperStat | null = statOrNull): boolean {
+  const st = stat(path);
+  return st !== null && st.isFile() && st.uid === 0 && (st.mode & 0o022) === 0;
+}
+
+function statOrNull(p: string): HelperStat | null {
+  try {
+    return statSync(p);
+  } catch {
+    return null;
+  }
+}
+
+/** The root-owned helper if this install has a trustworthy one. */
+export const debHelperTrusted = (): boolean => helperTrusted(DEB_HELPER_PATH);
+
+/**
+ * The argv for the deb install: the helper under its polkit action when it
+ * is installed (`helper`), else the older `/bin/sh -c` form. Either way the
+ * package is copied into a root-owned
  * directory and hashed there, as root, before apt looks at it: the staged
  * file sits in the user's home, where any process of theirs could swap it
  * between our check and root's read. apt-get install (not `dpkg -i`) so a
  * new Electron's new dependencies resolve; it upgrades in place.
  */
-export function debInstallCommand(pkg: string, sha256: string): { file: string; args: string[] } {
+export function debInstallCommand(pkg: string, sha256: string, helper = false): { file: string; args: string[] } {
+  if (helper) return { file: "pkexec", args: [DEB_HELPER_PATH, pkg, sha256] };
   return { file: "pkexec", args: ["/bin/sh", "-c", DEB_SCRIPT, "sh", pkg, sha256] };
 }
 
@@ -326,6 +363,8 @@ export const DEB_INSTALL_TIMEOUT_MS = 15 * 60_000;
 export interface DebInstallDeps {
   run: RunProcess;
   installedVersion: DebVersion;
+  /** Is the root-owned install helper present and safe to run? Default: no. */
+  helperTrusted?: () => boolean;
 }
 
 /**
@@ -335,7 +374,7 @@ export interface DebInstallDeps {
  * (and a zero exit without it is not).
  */
 export async function installDeb(staged: StagedApp, deps: DebInstallDeps): Promise<InstallOutcome> {
-  const cmd = debInstallCommand(staged.path, staged.sha256);
+  const cmd = debInstallCommand(staged.path, staged.sha256, deps.helperTrusted?.() ?? false);
   const r = await deps.run(cmd.file, cmd.args, { timeoutMs: DEB_INSTALL_TIMEOUT_MS });
   if (r.spawnError?.code === "ENOENT") {
     return fail("no_helper", "mads can't ask for administrator permission here (pkexec isn't installed).");

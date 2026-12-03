@@ -829,18 +829,28 @@ switch. The path of a remote update through the mesh is drawn under R6.
     services run the new version, or at once if the services need a newer
     shell; once per version per window. The running instance is untouched:
     its mount holds the old inode.
-  - **deb**: an explicit button, `pkexec /bin/sh -c <script> sh <pkg>
-    <sha256>`. The script copies the package into a root-made temp
-    directory, checks the sha256 there as root, then `apt-get install -y
+  - **deb**: an explicit button, `pkexec /usr/lib/mads/install-update <pkg>
+    <sha256>`: a root-owned helper the deb ships (`ui/packaging/deb`), with
+    the polkit action `com.drewkidwell.mads.install-update` (`exec.path` =
+    the helper, `auth_admin`, so each install asks) so the prompt reads
+    "Authentication is required to install a mads update". The helper
+    checks its two arguments (64 hex, absolute regular file), copies the
+    package into a root-made temp directory, checks the sha256 there as
+    root, refuses anything whose `Package` isn't `mads` (it is not a way to
+    install other packages), then `apt-get install -y
     --no-install-recommends` (`dpkg -i` where apt-get is missing). `apt-get`
     over `dpkg -i` so a new Electron's new dependencies resolve and it
     upgrades in place; the copy-and-hash as root because the staged file sits
     in the user's home, where another process of theirs could swap it
-    between our check and root reading it (the cost: polkit's prompt names
-    `/bin/sh`, not apt). Spawned asynchronously, never on quit. The result is
-    judged by dpkg's version; the exit code only picks the words (126:
-    cancelled, 127: no polkit agent, ENOENT: no pkexec). Each failure offers
-    the release page.
+    between our check and root reading it. The app runs the helper only when
+    it is a regular file owned by root and writable by no one else; an
+    install that predates the helper falls back to
+    `pkexec /bin/sh -c <script>` (whose prompt names `/bin/sh`). Both files
+    are added by `deb.fpm` in electron-builder.yml, so the package's postinst
+    stays electron-builder's. Spawned asynchronously, never on quit. The
+    result is judged by dpkg's version; the exit code only picks the words
+    (126: cancelled, 127: no polkit agent, ENOENT: no pkexec). Each failure
+    offers the release page.
   - **macOS**: unzips with `ditto -x -k`, checks the unpacked bundle's
     version, then swaps in a script (`ditto` to a temp name beside the
     bundle, old bundle to `<name>.previous`, temp into place, old one

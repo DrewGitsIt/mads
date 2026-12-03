@@ -54,6 +54,12 @@ mkdir -p "$STAGE"
 tar -xzf "$TARBALL" -C "$STAGE"
 [ -x "$STAGE/bin/mads" ] && [ -f "$STAGE/VERSION.json" ] || die "$base does not hold bin/mads and VERSION.json"
 
+# The deb ships these two outside /opt, as root: fpm keeps the source modes,
+# and a checkout under umask 002 would leave them group-writable, which the
+# app's update install (helperTrusted) rightly refuses. Fix the modes first.
+chmod 755 ui/packaging/deb/mads-install-update
+chmod 644 ui/packaging/deb/com.drewkidwell.mads.install-update.policy
+
 log "packaging $version ($arch)"
 # The tag's v goes: electron-builder wants plain semver for the package version.
 MADS_APP_ARCH="$arch" npm --prefix ui run dist:linux -- "$flag" "-c.extraMetadata.version=${version#v}"
@@ -63,6 +69,18 @@ MADS_APP_ARCH="$arch" npm --prefix ui run dist:linux -- "$flag" "-c.extraMetadat
 asar="$(ls "$ROOT"/dist/app/linux-*unpacked/resources/app.asar 2>/dev/null | head -n 1)"
 [ -n "$asar" ] || die "no linux-*unpacked/resources/app.asar under dist/app"
 node scripts/check-app-modules.mjs "$asar" || die "the packed app is missing modules"
+
+# The update helper and its polkit action must land root-owned, helper 0755
+# and policy 0644; a deb without them still installs but its update prompt
+# would name /bin/sh again.
+debfile="$ROOT/dist/app/mads-app_${version#v}_linux_${arch}.deb"
+if command -v dpkg-deb >/dev/null 2>&1 && [ -f "$debfile" ]; then
+    listing="$(dpkg-deb -c "$debfile")"
+    printf '%s\n' "$listing" | grep -q '^-rwxr-xr-x 0/0 .* \./usr/lib/mads/install-update$' \
+        || die "the deb lacks a root-owned 0755 /usr/lib/mads/install-update"
+    printf '%s\n' "$listing" | grep -q '^-rw-r--r-- 0/0 .* \./usr/share/polkit-1/actions/com\.drewkidwell\.mads\.install-update\.policy$' \
+        || die "the deb lacks a root-owned 0644 polkit policy for the update helper"
+fi
 
 rm -f "$OUT"/mads-app_*
 for ext in AppImage deb; do
