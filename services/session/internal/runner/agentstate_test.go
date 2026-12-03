@@ -332,10 +332,13 @@ func TestAgentStateMirroredOnRecord(t *testing.T) {
 	}
 
 	// Mid-turn: read the record, not the log. Send returns once the turn is
-	// in flight and markAgentWorking has appended, both synchronous.
+	// in flight and markAgentWorking has appended, both synchronous. "slow"
+	// streams until interrupted, so the turn is guaranteed to still be in
+	// flight when the record is read — an "echo" turn can finish first on a
+	// loaded machine and legitimately read idle.
 	ch, unsubscribe := r.Subscribe()
 	defer unsubscribe()
-	if err := r.Send(ctx, "hello"); err != nil {
+	if err := r.Send(ctx, "slow"); err != nil {
 		t.Fatalf("send: %v", err)
 	}
 	inflight, err := data.Session(ctx, sess.ID)
@@ -352,7 +355,10 @@ func TestAgentStateMirroredOnRecord(t *testing.T) {
 		t.Errorf("mid-turn record state = %+v, want a label and a since", *inflight.AgentState)
 	}
 
-	drainText(t, ch)
+	if err := r.Interrupt(ctx); err != nil {
+		t.Fatalf("interrupt: %v", err)
+	}
+	awaitTurnEnd(t, ch)
 	waitAgentStates(t, data, sess.ID, 2)
 
 	// persistTurnEnd runs after onTurnEnd in the pump, so the idle event can
