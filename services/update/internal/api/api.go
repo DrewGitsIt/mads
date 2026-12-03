@@ -37,6 +37,12 @@ const (
 	stageFailed      = "failed"
 )
 
+// What a download in flight is fetching (updateStage.Part).
+const (
+	partServices = "services"
+	partApp      = "app"
+)
+
 const (
 	checkTimeout = 20 * time.Second
 	stageTimeout = 30 * time.Minute
@@ -49,6 +55,9 @@ type UpdateOptions struct {
 	ManifestURL string // used when Config.UpdateFeedURL is empty
 	Keys        []ed25519.PublicKey
 	HTTP        *http.Client
+	// AppInstalled replaces the check of whether a staged app package is
+	// what is installed on disk (app.go); tests set it.
+	AppInstalled AppProbe
 }
 
 // updateCheck is the last POST /update/check, kept in memory for
@@ -73,6 +82,7 @@ type updateCheck struct {
 
 type updateStage struct {
 	Phase   string `json:"phase"`
+	Part    string `json:"part,omitempty"` // while downloading: partServices or partApp
 	Version string `json:"version,omitempty"`
 	Done    int64  `json:"done"`
 	Total   int64  `json:"total"`
@@ -98,6 +108,8 @@ type updateStatus struct {
 	Supervisor     updateSupervisor `json:"supervisor"`
 	PendingRequest *upctl.Request   `json:"pending_request"`
 	Busy           upctl.Busy       `json:"busy"`
+	// App is the Electron shell's part of the update; null without a shell.
+	App *appStatus `json:"app"`
 }
 
 // Server is the update flow: the last check (with the manifest Stage needs)
@@ -111,8 +123,12 @@ type Server struct {
 	// have a live child, so the Update Service asks it (GET /update/internal/busy).
 	Busy func(ctx context.Context) (upctl.Busy, error)
 
-	upd *updater
+	upd    *updater
+	hashes fileHashes
 }
+
+// appFailure is why the app package for a version could not be staged.
+type appFailure struct{ version, msg string }
 
 type updater struct {
 	mu       sync.Mutex
@@ -121,6 +137,7 @@ type updater struct {
 	signed   update.SignedManifest
 	known    *NewestKnown // the last verified check, kept on disk (decision 24)
 	stage    updateStage  // idle, downloading or failed; "staged" is derived from disk
+	appErr   *appFailure // the last app package download that failed
 }
 
 // Options builds a Server.
@@ -192,6 +209,7 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		writeErrMsg(w, http.StatusInternalServerError, "update check: ", err)
 		return
 	}
+	s.pruneApps(s.appInfo()) // packages the running app has caught up with
 	res := updateCheck{CurrentVersion: s.version, CheckedAt: time.Now().UTC()}
 	var m *update.Manifest
 	var signed update.SignedManifest
@@ -218,7 +236,7 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	u := s.upd
 	u.mu.Lock()
 	u.check = &res
-	if res.UpdateAvailable {
+	if res.UpdateAvailable || res.AppUpdateAvailable {
 		u.manifest, u.signed = m, signed
 	} else {
 		u.manifest, u.signed = nil, update.SignedManifest{}
@@ -243,6 +261,9 @@ func (s *Server) judgeManifest(res *updateCheck, m *update.Manifest) {
 		res.Detail = "could not compare versions: " + err.Error()
 		return
 	case cmp == 0:
+		// The services are current, but the app may lag them (the services
+		// were switched without it): the app alone is an update.
+		s.judgeApp(res, m, false)
 		return
 	}
 	if _, err := update.PickServices(m, runtime.GOOS, runtime.GOARCH); err != nil {
@@ -251,12 +272,33 @@ func (s *Server) judgeManifest(res *updateCheck, m *update.Manifest) {
 	}
 	res.UpdateAvailable = true
 	res.Notes = m.Notes
-	for _, a := range m.Artifacts {
-		if a.Kind == update.KindApp && a.OS == runtime.GOOS && a.Arch == runtime.GOARCH {
-			res.AppUpdateAvailable = true
-			res.AppReleaseURL = releasePageURL + m.Version
-			break
+	s.judgeApp(res, m, true)
+}
+
+// judgeApp says whether the manifest has an app update for this device.
+// With a shell known (up.json), that is a package for its kind and an app
+// older than the release; with none known, the manifest merely listing an app
+// package for this platform (decision 18's notice) when services update too.
+func (s *Server) judgeApp(res *updateCheck, m *update.Manifest, servicesUpdate bool) {
+	info := s.appInfo()
+	switch {
+	case info == nil:
+		if !servicesUpdate {
+			return
 		}
+		for _, a := range m.Artifacts {
+			if a.Kind == update.KindApp && a.OS == runtime.GOOS && a.Arch == runtime.GOARCH {
+				res.AppUpdateAvailable = true
+				break
+			}
+		}
+	case info.HasApp():
+		if _, err := update.PickApp(m, runtime.GOOS, runtime.GOARCH, info.Kind); err == nil && update.AppLags(info.Version, m.Version) {
+			res.AppUpdateAvailable = true
+		}
+	}
+	if res.AppUpdateAvailable {
+		res.AppReleaseURL = releasePageURL + m.Version
 	}
 }
 
@@ -333,6 +375,7 @@ func (s *Server) updateStatus(ctx context.Context) (updateStatus, error) {
 			st.PendingRequest = req
 		}
 	}
+	st.App = s.appState()
 	return st, nil
 }
 
@@ -377,17 +420,28 @@ func (s *Server) handleUpdateStage(w http.ResponseWriter, r *http.Request) {
 	}
 	m, signed, c := u.manifest, u.signed, u.check
 	u.mu.Unlock()
-	if c == nil || !c.UpdateAvailable || m == nil {
+	if c == nil || (!c.UpdateAvailable && !c.AppUpdateAvailable) || m == nil {
 		writeErrMsg(w, http.StatusConflict, "update stage: ", errors.New("no update to download; check for updates first"))
 		return
 	}
-	if s.stagedVersion() == m.Version {
-		s.writeUpdateStatus(w, r, http.StatusOK) // already staged
-		return
+	// What is left to fetch: the services unless they are installed, and
+	// the app package the running shell takes unless it is staged.
+	var services *update.Artifact
+	if c.UpdateAvailable && s.stagedVersion() != m.Version {
+		art, err := update.PickServices(m, runtime.GOOS, runtime.GOARCH)
+		if err != nil {
+			writeErrMsg(w, http.StatusConflict, "update stage: ", err)
+			return
+		}
+		services = &art
 	}
-	art, err := update.PickServices(m, runtime.GOOS, runtime.GOARCH)
-	if err != nil {
-		writeErrMsg(w, http.StatusConflict, "update stage: ", err)
+	var app *update.Artifact
+	appKind := ""
+	if art, kind, ok := s.appToStage(m); ok {
+		app, appKind = &art, kind
+	}
+	if services == nil && app == nil {
+		s.writeUpdateStatus(w, r, http.StatusOK) // already staged
 		return
 	}
 	u.mu.Lock()
@@ -396,34 +450,49 @@ func (s *Server) handleUpdateStage(w http.ResponseWriter, r *http.Request) {
 		writeErrMsg(w, http.StatusConflict, "update stage: ", errors.New("a download is already running"))
 		return
 	}
-	u.stage = updateStage{Phase: stageDownloading, Version: m.Version, Total: art.Size}
+	if services != nil {
+		u.stage = updateStage{Phase: stageDownloading, Part: partServices, Version: m.Version, Total: services.Size}
+	} else {
+		u.stage = updateStage{Phase: stageDownloading, Part: partApp, Version: m.Version, Total: app.Size}
+	}
 	u.mu.Unlock()
 
-	go s.runStage(st, m, signed, art)
+	go s.runStage(st, m, signed, services, app, appKind)
 	s.writeUpdateStatus(w, r, http.StatusAccepted)
 }
 
-func (s *Server) runStage(st *installdir.Store, m *update.Manifest, signed update.SignedManifest, art update.Artifact) {
+// runStage fetches the services (if any) and then the app package (if any).
+// A services failure ends it; an app failure leaves the staged services
+// alone and is recorded for the status (app.failed).
+func (s *Server) runStage(st *installdir.Store, m *update.Manifest, signed update.SignedManifest, services, app *update.Artifact, appKind string) {
 	ctx, cancel := context.WithTimeout(context.Background(), stageTimeout)
 	defer cancel()
 	u := s.upd
-	_, err := update.Stage(ctx, s.opts.HTTP, m, art, st, update.StageOptions{
-		Signed: signed,
-		Progress: func(done, total int64) {
+	if services != nil {
+		_, err := update.Stage(ctx, s.opts.HTTP, m, *services, st, update.StageOptions{
+			Signed: signed,
+			Progress: func(done, total int64) {
+				u.mu.Lock()
+				u.stage.Done, u.stage.Total = done, total
+				u.mu.Unlock()
+			},
+		})
+		if err != nil {
+			log.Printf("update: stage %s: %v", m.Version, err)
 			u.mu.Lock()
-			u.stage.Done, u.stage.Total = done, total
+			u.stage = updateStage{Phase: stageFailed, Version: m.Version, Detail: err.Error()}
 			u.mu.Unlock()
-		},
-	})
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if err != nil {
-		log.Printf("update: stage %s: %v", m.Version, err)
-		u.stage = updateStage{Phase: stageFailed, Version: m.Version, Detail: err.Error()}
+			return
+		}
+	}
+	if app != nil {
+		s.stageApp(ctx, m, *app, appKind) // leaves the stage idle
 		return
 	}
 	// "staged" is read off the disk from here on.
+	u.mu.Lock()
 	u.stage = updateStage{Phase: stageIdle}
+	u.mu.Unlock()
 }
 
 type applyBody struct {
@@ -451,6 +520,11 @@ func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 	name := s.stagedVersion()
 	if name == "" {
 		writeErrMsg(w, http.StatusConflict, "update apply: ", errors.New("no staged update; download one first"))
+		return
+	}
+	// Decision 22: not onto services that need a newer app than the one running.
+	if ok, why := s.switchGate(name); !ok {
+		writeErrMsg(w, http.StatusConflict, "update apply: ", errors.New(why))
 		return
 	}
 	if err := upctl.WriteRequest(s.home, upctl.Request{Name: name, Mode: body.Mode}); err != nil {

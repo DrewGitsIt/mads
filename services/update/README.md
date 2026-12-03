@@ -18,6 +18,14 @@ It owns:
 - **Download and staging**: one download at a time, verified and unpacked as a new
   tree under `$MADS_HOME/versions/` (`pkg/installdir`). A staged version survives a
   restart: it is derived from disk, not remembered.
+- **The app package** (R4b): when the Electron shell that started `mads up` is
+  known (`run/up.json`'s `app`), `POST /update/stage` also downloads the package
+  matching it (AppImage, deb) into `$MADS_HOME/staged/app/<version>/`, verified
+  against the signed manifest, and `GET /update/status`'s `app` says what the
+  shell should do (`download`, `install`, `relaunch`). The shell installs it;
+  this service never does. `POST /update/apply` is refused (409) while the
+  staged release's `shell_api` exceeds the running shell's, until the app
+  package is installed. See `app.go`.
 - **Apply requests**: `POST /update/apply` writes the request file
   (`pkg/upctl`: switch to this version, now or when idle); `DELETE /update/apply`
   withdraws it. It also reports the switch's progress and `mads up`'s state in
@@ -64,6 +72,7 @@ e2e and `scripts/e2esmoke` harnesses start only the Router and Data Service, so
 ## Layout
 
 - `main.go`: flags, the front door, the busy callback to the Router.
+- `internal/api/app.go`: the app layer's policy (`decideApp`, `shellGate`) and its disk probes.
 - `internal/api`: the handlers and their tests (check, stage, status, apply, cancel).
 - The end-to-end gate (real CLI, Router, this service, a signed test release) is
   `scripts/updatesmoke`, run by `scripts/release-gate.sh`.

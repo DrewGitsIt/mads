@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/drewkidwell/mads/pkg/installdir"
+	"github.com/drewkidwell/mads/pkg/upctl"
 	"github.com/drewkidwell/mads/pkg/update"
 )
 
@@ -37,13 +38,30 @@ type Release struct {
 	// Client is the server's HTTP client.
 	Client *http.Client
 
+	// Apps is the app packages served, by kind: their file name and bytes.
+	Apps map[string]App
+
 	srv *httptest.Server
+}
+
+// App is one served app package.
+type App struct {
+	Name   string
+	Body   []byte
+	SHA256 string
 }
 
 // Options shape the release. The zero value is a plain services-only release.
 type Options struct {
-	// WithApp adds an app package for this platform to the manifest.
+	// WithApp adds an AppImage package for this platform to the manifest.
 	WithApp bool
+	// AppKinds adds an app package of each kind ("appimage", "deb") for
+	// this platform; WithApp is AppKinds: {"appimage"}.
+	AppKinds []string
+	// CorruptApp serves app packages whose bytes differ from the manifest's hash.
+	CorruptApp bool
+	// ShellAPI is the manifest's shell_api (default 1).
+	ShellAPI int
 	// Notes is the manifest's release notes.
 	Notes string
 	// Delay holds the tarball response for this long, so a test can see a
@@ -75,17 +93,35 @@ func Serve(t testing.TB, version string, o Options) *Release {
 		time.Sleep(o.Delay)
 		_, _ = w.Write(tarball)
 	})
-	m := update.Manifest{Version: version, PublishedAt: time.Now().UTC(), Notes: o.Notes}
+	shellAPI := o.ShellAPI
+	if shellAPI == 0 {
+		shellAPI = 1
+	}
+	m := update.Manifest{Version: version, PublishedAt: time.Now().UTC(), Notes: o.Notes, ShellAPI: shellAPI}
 	if !o.NoServices {
 		m.Artifacts = append(m.Artifacts, update.Artifact{
 			Kind: update.KindServices, OS: runtime.GOOS, Arch: runtime.GOARCH, Name: "mads-services.tar.gz",
 			URL: srv.URL + "/mads-services.tar.gz", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(tarball)),
 		})
 	}
+	kinds := o.AppKinds
 	if o.WithApp {
+		kinds = append(kinds[:len(kinds):len(kinds)], upctl.AppAppImage)
+	}
+	apps := map[string]App{}
+	for _, kind := range kinds {
+		name := "mads-app_" + version + "_" + runtime.GOOS + "_" + runtime.GOARCH + update.AppExt(kind)
+		b := []byte("fake " + kind + " package of " + version + "\n")
+		sum := sha256.Sum256(b)
+		apps[kind] = App{Name: name, Body: b, SHA256: hex.EncodeToString(sum[:])}
+		served := b
+		if o.CorruptApp {
+			served = bytes.ToUpper(b)
+		}
+		mux.HandleFunc("/"+name, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(served) })
 		m.Artifacts = append(m.Artifacts, update.Artifact{
-			Kind: update.KindApp, OS: runtime.GOOS, Arch: runtime.GOARCH, Name: "mads.AppImage",
-			URL: srv.URL + "/mads.AppImage", SHA256: strings.Repeat("0", 64), Size: 1,
+			Kind: update.KindApp, OS: runtime.GOOS, Arch: runtime.GOARCH, Name: name,
+			URL: srv.URL + "/" + name, SHA256: apps[kind].SHA256, Size: int64(len(b)),
 		})
 	}
 	body, _ := json.Marshal(m)
@@ -93,7 +129,7 @@ func Serve(t testing.TB, version string, o Options) *Release {
 	mux.HandleFunc("/manifest.json.sig", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(ed25519.Sign(priv, body))
 	})
-	return &Release{ManifestURL: srv.URL + "/manifest.json", Keys: []ed25519.PublicKey{pub}, Client: srv.Client(), srv: srv}
+	return &Release{ManifestURL: srv.URL + "/manifest.json", Keys: []ed25519.PublicKey{pub}, Client: srv.Client(), Apps: apps, srv: srv}
 }
 
 // Key generates a signing key that signs nothing here: trust it to prove an

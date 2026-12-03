@@ -149,16 +149,9 @@ func Stage(ctx context.Context, client *http.Client, m *Manifest, art Artifact, 
 		return res, nil
 	}
 
-	if art.Size <= 0 || art.Size > maxDownloadBytes {
-		return res, fmt.Errorf("update: artifact %s declares size %d", art.Name, art.Size)
-	}
-	want := strings.ToLower(art.SHA256)
-	if b, err := hex.DecodeString(want); err != nil || len(b) != sha256.Size {
-		return res, fmt.Errorf("update: artifact %s has no valid sha256", art.Name)
-	}
-	base := filepath.Base(art.Name)
-	if art.Name == "" || base != art.Name || base == "." || base == ".." || strings.HasPrefix(base, ".") {
-		return res, fmt.Errorf("update: artifact name %q is not a plain file name", art.Name)
+	want, base, err := checkArtifact(art)
+	if err != nil {
+		return res, err
 	}
 
 	staged := filepath.Join(store.Home, stagedDir)
@@ -204,6 +197,24 @@ func Stage(ctx context.Context, client *http.Client, m *Manifest, art Artifact, 
 		return res, err
 	}
 	return res, nil
+}
+
+// checkArtifact validates what a manifest says about one download before
+// anything is fetched: a sane size, a sha256, and a plain file name. It
+// returns the lowercase hash and the name.
+func checkArtifact(art Artifact) (want, base string, err error) {
+	if art.Size <= 0 || art.Size > maxDownloadBytes {
+		return "", "", fmt.Errorf("update: artifact %s declares size %d", art.Name, art.Size)
+	}
+	want = strings.ToLower(art.SHA256)
+	if b, err := hex.DecodeString(want); err != nil || len(b) != sha256.Size {
+		return "", "", fmt.Errorf("update: artifact %s has no valid sha256", art.Name)
+	}
+	base = filepath.Base(art.Name)
+	if art.Name == "" || base != art.Name || base == "." || base == ".." || strings.HasPrefix(base, ".") {
+		return "", "", fmt.Errorf("update: artifact name %q is not a plain file name", art.Name)
+	}
+	return want, base, nil
 }
 
 // download fetches art.URL into dest, which it removes on any failure. The

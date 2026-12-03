@@ -10,6 +10,7 @@ package updatesmoke
 import (
 	"context"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"net"
 	"net/http"
@@ -136,7 +137,7 @@ func TestUpdateEndToEnd(t *testing.T) {
 	routerBin := build(t, bins, "router", "./services/router")
 	updateBin := build(t, bins, "update", "./services/update", "updatetest")
 
-	rel := updatetest.Serve(t, newVersion, updatetest.Options{Notes: "e2e notes"})
+	rel := updatetest.Serve(t, newVersion, updatetest.Options{Notes: "e2e notes", WithApp: true})
 	der, err := x509.MarshalPKIXPublicKey(rel.Keys[0])
 	if err != nil {
 		t.Fatal(err)
@@ -147,6 +148,16 @@ func TestUpdateEndToEnd(t *testing.T) {
 	}
 
 	if _, err := localauth.LoadOrCreate(home); err != nil {
+		t.Fatal(err)
+	}
+	// This process plays the `mads up` of an AppImage shell (decision 20): the
+	// Update Service reads its identity from up.json and stages the matching package.
+	appFile := filepath.Join(t.TempDir(), "mads.AppImage")
+	if err := os.WriteFile(appFile, []byte("old app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := upctl.WriteState(home, upctl.State{PID: os.Getpid(), Version: runningVersion,
+		App: &upctl.AppInfo{Kind: upctl.AppAppImage, Version: "1.0.0", ShellAPI: 1, Path: appFile}}); err != nil {
 		t.Fatal(err)
 	}
 	dataAddr, routerAddr, updateAddr := freeAddr(t), freeAddr(t), freeAddr(t)
@@ -184,6 +195,40 @@ func TestUpdateEndToEnd(t *testing.T) {
 	mustContain(run("stage"), "staged "+newVersion)
 	if _, err := os.Stat(installdir.New(home).Dir(newVersion)); err != nil {
 		t.Errorf("the staged tree is not under versions/: %v", err)
+	}
+
+	// The app package for this shell was staged beside the services, hash-verified.
+	want := rel.Apps[upctl.AppAppImage]
+	staged, err := os.ReadFile(filepath.Join(home, "staged", "app", newVersion, want.Name))
+	if err != nil || string(staged) != string(want.Body) {
+		t.Errorf("staged app package: %q, %v", staged, err)
+	}
+	var st struct {
+		App *struct {
+			Action     string `json:"action"`
+			StagedPath string `json:"staged_path"`
+		} `json:"app"`
+	}
+	tok, err := localauth.ClientToken(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req0, _ := http.NewRequest(http.MethodGet, "http://"+routerAddr+"/update/status", nil)
+	localauth.SetBearer(req0, tok)
+	resp, err := http.DefaultClient.Do(req0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if st.App == nil || st.App.Action != "install" || !strings.HasSuffix(st.App.StagedPath, want.Name) {
+		t.Errorf("status app through the Router = %+v, want an install of %s", st.App, want.Name)
+	}
+	// No `mads up` from here on, as in a dev run.
+	if err := upctl.ClearState(home); err != nil {
+		t.Fatal(err)
 	}
 
 	mustContain(run("apply"), "recorded the switch to "+newVersion, "mads up isn't running")
