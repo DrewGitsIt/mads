@@ -330,6 +330,8 @@ func cmdUp(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		u.dataLogSize = fi.Size()
 	}
 
+	defer survivePipes()()
+
 	// Stop on a signal, or stdin's EOF. Later signals are swallowed: a
 	// second Ctrl-C must not abandon the stop halfway.
 	ctx, cancel := context.WithCancel(context.Background())
@@ -628,7 +630,8 @@ func (u *upRun) start(name, bin string, args ...string) (*upService, error) {
 		cmd.Dir = h
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
+	dieWithParent(cmd.SysProcAttr)
+	if err := services.start(cmd); err != nil {
 		_ = lf.Close()
 		return nil, fmt.Errorf("up: start %s: %w", name, err)
 	}
