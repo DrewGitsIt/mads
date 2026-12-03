@@ -533,3 +533,26 @@ nothing here makes a network call, so it isn't an update check (spec §14.3).
 - **Not exercised for real:** no update was actually run on this
   device's harnesses, because that would change your installed tools.
   The job path is covered by tests with self-rewriting stand-ins.
+
+## Increment 4: remote harness actions (waiting on releases R6)
+
+Releases decisions 19–26 (`docs/RELEASES-DESIGN.md` on main, d69b340a) set
+the shape. Remote pin and update plug into it rather than building their
+own:
+
+- **One generic remote-action runner in the Router**, pulled out of sign-in
+  from any device. It binds each action to the device that started it,
+  records it in the device activity log, and revokes it when that device's
+  grant is dropped. Admin level only.
+- **Progress is durable milestone events on the host's own log**, read by
+  the requester through `/peers/<host>/events`; the host never pushes. For
+  harnesses: `harness.update_requested`, `harness.update_done` and
+  `harness.update_failed` (and the same shape for a remote pin). The
+  update's output tail stays on the runner's starter-only long-poll, not
+  the log.
+- **The last hop is local.** The runner calls `harnessinv.Service`
+  (`StartUpdate`, `SetPin`) directly. The existing local routes don't
+  change.
+- **Not started:** the runner's API comes after releases R4b and R5. The
+  releases session will say when its interface is on main. Until then,
+  `POST /harnesses/{id}/update` and the pin routes stay Deny over the mesh.
