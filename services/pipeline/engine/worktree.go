@@ -44,6 +44,13 @@ type worktrees struct {
 	setupEr error
 	land    landQueue // exactly one land attempt at a time, stable FIFO order
 
+	// wtMu serialises `git worktree` subcommands (add, remove, prune). Git
+	// doesn't: an add lists the existing worktrees while another add is
+	// still writing its admin directory, and fails with "failed to read
+	// .git/worktrees/<id>/commondir" (about 1 pair in 300 raced adds). The
+	// engine starts tasks concurrently, so it must not race itself.
+	wtMu sync.Mutex
+
 	forkMu sync.Mutex
 	forks  map[string]string // task ID -> trunk HEAD at worktree creation (the fork point)
 }
@@ -72,6 +79,10 @@ func (w *worktrees) fork(taskID string) string {
 
 // git runs one git command in dir.
 func (w *worktrees) git(ctx context.Context, dir string, args ...string) (string, error) {
+	if len(args) > 0 && args[0] == "worktree" {
+		w.wtMu.Lock()
+		defer w.wtMu.Unlock()
+	}
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	// Identity for engine safety commits, without touching user config.
