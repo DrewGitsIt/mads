@@ -74,7 +74,8 @@ node scripts/check-app-modules.mjs "$asar" || die "the packed app is missing mod
 # and policy 0644; a deb without them still installs but its update prompt
 # would name /bin/sh again.
 debfile="$ROOT/dist/app/mads-app_${version#v}_linux_${arch}.deb"
-if command -v dpkg-deb >/dev/null 2>&1 && [ -f "$debfile" ]; then
+[ -f "$debfile" ] || die "no deb at $debfile"
+if command -v dpkg-deb >/dev/null 2>&1; then
     listing="$(dpkg-deb -c "$debfile")"
     printf '%s\n' "$listing" | grep -q '^-rwxr-xr-x 0/0 .* \./usr/lib/mads/install-update$' \
         || die "the deb lacks a root-owned 0755 /usr/lib/mads/install-update"
