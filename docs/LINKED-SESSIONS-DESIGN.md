@@ -342,7 +342,8 @@ label in the text, the way Claude Code wraps its own peer messages:
 4. **L2b Digest path**: turn-completion → fast-model digest → queued delivery
    to monitor sessions; cadence knob on the link (`per_turn` / `on_signal` /
    `manual_only`, decision 4). Shipped: `on_signal`'s push half is
-   digestwatch.SignalWatcher → job.DeliverSignal.
+   digestwatch.SignalWatcher → job.DeliverSignal (since 2026-12-04, the
+   signal reaction, job.SignalReactor: docs/REACTIONS-DESIGN.md).
 5. **L2c Leader capability**: agent tool (message subject / fetch summary /
    list links), async replies as events. Shipped: Router endpoints
    (`GET /sessions/{id}/orchestrate/subjects`, `GET .../orchestrate/summary`,

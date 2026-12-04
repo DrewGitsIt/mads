@@ -12,16 +12,17 @@ import (
 	"github.com/drewkidwell/mads/pkg/registryclient"
 	"github.com/drewkidwell/mads/providers/fastmodel"
 	"github.com/drewkidwell/mads/services/data/datatest"
-	"github.com/drewkidwell/mads/services/router/internal/digestwatch"
 	"github.com/drewkidwell/mads/services/router/internal/job"
+	"github.com/drewkidwell/mads/services/router/internal/reaction"
 )
 
-// TestWatchersKeepWorkingAcrossARotation (docs/LOCAL-FRONT-DOOR-DESIGN.md
+// TestReactionsKeepWorkingAcrossARotation (docs/LOCAL-FRONT-DOOR-DESIGN.md
 // round 2): against a Data Service behind the front door, a rotation ends
-// every stream opened with the old token. The watchers must subscribe again
-// — with the new token, from the last seq they saw — and keep working:
-// an event before the rotation and one after are each acted on exactly once.
-func TestWatchersKeepWorkingAcrossARotation(t *testing.T) {
+// every stream opened with the old token. The reactions Engine must
+// subscribe again — with the new token, from the head, sweeping the gap —
+// and keep working: an event before the rotation and one after are each
+// acted on exactly once.
+func TestReactionsKeepWorkingAcrossARotation(t *testing.T) {
 	g := datatest.StartGuarded(t)
 	data := dataclient.New(g.URL, "router", dataclient.WithTokenSource(localauth.FileSource(g.TokenFile)))
 	live := mustCreateSession(t, data, contracts.Session{Name: "live"})
@@ -33,7 +34,7 @@ func TestWatchersKeepWorkingAcrossARotation(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	go digestwatch.NewMergeWatcher(data, jobs).Run(ctx)
+	go reaction.New(data, job.NewFolderNoticeReactor(jobs)).Run(ctx)
 
 	appendMerge := func(title string) {
 		t.Helper()
@@ -49,7 +50,7 @@ func TestWatchersKeepWorkingAcrossARotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	// This call carries the new token; the Data door notices the rotation
-	// and ends the watcher's old stream.
+	// and ends the Engine's old stream.
 	appendMerge("after")
 	eventually(t, 10*time.Second, func() bool { return server.count() >= 2 })
 	time.Sleep(500 * time.Millisecond)

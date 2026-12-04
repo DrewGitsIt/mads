@@ -57,7 +57,6 @@ import (
 	"github.com/drewkidwell/mads/services/router/internal/signin"
 	"github.com/drewkidwell/mads/services/router/internal/static"
 	"github.com/drewkidwell/mads/services/router/internal/supervisor"
-	"github.com/drewkidwell/mads/services/router/internal/synthwatch"
 )
 
 // shutdownGrace bounds how long the HTTP server and tracked children get to
@@ -588,24 +587,16 @@ func main() {
 	watcher := digestwatch.NewWatcher(data, jobs)
 	go watcher.Run(ctx)
 
-	// Owed-once reactions (docs/REACTIONS-DESIGN.md): follows the log from
+	// Owed-once reactions (docs/REACTIONS-DESIGN.md) — digests, signals,
+	// folder-change notices, task synthesis: follows the log from
 	// its head, sweeps every reader's marker at boot and on reconnect, and
 	// stays off (loudly) against a Data Service without markers.
-	reactions := reaction.New(data, job.NewDigestReactor(jobs))
+	reactions := reaction.New(data, job.Reactors(jobs)...)
 	go reactions.Run(ctx)
-
-	signalWatcher := digestwatch.NewSignalWatcher(data, jobs)
-	go signalWatcher.Run(ctx)
 
 	// A device whose grant drops below chat, or that is unpaired, loses its
 	// sign-ins.
 	go hostaction.FollowGrants(ctx, data, signIns.Host(), remoteUpdates.Host())
-
-	mergeWatcher := digestwatch.NewMergeWatcher(data, jobs)
-	go mergeWatcher.Run(ctx)
-
-	synthWatcher := synthwatch.NewWatcher(data, jobs, resolveFastModel)
-	go synthWatcher.Run(ctx)
 
 	// Waited for at shutdown: its Run flushes what it holds back (within
 	// meshFlushWait).

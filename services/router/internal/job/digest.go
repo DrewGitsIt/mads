@@ -201,7 +201,7 @@ func (r *DigestReactor) reconcile(ctx context.Context, deps Deps, key string, ow
 		// (2026-10-19). It is meant to return as an intent-based
 		// classifier, developed separately (not a frontier/fast LLM
 		// call); that is where a wake would be re-added. Until then the
-		// deterministic signals (DeliverSignal) are the only wakes.
+		// deterministic signals (SignalReactor) are the only wakes.
 		_, err := deps.Data.AppendLinkDigestRow(ctx, link.ID, row)
 		return written(link, through, err)
 	}

@@ -1,0 +1,233 @@
+package job_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/drewkidwell/mads/pkg/contracts"
+	"github.com/drewkidwell/mads/pkg/dataclient"
+	"github.com/drewkidwell/mads/pkg/registryclient"
+	"github.com/drewkidwell/mads/providers/fastmodel"
+	"github.com/drewkidwell/mads/services/data/datatest"
+	"github.com/drewkidwell/mads/services/router/internal/job"
+	"github.com/drewkidwell/mads/services/router/internal/reaction"
+)
+
+// signalFixture is a watched session with one on_signal leader, asleep:
+// a wake goes through the waker, which "starts" it at the capture server.
+type signalFixture struct {
+	data    *dataclient.Client
+	watched contracts.Session
+	leader  contracts.Session
+	link    contracts.Link
+	server  *captureServer
+	waker   *stubWaker
+	runner  *job.Runner
+}
+
+func newSignalFixture(t *testing.T) signalFixture {
+	t.Helper()
+	data := dataclient.New(datatest.Start(t), "router")
+	enableLinkedSessions(t, data)
+	f := signalFixture{data: data}
+	f.watched = mustCreateSession(t, data, contracts.Session{Name: "watched session"})
+	f.leader = mustCreateSession(t, data, contracts.Session{Name: "leader"})
+	f.link = mustCreateLink(t, data, contracts.LinkRequest{
+		GrantingSessionID: f.leader.ID, SubjectSessionID: f.watched.ID,
+		Grants: []contracts.Grant{contracts.GrantRead}, Cadence: contracts.CadenceOnSignal,
+	})
+	f.server = newCaptureServer(t, http.StatusAccepted)
+	f.waker = &stubWaker{addrs: map[string]string{f.leader.ID: f.server.addr()}}
+	f.runner = job.New(data, fastmodel.NewWithBackend(&countingBackend{}, fastmodel.Config{}), registryclient.New(""))
+	f.runner.SetResolver(stubResolver{})
+	f.runner.SetWaker(f.waker)
+	return f
+}
+
+// reconcile reconciles the link once, as a boot sweep does.
+func (f signalFixture) reconcile(t *testing.T) reaction.Outcome {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return reaction.ReconcileOnce(ctx, f.data, job.NewSignalReactor(f.runner), f.link.ID)
+}
+
+func (f signalFixture) marker(t *testing.T) int64 {
+	t.Helper()
+	return reactorMarker(t, f.data, contracts.ReactorSignal, f.link.ID)
+}
+
+func (f signalFixture) appendEvent(t *testing.T, typ contracts.EventType, payload any) int64 {
+	t.Helper()
+	raw, _ := json.Marshal(payload)
+	env := &contracts.Envelope{Type: typ, SessionID: f.watched.ID, Payload: raw}
+	if err := f.data.Append(context.Background(), env); err != nil {
+		t.Fatalf("append %s: %v", typ, err)
+	}
+	return env.Seq
+}
+
+// The 2026-11-25 shape: a crash followed by a session start is owed
+// nothing — no notice, no wake — and is consumed. A crash with no start
+// since is owed exactly once.
+func TestSignalCrashOwedOnlyUntilTheSessionStarts(t *testing.T) {
+	f := newSignalFixture(t)
+	crashed := f.appendEvent(t, contracts.SessionCrashed, map[string]string{"reason": "exit status 1"})
+	startAgent(t, f.data, f.watched.ID)
+	f.reconcile(t)
+	if f.server.count() != 0 || len(f.waker.wokenIDs()) != 0 {
+		t.Fatalf("a recovered crash: %d deliveries, woken %v; want nothing", f.server.count(), f.waker.wokenIDs())
+	}
+	if got := f.marker(t); got != crashed {
+		t.Fatalf("marker = %d, want %d (the recovered crash consumed)", got, crashed)
+	}
+
+	seq := f.appendEvent(t, contracts.SessionCrashed, map[string]string{"reason": "exit status 2"})
+	f.reconcile(t)
+	f.reconcile(t) // a restart's sweep
+	if f.server.count() != 1 || len(f.waker.wokenIDs()) != 1 {
+		t.Fatalf("an unrecovered crash: %d deliveries, %d wakes; want exactly 1 each", f.server.count(), len(f.waker.wokenIDs()))
+	}
+	if text := f.server.requests()[0].Text; !strings.Contains(text, "The session crashed: exit status 2") || strings.Contains(text, "exit status 1") {
+		t.Errorf("notice %q, want only the unrecovered crash", text)
+	}
+	if got := f.marker(t); got != seq {
+		t.Fatalf("marker = %d, want %d", got, seq)
+	}
+}
+
+// A permission request that has been resolved is owed nothing; one still
+// waiting is.
+func TestSignalResolvedPermissionNotOwed(t *testing.T) {
+	f := newSignalFixture(t)
+	f.appendEvent(t, contracts.SessionPermissionRequested, map[string]string{"request_id": "req_1", "tool": "Bash"})
+	f.appendEvent(t, contracts.SessionPermissionResolved, map[string]string{"request_id": "req_1", "status": "allowed"})
+	f.reconcile(t)
+	if f.server.count() != 0 || len(f.waker.wokenIDs()) != 0 {
+		t.Fatalf("a resolved permission: %d deliveries, woken %v; want nothing", f.server.count(), f.waker.wokenIDs())
+	}
+
+	f.appendEvent(t, contracts.SessionPermissionRequested, map[string]string{"request_id": "req_2", "tool": "Write"})
+	f.reconcile(t)
+	if f.server.count() != 1 || !strings.HasPrefix(f.server.requests()[0].Text, "Waiting on permission to use Write.") {
+		t.Fatalf("a waiting permission: deliveries %+v, want its notice once", f.server.requests())
+	}
+}
+
+// A task that is no longer blocked is owed nothing, nor is a deleted one;
+// a task blocked twice is told once.
+func TestSignalTaskNoLongerBlockedNotOwed(t *testing.T) {
+	f := newSignalFixture(t)
+	task := seedBlockedTask(t, f.data, f.watched.ID, "wire the adapter", "missing credentials")
+	setTaskStatus(t, f.data, task.ID, contracts.StatusBlocked)
+	setTaskStatus(t, f.data, task.ID, contracts.StatusInProgress)
+	f.reconcile(t)
+	if f.server.count() != 0 || len(f.waker.wokenIDs()) != 0 {
+		t.Fatalf("an unblocked task: %d deliveries, woken %v; want nothing", f.server.count(), f.waker.wokenIDs())
+	}
+
+	setTaskStatus(t, f.data, task.ID, contracts.StatusBlocked)
+	setTaskStatus(t, f.data, task.ID, contracts.StatusInProgress)
+	setTaskStatus(t, f.data, task.ID, contracts.StatusBlocked)
+	f.reconcile(t)
+	if f.server.count() != 1 {
+		t.Fatalf("blocked again: %d deliveries, want 1", f.server.count())
+	}
+	if n := strings.Count(f.server.requests()[0].Text, `"wire the adapter" is now blocked`); n != 1 {
+		t.Errorf("notice names the block %d times, want once: %q", n, f.server.requests()[0].Text)
+	}
+}
+
+// Several owed signals for one link go out as one notice, with one wake:
+// it wakes because some signal does, and offers NOOP only if every one
+// would (here a done task would, a blocked one wouldn't).
+func TestSignalSeveralOwedAreOneNoticeOneWake(t *testing.T) {
+	f := newSignalFixture(t)
+	blocked := seedBlockedTask(t, f.data, f.watched.ID, "wire the adapter", "missing credentials")
+	done := seedBlockedTask(t, f.data, f.watched.ID, "write the docs", "n/a")
+	f.appendEvent(t, contracts.SessionPermissionRequested, map[string]string{"request_id": "req_1", "tool": "Bash"})
+	setTaskStatus(t, f.data, done.ID, contracts.StatusDone)
+	setTaskStatus(t, f.data, blocked.ID, contracts.StatusBlocked)
+	f.appendEvent(t, contracts.SessionCrashed, map[string]string{"reason": "exit status 2"})
+
+	if _, ok := f.reconcile(t).(reaction.Consumed); !ok {
+		t.Fatal("not consumed")
+	}
+	if f.server.count() != 1 || len(f.waker.wokenIDs()) != 1 {
+		t.Fatalf("%d deliveries, %d wakes; want one notice and one wake", f.server.count(), len(f.waker.wokenIDs()))
+	}
+	text := f.server.requests()[0].Text
+	for _, want := range []string{"Waiting on permission to use Bash.", `"write the docs" is now done`, `"wire the adapter" is now blocked`, "Blocker: missing credentials", "The session crashed: exit status 2"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("combined notice missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Index(text, "permission") > strings.Index(text, "crashed") {
+		t.Errorf("combined notice out of order:\n%s", text)
+	}
+	if strings.Contains(text, "NOOP") {
+		t.Errorf("combined notice offers NOOP though a blocked task needs a decision:\n%s", text)
+	}
+
+	// Only done and a permission: every signal offers NOOP, so the notice does.
+	other := seedBlockedTask(t, f.data, f.watched.ID, "ship it", "n/a")
+	setTaskStatus(t, f.data, other.ID, contracts.StatusDone)
+	f.appendEvent(t, contracts.SessionPermissionRequested, map[string]string{"request_id": "req_2", "tool": "Write"})
+	f.reconcile(t)
+	if f.server.count() != 2 || !strings.Contains(f.server.requests()[1].Text, "NOOP") {
+		t.Fatalf("second notice = %+v, want one offering NOOP", f.server.requests())
+	}
+}
+
+// When the wake and the hold both fail, the signals stay owed: a Retry with
+// the marker where it was, and the retry delivers them.
+func TestSignalPushFailedRetries(t *testing.T) {
+	base := datatest.Start(t)
+	target, _ := url.Parse(base)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var failHolds atomic.Bool
+	failHolds.Store(true)
+	flaky := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failHolds.Load() && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/digests") {
+			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(flaky.Close)
+	data := dataclient.New(base, "router")
+	enableLinkedSessions(t, data)
+	watched := mustCreateSession(t, data, contracts.Session{Name: "watched"})
+	leader := mustCreateSession(t, data, contracts.Session{Name: "leader"})
+	link := mustCreateLink(t, data, contracts.LinkRequest{
+		GrantingSessionID: leader.ID, SubjectSessionID: watched.ID,
+		Grants: []contracts.Grant{contracts.GrantRead}, Cadence: contracts.CadenceOnSignal,
+	})
+	runner := job.New(dataclient.New(flaky.URL, "router"), fastmodel.NewWithBackend(&countingBackend{}, fastmodel.Config{}), registryclient.New(""))
+	runner.SetResolver(stubResolver{}) // asleep, and no waker: the wake fails
+	before := reactorMarker(t, data, contracts.ReactorSignal, link.ID)
+
+	out := runSignal(t, data, runner, watched.ID, job.Signal{Kind: job.SignalCrash, Reason: "exit status 2"})[link.ID]
+	if _, ok := out.(reaction.Retry); !ok {
+		t.Fatalf("outcome = %#v, want a Retry", out)
+	}
+	if got := reactorMarker(t, data, contracts.ReactorSignal, link.ID); got != before {
+		t.Fatalf("marker moved to %d with nothing delivered or held", got)
+	}
+
+	failHolds.Store(false)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	reaction.ReconcileOnce(ctx, data, job.NewSignalReactor(runner), link.ID)
+	if c, _ := data.DeferredLinkCounts(ctx); c[leader.ID] != 1 {
+		t.Fatalf("after the retry, held for the leader = %v, want 1", c)
+	}
+}

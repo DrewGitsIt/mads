@@ -276,7 +276,7 @@ func bootPostJSON(t *testing.T, url string, body, out any) *http.Response {
 // TestDigestwatchSubscribesAtBootAndDeliversDigest is the regression this
 // class of bug needs: boot the REAL router binary (not a hand-wired
 // newMux/digestwatch.NewWatcher construction) against a real Data Service,
-// and assert digestwatch reaches subscribed for both watchers with no
+// and assert the title watcher and the reactions reach subscribed with no
 // "status 422" anywhere in its log — then drive a live turn-ended digest
 // end to end through the real boot path (real router → real supervisor →
 // spawned session children), proving the whole seam actually works when
@@ -341,11 +341,10 @@ func TestDigestwatchSubscribesAtBootAndDeliversDigest(t *testing.T) {
 		t.Fatalf("booting the Router created %s/.hermes (%v): something ran hermes-acp", homeDir, err)
 	}
 
-	// Both watchers (turn-ended titles, attention signals) and the
-	// reactions must reach subscribed — this is the "no 422 at boot"
-	// acceptance criterion.
+	// The title watcher and the reactions must reach subscribed — this is
+	// the "no 422 at boot" acceptance criterion.
 	bootEventually(t, 5*time.Second, func() bool {
-		return router.stderr.count("digestwatch: subscribed to ") >= 2 &&
+		return router.stderr.count("digestwatch: subscribed to ") >= 1 &&
 			router.stderr.count("reactions: subscribed") >= 1
 	})
 	if n := router.stderr.count("status 422"); n != 0 {

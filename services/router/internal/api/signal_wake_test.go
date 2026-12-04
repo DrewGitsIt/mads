@@ -14,17 +14,18 @@ import (
 	"github.com/drewkidwell/mads/services/data/datatest"
 	"github.com/drewkidwell/mads/services/router/internal/api"
 	"github.com/drewkidwell/mads/services/router/internal/job"
+	"github.com/drewkidwell/mads/services/router/internal/reaction"
 	"github.com/drewkidwell/mads/services/router/internal/supervisor"
 )
 
-// TestTaskTerminalSignalWakesDormantPipelineSession is the end-to-end seam
-// for a pipeline whose own session has no live child (the Router restarted
-// under it): a blocked-task signal over the session's implicit hand-raiser
-// wakes a real Session Service child through the wake hook api.New installs
-// on the job runner, and the notice, blocker included, lands in that child's
-// transcript. Several signals racing for the same dormant session share one
-// wake: the tracked child never changes underneath them.
-func TestTaskTerminalSignalWakesDormantPipelineSession(t *testing.T) {
+// TestTaskTerminalSignalWakesDormantLeader is the end-to-end seam for a
+// leader with no live child (the Router restarted under it): a blocked-task
+// signal on a session it reads wakes a real Session Service child through
+// the wake hook api.New installs on the job runner, and the notice, blocker
+// included, lands in that child's transcript. Several links' signals
+// reconciling at once for the same dormant leader share one wake: the
+// tracked child never changes underneath them.
+func TestTaskTerminalSignalWakesDormantLeader(t *testing.T) {
 	base := datatest.Start(t)
 	data := dataclient.New(base, "router")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -48,46 +49,49 @@ func TestTaskTerminalSignalWakesDormantPipelineSession(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	id := createSessionDirect(t, base, contracts.Session{Name: "dormant leader", Provider: "fake"})
-	if _, err := data.CreateHandRaiser(ctx, id); err != nil {
-		t.Fatalf("CreateHandRaiser: %v", err)
+	const racers = 3
+	var links []string
+	for range racers {
+		subject := createSessionDirect(t, base, contracts.Session{Name: "worker"})
+		link, err := data.CreateLink(ctx, contracts.LinkRequest{
+			GrantingSessionID: id, SubjectSessionID: subject,
+			Grants: []contracts.Grant{contracts.GrantRead}, Cadence: contracts.CadenceOnSignal,
+		})
+		if err != nil {
+			t.Fatalf("CreateLink: %v", err)
+		}
+		links = append(links, link.ID)
+		task := contracts.Task{SessionID: subject, Title: "wire the adapter", Source: "test", Status: contracts.StatusInProgress}
+		if err := data.CreateTask(ctx, &task); err != nil {
+			t.Fatalf("CreateTask: %v", err)
+		}
+		note := contracts.Note{Type: contracts.NoteBlocker, Content: "missing credentials"}
+		if err := data.AddNote(ctx, task.ID, &note); err != nil {
+			t.Fatalf("AddNote: %v", err)
+		}
+		task.Status = contracts.StatusBlocked
+		if err := data.UpdateTask(ctx, &task); err != nil {
+			t.Fatalf("UpdateTask: %v", err)
+		}
 	}
-	task := contracts.Task{SessionID: id, Title: "wire the adapter", Source: "test", Status: contracts.StatusInProgress}
-	if err := data.CreateTask(ctx, &task); err != nil {
-		t.Fatalf("CreateTask: %v", err)
-	}
-	note := contracts.Note{Type: contracts.NoteBlocker, Content: "missing credentials"}
-	if err := data.AddNote(ctx, task.ID, &note); err != nil {
-		t.Fatalf("AddNote: %v", err)
-	}
-	if _, ok := sup.SessionAddr(id); ok {
+	if _, ok := sup.SessionPID(id); ok {
 		t.Fatal("session already has a child; this test needs a dormant one")
 	}
 
-	sig := job.Signal{Kind: job.SignalTaskTerminal, TaskID: task.ID, ToStatus: string(contracts.StatusBlocked)}
-	const racers = 3
+	signals := job.NewSignalReactor(jobs)
 	var wg sync.WaitGroup
-	for range racers {
+	for _, l := range links {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := jobs.Spawn(ctx, job.SignalKind, id, job.DeliverSignal(id, sig)); err != nil {
-				t.Errorf("Spawn: %v", err)
+			if out, ok := reaction.ReconcileOnce(ctx, data, signals, l).(reaction.Consumed); !ok {
+				t.Errorf("link %s: %#v, want Consumed", l, out)
 			}
 		}()
 	}
 	wg.Wait()
 
 	deadline := time.Now().Add(15 * time.Second)
-	for {
-		evs, err := data.Events(ctx, 0, id, []string{"job.completed"})
-		if err == nil && len(evs) >= racers {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("signal jobs did not all complete: %d/%d", len(evs), racers)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
 	pid, ok := sup.SessionPID(id)
 	if !ok {
 		t.Fatal("no child tracked after the signal; the dormant session was not woken")

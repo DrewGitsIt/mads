@@ -1,24 +1,13 @@
-// Package digestwatch bridges Data Service events to the Router's job
-// pipeline via its global event stream — the Router has no other way to
-// observe any of them happening inside a live child, so all ride the existing
-// generic stream rather than adding per-child watchers:
+// Package digestwatch follows session.turn_ended (appended by a session's
+// own runner on every completed turn) from the log's head and spawns a
+// GenerateSessionTitle job (session auto-naming, undebounced) per
+// envelope, which no-ops once the session's name is no longer Derived.
 //
-//   - Watcher: session.turn_ended (appended by a session's own runner on
-//     every completed turn) — follows the log from its head and spawns a
-//     GenerateSessionTitle job (session auto-naming, undebounced) per
-//     envelope, which no-ops once the session's name is no longer Derived.
-//     Turn digests for read links are the digest reaction's
-//     (job.DigestReactor, run by internal/reaction), not this watcher's.
-//   - SignalWatcher: attention signals (session.permission_requested,
-//     session.crashed, task.status_changed reaching done or blocked) for a
-//     session watched by read links — subscribes globally and spawns a
-//     DeliverSignal job per envelope. The on_signal cadence's entire push
-//     half (no per-turn digests, only these wakes), and also how a
-//     session's implicit hand-raiser (decision 6) hears about its own
-//     pipeline run's task terminals.
-//   - MergeWatcher: merge.completed for a pipeline task that merged into an
-//     isolated session's folder with its agent still working — spawns a
-//     NotifyFolderChanged job telling the live agent what changed under it.
+// It is level-triggered by construction — a title job is a no-op once the
+// session is named — so it only ever follows the log, never replays it.
+// Every other reaction to the log (turn digests, signal notices,
+// folder-change notices, task synthesis) is an owed-once reactor run by
+// internal/reaction (docs/REACTIONS-DESIGN.md), not a watcher here.
 package digestwatch
 
 import (
@@ -34,7 +23,7 @@ import (
 )
 
 // digestwatchInitialBackoff/digestwatchMaxBackoff bound subscribeRetry's
-// exponential backoff for both watchers below.
+// exponential backoff.
 const (
 	digestwatchInitialBackoff = 1 * time.Second
 	digestwatchMaxBackoff     = 30 * time.Second
@@ -70,14 +59,11 @@ func subscribeRetry(ctx context.Context, name string, initialBackoff, maxBackoff
 // stream ends while ctx is still live (the Data Service restarted, or a
 // token rotation ended every open stream, docs/LOCAL-FRONT-DOOR-DESIGN.md
 // round 2) — subscribes again from the last seq it saw, so the watcher
-// never silently stops. head, when set, is where the first subscribe
-// starts (the log's head: nothing before this Router start is handled);
-// nil starts from the beginning of the log. Returns once ctx is done.
+// never silently stops. The first subscribe starts at head (the log's
+// head: nothing before this Router start is handled) — never at the start
+// of the log. Returns once ctx is done.
 func consumeForever(ctx context.Context, name string, initialBackoff, maxBackoff time.Duration, head func() (int64, error), subscribe func(since int64) (<-chan contracts.Envelope, error), handle func(contracts.Envelope)) {
-	var since int64
-	if head != nil {
-		since = -1
-	}
+	var since int64 = -1
 	for {
 		ch := subscribeRetry(ctx, name, initialBackoff, maxBackoff, func() (<-chan contracts.Envelope, error) {
 			if since < 0 {
@@ -143,84 +129,4 @@ func (w *Watcher) Run(ctx context.Context) {
 			log.Printf("digestwatch: spawn session title job for %s: %v", env.SessionID, err)
 		}
 	})
-}
-
-// SignalWatcher subscribes to the attention-signal envelopes and spawns a
-// DeliverSignal job per envelope — the push half of the on_signal cadence
-// (docs/LINKED-SESSIONS-DESIGN.md decision 4). Filtering to sessions that
-// actually hold signal-receiving links happens inside the job, exactly as
-// Watcher defers its link checks to the job body.
-type SignalWatcher struct {
-	data *dataclient.Client
-	jobs *job.Runner
-}
-
-func NewSignalWatcher(data *dataclient.Client, jobs *job.Runner) *SignalWatcher {
-	return &SignalWatcher{data: data, jobs: jobs}
-}
-
-// Run blocks, subscribing to the signal envelopes across every session and
-// spawning a DeliverSignal job for each. Retries the subscribe with backoff
-// on failure; returns only once ctx is done. Callers run it on its own
-// goroutine for the life of the process.
-func (w *SignalWatcher) Run(ctx context.Context) {
-	consumeForever(ctx, "attention signals", digestwatchInitialBackoff, digestwatchMaxBackoff, nil, func(since int64) (<-chan contracts.Envelope, error) {
-		return w.data.Stream(ctx, since, "", []string{
-			string(contracts.SessionPermissionRequested),
-			string(contracts.SessionCrashed),
-			string(contracts.TaskStatusChanged),
-		})
-	}, func(env contracts.Envelope) {
-		sig, ok := signalFor(env)
-		if !ok {
-			return
-		}
-		if _, err := w.jobs.Spawn(ctx, job.SignalKind, env.SessionID, job.DeliverSignal(env.SessionID, sig)); err != nil {
-			log.Printf("digestwatch: spawn signal job for %s: %v", env.SessionID, err)
-		}
-	})
-}
-
-// signalFor normalizes one subscribed envelope into a job.Signal. ok=false
-// means the envelope carries no signal (a non-terminal task transition, or
-// an undecodable payload).
-func signalFor(env contracts.Envelope) (job.Signal, bool) {
-	switch env.Type {
-	case contracts.SessionPermissionRequested:
-		var p struct {
-			Tool string `json:"tool"`
-		}
-		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			log.Printf("digestwatch: decode permission_requested payload for %s: %v", env.SessionID, err)
-			return job.Signal{}, false
-		}
-		return job.Signal{Kind: job.SignalPermission, Tool: p.Tool}, true
-	case contracts.SessionCrashed:
-		var p struct {
-			Reason string `json:"reason"`
-		}
-		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			log.Printf("digestwatch: decode crashed payload for %s: %v", env.SessionID, err)
-			return job.Signal{}, false
-		}
-		return job.Signal{Kind: job.SignalCrash, Reason: p.Reason}, true
-	case contracts.TaskStatusChanged:
-		var p struct {
-			To string `json:"to"`
-		}
-		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			log.Printf("digestwatch: decode task.status_changed payload for %s: %v", env.SessionID, err)
-			return job.Signal{}, false
-		}
-		// done, blocked, wont_do (the agent may give up early) and
-		// needs_review each hand the leader something to act on;
-		// ready/in_progress are ordinary motion.
-		switch contracts.TaskStatus(p.To) {
-		case contracts.StatusDone, contracts.StatusBlocked, contracts.StatusWontDo, contracts.StatusNeedsReview:
-		default:
-			return job.Signal{}, false
-		}
-		return job.Signal{Kind: job.SignalTaskTerminal, TaskID: env.TaskID, ToStatus: p.To}, true
-	}
-	return job.Signal{}, false
 }

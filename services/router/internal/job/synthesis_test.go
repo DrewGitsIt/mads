@@ -22,7 +22,7 @@ const synthesisFixtureReply = `{
 // A fixture Fast Model returning all three proposal kinds must persist each
 // as a Proposal record (never a direct task/note write) alongside its own
 // synthesis.proposal_created event.
-func TestSynthesizeSessionPersistsProposalsAndEvents(t *testing.T) {
+func TestSynthesisPersistsProposalsAndEvents(t *testing.T) {
 	base := datatest.Start(t)
 	data := dataclient.New(base, "router")
 	fm := scriptedFastModel(t, fake.Scenario{Name: "synthesis-job", Rules: []fake.Rule{{Reply: synthesisFixtureReply}}})
@@ -36,15 +36,7 @@ func TestSynthesizeSessionPersistsProposalsAndEvents(t *testing.T) {
 	runner := job.New(data, fm, registryclient.New(""))
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	if _, err := runner.Spawn(ctx, job.SynthesisKind, sess.ID,
-		job.SynthesizeSession(sess.ID, []string{"user: add a rate limiter\nassistant: sure\ntool: edit login.go\n"})); err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
-
-	eventually(t, 5*time.Second, func() bool {
-		evs, err := data.Events(ctx, 0, sess.ID, []string{"job.completed"})
-		return err == nil && len(evs) == 1
-	})
+	synthesizeTurns(t, data, runner, sess.ID, "user: add a rate limiter\nassistant: sure\ntool: edit login.go\n")
 
 	proposals, err := data.Proposals(ctx, sess.ID)
 	if err != nil {
@@ -265,7 +257,7 @@ func TestDismissProposalAppliesNothing(t *testing.T) {
 
 // synthesis_auto_approve (spec §4's power-user preference) applies every
 // proposal immediately on creation, no manual review step.
-func TestSynthesizeSessionAutoApproveAppliesImmediately(t *testing.T) {
+func TestSynthesisAutoApproveAppliesImmediately(t *testing.T) {
 	base := datatest.Start(t)
 	data := dataclient.New(base, "router")
 	ctx := context.Background()
@@ -285,17 +277,7 @@ func TestSynthesizeSessionAutoApproveAppliesImmediately(t *testing.T) {
 	sess := mustCreateSession(t, data, contracts.Session{Name: "auto approve session"})
 
 	runner := job.New(data, fm, registryclient.New(""))
-	spawnCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	if _, err := runner.Spawn(spawnCtx, job.SynthesisKind, sess.ID,
-		job.SynthesizeSession(sess.ID, []string{"user: add a rate limiter\ntool: edit login.go\n"})); err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
-
-	eventually(t, 5*time.Second, func() bool {
-		evs, err := data.Events(ctx, 0, sess.ID, []string{"job.completed"})
-		return err == nil && len(evs) == 1
-	})
+	synthesizeTurns(t, data, runner, sess.ID, "user: add a rate limiter\ntool: edit login.go\n")
 
 	proposals, err := data.Proposals(ctx, sess.ID)
 	if err != nil {

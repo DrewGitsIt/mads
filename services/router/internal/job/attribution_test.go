@@ -1,13 +1,11 @@
 package job_test
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/dataclient"
@@ -84,12 +82,11 @@ func TestFolderNoticeAttribution(t *testing.T) {
 	srv := newCaptureServer(t, http.StatusAccepted)
 	runner := job.New(data, fastmodel.NewWithBackend(&countingBackend{}, fastmodel.Config{}), registryclient.New(""))
 	runner.SetResolver(stubResolver{sess.ID: srv.addr()})
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	if _, err := runner.Spawn(ctx, job.FolderNoticeKind, sess.ID, job.NotifyFolderChanged(sess.ID, "t", []string{"a.go"})); err != nil {
-		t.Fatal(err)
+	appendMerge(t, data, sess.ID, "t", true, "a.go")
+	reconcileFolderNotice(t, data, runner, sess.ID)
+	if srv.count() != 1 {
+		t.Fatalf("deliveries = %d, want 1", srv.count())
 	}
-	eventually(t, 5*time.Second, func() bool { return srv.count() == 1 })
 	a := srv.requests()[0].Attribution
 	if a.Kind != "notice" || a.Relation != "your pipeline run" || a.SourceName != "your pipeline run" || a.LinkID != "" {
 		t.Errorf("attribution = %+v, want a notice from your pipeline run", a)

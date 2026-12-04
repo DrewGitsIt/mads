@@ -2,6 +2,7 @@ package job_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -17,6 +18,7 @@ import (
 	"github.com/drewkidwell/mads/providers/fastmodel"
 	"github.com/drewkidwell/mads/services/data/datatest"
 	"github.com/drewkidwell/mads/services/router/internal/job"
+	"github.com/drewkidwell/mads/services/router/internal/reaction"
 )
 
 // A signal wakes on_signal AND per_turn readers (a permission pause parks
@@ -25,7 +27,7 @@ import (
 // permission signal (it only receives task terminals), composes the notice
 // deterministically (no Fast Model call), and attributes it as a digest
 // push so the monitor's forced turn can't self-amplify.
-func TestDeliverSignalWakesNonManualReaders(t *testing.T) {
+func TestSignalWakesNonManualReaders(t *testing.T) {
 	base := datatest.Start(t)
 	data := dataclient.New(base, "router")
 	enableLinkedSessions(t, data)
@@ -55,7 +57,7 @@ func TestDeliverSignalWakesNonManualReaders(t *testing.T) {
 	// The watched session's own implicit hand-raiser must not receive a
 	// permission signal: a session can't usefully be told about its own
 	// parked permission. (Task terminals do reach it — see
-	// TestDeliverSignalTaskTerminalReachesImplicitHandRaiser.)
+	// TestSignalTaskTerminalReachesImplicitHandRaiser.)
 	if _, err := data.CreateHandRaiser(context.Background(), watched.ID); err != nil {
 		t.Fatalf("CreateHandRaiser: %v", err)
 	}
@@ -78,19 +80,7 @@ func TestDeliverSignalWakesNonManualReaders(t *testing.T) {
 		watched.ID:         watchedServer.addr(),
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	if _, err := runner.Spawn(ctx, job.SignalKind, watched.ID,
-		job.DeliverSignal(watched.ID, job.Signal{Kind: job.SignalPermission, Tool: "Bash"})); err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
-
-	verify := dataclient.New(base, "test-verify")
-	eventually(t, 5*time.Second, func() bool {
-		evs, err := verify.Events(ctx, 0, watched.ID, []string{"job.completed"})
-		return err == nil && len(evs) > 0
-	})
+	runSignal(t, data, runner, watched.ID, job.Signal{Kind: job.SignalPermission, Tool: "Bash"})
 
 	if got := onSignalServer.count(); got != 1 {
 		t.Fatalf("on-signal monitor received %d deliveries, want 1", got)
@@ -166,7 +156,7 @@ func TestDigestSkipsSelfLink(t *testing.T) {
 
 // A task-terminal signal names the task and, when blocked, carries the most
 // recent blocker note.
-func TestDeliverSignalTaskTerminalCarriesBlocker(t *testing.T) {
+func TestSignalTaskTerminalCarriesBlocker(t *testing.T) {
 	base := datatest.Start(t)
 	data := dataclient.New(base, "router")
 	enableLinkedSessions(t, data)
@@ -193,20 +183,8 @@ func TestDeliverSignalTaskTerminalCarriesBlocker(t *testing.T) {
 	runner := job.New(data, fm, registryclient.New(""))
 	runner.SetResolver(stubResolver{monitor.ID: server.addr()})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	if _, err := runner.Spawn(ctx, job.SignalKind, watched.ID,
-		job.DeliverSignal(watched.ID, job.Signal{
-			Kind: job.SignalTaskTerminal, TaskID: task.ID, ToStatus: string(contracts.StatusBlocked),
-		})); err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
-
-	verify := dataclient.New(base, "test-verify")
-	eventually(t, 5*time.Second, func() bool {
-		evs, err := verify.Events(ctx, 0, watched.ID, []string{"job.completed"})
-		return err == nil && len(evs) > 0
+	runSignal(t, data, runner, watched.ID, job.Signal{
+		Kind: job.SignalTaskTerminal, TaskID: task.ID, ToStatus: string(contracts.StatusBlocked),
 	})
 
 	if got := server.count(); got != 1 {
@@ -260,18 +238,79 @@ func seedBlockedTask(t *testing.T, data *dataclient.Client, sessionID, title, bl
 	return task
 }
 
-func runSignal(t *testing.T, base string, runner *job.Runner, sessionID string, sig job.Signal) {
+// runSignal raises sig on sessionID for real — appends its event, or for a
+// task terminal moves the task to ToStatus (which appends
+// task.status_changed) — and then does what the Engine does with it:
+// reconcile each key the signal reactor names for that event, once.
+func runSignal(t *testing.T, data *dataclient.Client, runner *job.Runner, sessionID string, sig job.Signal) map[string]reaction.Outcome {
+	t.Helper()
+	return reconcileSignalEvent(t, data, runner, raiseSignal(t, data, sessionID, sig))
+}
+
+// raiseSignal appends sig's event on sessionID and returns it.
+func raiseSignal(t *testing.T, data *dataclient.Client, sessionID string, sig job.Signal) contracts.Envelope {
+	t.Helper()
+	ctx := context.Background()
+	env := contracts.Envelope{SessionID: sessionID}
+	switch sig.Kind {
+	case job.SignalPermission:
+		reqID := sig.RequestID
+		if reqID == "" {
+			reqID = fmt.Sprintf("req_%d", time.Now().UnixNano())
+		}
+		env.Type = contracts.SessionPermissionRequested
+		env.Payload, _ = json.Marshal(map[string]string{"request_id": reqID, "tool": sig.Tool})
+	case job.SignalCrash:
+		env.Type = contracts.SessionCrashed
+		env.Payload, _ = json.Marshal(map[string]string{"reason": sig.Reason})
+	case job.SignalTaskTerminal:
+		head, err := data.EventsHead(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		setTaskStatus(t, data, sig.TaskID, contracts.TaskStatus(sig.ToStatus))
+		evs, err := data.Events(ctx, head, sessionID, []string{string(contracts.TaskStatusChanged)})
+		if err != nil || len(evs) == 0 {
+			t.Fatalf("task.status_changed after the update: %v, %v", evs, err)
+		}
+		return evs[len(evs)-1]
+	default:
+		t.Fatalf("unknown signal kind %q", sig.Kind)
+	}
+	if err := data.Append(ctx, &env); err != nil {
+		t.Fatalf("append %s: %v", env.Type, err)
+	}
+	return env
+}
+
+func setTaskStatus(t *testing.T, data *dataclient.Client, taskID string, status contracts.TaskStatus) {
+	t.Helper()
+	task, err := data.Task(context.Background(), taskID)
+	if err != nil {
+		t.Fatalf("Task: %v", err)
+	}
+	task.Status = status
+	if err := data.UpdateTask(context.Background(), &task); err != nil {
+		t.Fatalf("UpdateTask: %v", err)
+	}
+}
+
+// reconcileSignalEvent reconciles, once each, the keys the signal reactor
+// names for env (as a live trigger does), and returns their outcomes.
+func reconcileSignalEvent(t *testing.T, data *dataclient.Client, runner *job.Runner, env contracts.Envelope) map[string]reaction.Outcome {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	if _, err := runner.Spawn(ctx, job.SignalKind, sessionID, job.DeliverSignal(sessionID, sig)); err != nil {
-		t.Fatalf("Spawn: %v", err)
+	r := job.NewSignalReactor(runner)
+	keys, err := r.Keys(ctx, env)
+	if err != nil {
+		t.Fatalf("Keys: %v", err)
 	}
-	verify := dataclient.New(base, "test-verify")
-	eventually(t, 5*time.Second, func() bool {
-		evs, err := verify.Events(ctx, 0, sessionID, []string{"job.completed"})
-		return err == nil && len(evs) > 0
-	})
+	out := map[string]reaction.Outcome{}
+	for _, k := range keys {
+		out[k] = reaction.ReconcileOnce(ctx, data, r, k)
+	}
+	return out
 }
 
 // A blocked task on a session holding the implicit hand-raiser over its own
@@ -279,7 +318,7 @@ func runSignal(t *testing.T, base string, runner *job.Runner, sessionID string, 
 // and carries the blocker note, attributed to "your pipeline run", and stays
 // digest-attributed with the noop instruction so the forced turn can't
 // self-amplify. A live child is never re-woken.
-func TestDeliverSignalTaskTerminalReachesImplicitHandRaiser(t *testing.T) {
+func TestSignalTaskTerminalReachesImplicitHandRaiser(t *testing.T) {
 	base := datatest.Start(t)
 	data := dataclient.New(base, "router")
 	enableLinkedSessions(t, data)
@@ -297,7 +336,7 @@ func TestDeliverSignalTaskTerminalReachesImplicitHandRaiser(t *testing.T) {
 	runner.SetResolver(stubResolver{sess.ID: server.addr()})
 	runner.SetWaker(waker)
 
-	runSignal(t, base, runner, sess.ID, job.Signal{
+	runSignal(t, data, runner, sess.ID, job.Signal{
 		Kind: job.SignalTaskTerminal, TaskID: task.ID, ToStatus: string(contracts.StatusBlocked),
 	})
 
@@ -334,7 +373,7 @@ func TestDeliverSignalTaskTerminalReachesImplicitHandRaiser(t *testing.T) {
 // When the run's own session has no live child (e.g. the Router restarted
 // under a running pipeline), a task terminal wakes it through the waker and
 // delivers to the woken child rather than being dropped.
-func TestDeliverSignalTaskTerminalWakesDormantImplicitHandRaiser(t *testing.T) {
+func TestSignalTaskTerminalWakesDormantImplicitHandRaiser(t *testing.T) {
 	base := datatest.Start(t)
 	data := dataclient.New(base, "router")
 	enableLinkedSessions(t, data)
@@ -351,7 +390,7 @@ func TestDeliverSignalTaskTerminalWakesDormantImplicitHandRaiser(t *testing.T) {
 	runner.SetResolver(stubResolver{}) // nothing is running
 	runner.SetWaker(waker)
 
-	runSignal(t, base, runner, sess.ID, job.Signal{
+	runSignal(t, data, runner, sess.ID, job.Signal{
 		Kind: job.SignalTaskTerminal, TaskID: task.ID, ToStatus: string(contracts.StatusBlocked),
 	})
 
@@ -369,7 +408,7 @@ func TestDeliverSignalTaskTerminalWakesDormantImplicitHandRaiser(t *testing.T) {
 // The implicit hand-raiser stays excluded from permission and crash signals
 // even when its child is dormant: nothing is delivered and nothing is woken.
 // An ordinary action-needing signal does wake a dormant monitor.
-func TestDeliverSignalImplicitExcludedForPermissionAndCrash(t *testing.T) {
+func TestSignalImplicitExcludedForPermissionAndCrash(t *testing.T) {
 	base := datatest.Start(t)
 	data := dataclient.New(base, "router")
 	enableLinkedSessions(t, data)
@@ -390,14 +429,11 @@ func TestDeliverSignalImplicitExcludedForPermissionAndCrash(t *testing.T) {
 	runner.SetResolver(stubResolver{})
 	runner.SetWaker(waker)
 
-	runSignal(t, base, runner, sess.ID, job.Signal{Kind: job.SignalPermission, Tool: "Bash"})
-	runSignal(t, base, runner, sess.ID, job.Signal{Kind: job.SignalCrash, Reason: "exit 1"})
+	runSignal(t, data, runner, sess.ID, job.Signal{Kind: job.SignalPermission, Tool: "Bash"})
+	runSignal(t, data, runner, sess.ID, job.Signal{Kind: job.SignalCrash, Reason: "exit 1"})
 
 	// The ordinary monitor is woken for each action signal (delivered once
 	// each); the implicit hand-raiser is never woken or delivered to.
-	// (runSignal's completion wait can be satisfied by the first job's
-	// event, so wait for the second delivery explicitly.)
-	eventually(t, 5*time.Second, func() bool { return server.count() == 2 })
 	if woken := waker.wokenIDs(); len(woken) != 2 || woken[0] != monitor.ID || woken[1] != monitor.ID {
 		t.Errorf("woken = %v, want only the ordinary monitor, once per signal (implicit is excluded)", woken)
 	}
@@ -450,14 +486,14 @@ func captureLog(t *testing.T) *lockedBuffer {
 // flight is logged, naming the session, task and status: the silent
 // blocked-task stall this guards against. Both flavors log: no reader at
 // all, and a reader whose child is dormant with no way to wake it.
-func TestDeliverSignalWarnsWhenTerminalGoesUnheardDuringRun(t *testing.T) {
+func TestSignalWarnsWhenTerminalGoesUnheardDuringRun(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		handRaiser bool
 		why        string
 	}{
 		{name: "no reader", handRaiser: false, why: "no reader"},
-		{name: "reader unreachable", handRaiser: true, why: "1 reader(s), none reachable"},
+		{name: "reader unreachable", handRaiser: true, why: "not woken; held for its next start"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := datatest.Start(t)
@@ -477,7 +513,7 @@ func TestDeliverSignalWarnsWhenTerminalGoesUnheardDuringRun(t *testing.T) {
 			// No waker: the dormant hand-raiser can't be reached.
 			runner.SetResolver(trackingResolver{pipelines: map[string]bool{sess.ID: true}})
 
-			runSignal(t, base, runner, sess.ID, job.Signal{
+			runSignal(t, data, runner, sess.ID, job.Signal{
 				Kind: job.SignalTaskTerminal, TaskID: task.ID, ToStatus: string(contracts.StatusBlocked),
 			})
 
@@ -494,7 +530,7 @@ func TestDeliverSignalWarnsWhenTerminalGoesUnheardDuringRun(t *testing.T) {
 // With no pipeline run in flight, an unheard task terminal is ordinary (an
 // interactive session finishing its own task with nobody watching) and
 // stays quiet.
-func TestDeliverSignalQuietWhenNoPipelineRunning(t *testing.T) {
+func TestSignalQuietWhenNoPipelineRunning(t *testing.T) {
 	base := datatest.Start(t)
 	data := dataclient.New(base, "router")
 	enableLinkedSessions(t, data)
@@ -506,7 +542,7 @@ func TestDeliverSignalQuietWhenNoPipelineRunning(t *testing.T) {
 	runner := job.New(data, fastmodel.NewWithBackend(&countingBackend{}, fastmodel.Config{}), registryclient.New(""))
 	runner.SetResolver(trackingResolver{})
 
-	runSignal(t, base, runner, sess.ID, job.Signal{
+	runSignal(t, data, runner, sess.ID, job.Signal{
 		Kind: job.SignalTaskTerminal, TaskID: task.ID, ToStatus: string(contracts.StatusBlocked),
 	})
 
@@ -517,7 +553,7 @@ func TestDeliverSignalQuietWhenNoPipelineRunning(t *testing.T) {
 
 // Only a done task's notice offers NOOP; blocked, wont_do and needs_review
 // ask the leader for a decision, so each carries its own request instead.
-func TestDeliverSignalTaskTerminalNoopOnlyForDone(t *testing.T) {
+func TestSignalTaskTerminalNoopOnlyForDone(t *testing.T) {
 	cases := []struct {
 		status   contracts.TaskStatus
 		wantNoop bool
@@ -549,7 +585,7 @@ func TestDeliverSignalTaskTerminalNoopOnlyForDone(t *testing.T) {
 			runner := job.New(data, fastmodel.NewWithBackend(&countingBackend{}, fastmodel.Config{}), registryclient.New(""))
 			runner.SetResolver(stubResolver{monitor.ID: server.addr()})
 
-			runSignal(t, base, runner, watched.ID, job.Signal{
+			runSignal(t, data, runner, watched.ID, job.Signal{
 				Kind: job.SignalTaskTerminal, TaskID: task.ID, ToStatus: string(tc.status),
 			})
 
@@ -573,7 +609,7 @@ func TestDeliverSignalTaskTerminalNoopOnlyForDone(t *testing.T) {
 // A pipeline-running session's implicit hand-raiser hears its own run's
 // tasks. Only a blocked task stalls the run, so every other terminal offers
 // NOOP there — unlike a leader's link, where only done does (2026-10-19).
-func TestDeliverSignalImplicitHandRaiserNoopExceptBlocked(t *testing.T) {
+func TestSignalImplicitHandRaiserNoopExceptBlocked(t *testing.T) {
 	cases := []struct {
 		status   contracts.TaskStatus
 		wantNoop bool
@@ -603,7 +639,7 @@ func TestDeliverSignalImplicitHandRaiserNoopExceptBlocked(t *testing.T) {
 			runner.SetResolver(stubResolver{sess.ID: server.addr()})
 			runner.SetWaker(&stubWaker{})
 
-			runSignal(t, base, runner, sess.ID, job.Signal{
+			runSignal(t, data, runner, sess.ID, job.Signal{
 				Kind: job.SignalTaskTerminal, TaskID: task.ID, ToStatus: string(tc.status),
 			})
 

@@ -104,7 +104,7 @@ type Result struct {
 	// digested activity needs a monitor's attention right now. Always false
 	// when Classify was off, on verbatim/degraded paths, or when the model
 	// omitted the verdict line — unparseable defaults to quiet, since
-	// deterministic signals (job.DeliverSignal) still guarantee terminal
+	// deterministic signals (job.SignalReactor) still guarantee terminal
 	// events wake the monitor regardless.
 	Actionable bool
 	Reason     string

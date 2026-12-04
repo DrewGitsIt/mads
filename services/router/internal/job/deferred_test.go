@@ -92,7 +92,7 @@ func TestActionSignalWakesSleepingLeaderAndDoneDefers(t *testing.T) {
 	runner.SetWaker(waker)
 
 	task := seedBlockedTask(t, f.data, f.watched.ID, "wire it", "no creds")
-	runSignal(t, f.base, runner, f.watched.ID, job.Signal{
+	runSignal(t, f.data, runner, f.watched.ID, job.Signal{
 		Kind: job.SignalTaskTerminal, TaskID: task.ID, ToStatus: string(contracts.StatusBlocked),
 	})
 	eventually(t, 5*time.Second, func() bool { return server.count() == 1 })
@@ -104,10 +104,7 @@ func TestActionSignalWakesSleepingLeaderAndDoneDefers(t *testing.T) {
 	done := seedBlockedTask(t, f.data, f.watched.ID, "finish it", "n/a")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	if _, err := runner.Spawn(ctx, job.SignalKind, f.watched.ID,
-		job.DeliverSignal(f.watched.ID, job.Signal{Kind: job.SignalTaskTerminal, TaskID: done.ID, ToStatus: string(contracts.StatusDone)})); err != nil {
-		t.Fatal(err)
-	}
+	runSignal(t, f.data, runner, f.watched.ID, job.Signal{Kind: job.SignalTaskTerminal, TaskID: done.ID, ToStatus: string(contracts.StatusDone)})
 	eventually(t, 5*time.Second, func() bool {
 		c, err := f.data.DeferredLinkCounts(ctx)
 		return err == nil && c[f.monitor.ID] == 1
@@ -158,7 +155,7 @@ func TestFlushLeavesOnSignalBacklogAndWakeLeavesDeferred(t *testing.T) {
 	// And the reverse: a signal wake drains the backlog but not deferred.
 	_ = f.data.AppendLinkDigest(ctx, f.link.ID, contracts.LinkDigest{Text: "backlog 2"})
 	_ = f.data.AppendLinkDigest(ctx, f.link.ID, contracts.LinkDigest{Text: "deferred two", Deferred: true, Attribution: &attr})
-	runSignal(t, f.base, runner, f.watched.ID, job.Signal{Kind: job.SignalCrash, Reason: "boom"})
+	runSignal(t, f.data, runner, f.watched.ID, job.Signal{Kind: job.SignalCrash, Reason: "boom"})
 	eventually(t, 5*time.Second, func() bool { return server.count() == 2 })
 	if text := server.requests()[1].Text; !strings.Contains(text, "backlog 2") || strings.Contains(text, "deferred two") {
 		t.Errorf("signal wake text = %q, want backlog but not the deferred entry", text)

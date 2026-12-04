@@ -12,6 +12,7 @@ import (
 	"github.com/drewkidwell/mads/providers/fastmodel"
 	"github.com/drewkidwell/mads/services/data/datatest"
 	"github.com/drewkidwell/mads/services/router/internal/job"
+	"github.com/drewkidwell/mads/services/router/internal/reaction"
 )
 
 // providerCompleterFastModel mirrors production's "provider" mode wiring
@@ -107,11 +108,9 @@ func TestJobKindsRunViaProviderCompleter(t *testing.T) {
 		runner := job.New(data, fm, registryclient.New(""))
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		if _, err := runner.Spawn(ctx, job.SynthesisKind, sess.ID,
-			job.SynthesizeSession(sess.ID, []string{"user: add a rate limiter\ntool: edit login.go\n"})); err != nil {
-			t.Fatalf("Spawn: %v", err)
+		if out, ok := synthesizeTurns(t, data, runner, sess.ID, "user: add a rate limiter\ntool: edit login.go\n").(reaction.Consumed); !ok {
+			t.Fatalf("outcome = %#v, want Consumed", out)
 		}
-		assertNoJobFailed(t, base, sess.ID)
 
 		proposals, err := data.Proposals(ctx, sess.ID)
 		if err != nil {

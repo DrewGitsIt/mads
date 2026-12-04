@@ -51,13 +51,10 @@ func TestDigestQueuesToOnSignalMailboxAndSignalFlushesIt(t *testing.T) {
 	}
 
 	// The signal wake flushes the backlog alongside the notice and clears it.
-	if _, err := runner.Spawn(ctx, job.SignalKind, watched.ID,
-		job.DeliverSignal(watched.ID, job.Signal{Kind: job.SignalCrash, Reason: "exit status 2"})); err != nil {
-		t.Fatalf("Spawn signal: %v", err)
+	runSignal(t, data, runner, watched.ID, job.Signal{Kind: job.SignalCrash, Reason: "exit status 2"})
+	if got := server.count(); got != 1 {
+		t.Fatalf("on-signal monitor received %d deliveries, want 1 (the wake)", got)
 	}
-	eventually(t, 5*time.Second, func() bool {
-		return server.count() == 1
-	})
 	text := server.requests()[0].Text
 	if !strings.Contains(text, "The session crashed: exit status 2") {
 		t.Errorf("wake %q missing the signal notice", text)

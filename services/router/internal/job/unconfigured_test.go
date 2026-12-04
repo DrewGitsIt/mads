@@ -116,13 +116,9 @@ func TestAllJobKindsSkipSilentlyWithoutFastModelBackend(t *testing.T) {
 		sess := mustCreateSession(t, data, contracts.Session{Name: "unconfigured synthesis"})
 
 		runner := job.New(data, unconfiguredFastModel(), registryclient.New(""))
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		if _, err := runner.Spawn(ctx, job.SynthesisKind, sess.ID,
-			job.SynthesizeSession(sess.ID, []string{"user: add a rate limiter\ntool: edit login.go\n"})); err != nil {
-			t.Fatalf("Spawn: %v", err)
+		if out, ok := synthesizeTurns(t, data, runner, sess.ID, "user: add a rate limiter\ntool: edit login.go\n").(reaction.Consumed); !ok {
+			t.Fatalf("outcome = %#v, want the turn consumed (no backend is permanent)", out)
 		}
-		assertNoJobFailed(t, base, sess.ID)
 		proposals, err := data.Proposals(context.Background(), sess.ID)
 		if err != nil {
 			t.Fatalf("Proposals: %v", err)
