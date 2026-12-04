@@ -49,8 +49,8 @@ type Signal struct {
 // dormant (see targetAddr), because a blocked task nobody hears about stalls
 // the run. It is excluded for permission and crash signals: its granting
 // session is the subject itself, and a session can't usefully be told about
-// its own parked permission or its own crash. Best-effort throughout,
-// mirroring GenerateDigest: a session that no longer exists, a feature flag
+// its own parked permission or its own crash. Best-effort throughout: a
+// session that no longer exists, a feature flag
 // that's off, or one monitor's delivery failing never fails the job.
 func DeliverSignal(sessionID string, sig Signal) Func {
 	return func(ctx context.Context, deps Deps) error {

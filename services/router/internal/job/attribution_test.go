@@ -21,7 +21,7 @@ import (
 // as the monitor sees it (a session you lead over an orchestrate link, one
 // you monitor otherwise), and the subject's current turn — read from its
 // live child's transcript, counted the way get_session_turns counts.
-func TestGenerateDigestAttributionForTheWrapper(t *testing.T) {
+func TestDigestAttributionForTheWrapper(t *testing.T) {
 	base := datatest.Start(t)
 	data := dataclient.New(base, "router")
 	enableLinkedSessions(t, data)
@@ -60,12 +60,10 @@ func TestGenerateDigestAttributionForTheWrapper(t *testing.T) {
 		leader.ID:  leaderSrv.addr(),
 		monitor.ID: monitorSrv.addr(),
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	if _, err := runner.Spawn(ctx, job.DigestKind, watched.ID, job.GenerateDigest(watched.ID, []string{"user: hi\nassistant: did stuff\n"})); err != nil {
-		t.Fatal(err)
+	digestTurnsEnded(t, data, runner, watched.ID, "user: hi\nassistant: did stuff\n")
+	if leaderSrv.count() != 1 || monitorSrv.count() != 1 {
+		t.Fatalf("deliveries: leader %d, monitor %d; want 1 each", leaderSrv.count(), monitorSrv.count())
 	}
-	eventually(t, 5*time.Second, func() bool { return leaderSrv.count() == 1 && monitorSrv.count() == 1 })
 
 	for _, tc := range []struct {
 		srv      *captureServer

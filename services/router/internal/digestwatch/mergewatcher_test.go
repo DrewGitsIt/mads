@@ -26,7 +26,7 @@ func TestMergeWatcherTellsTheAgentWhatChanged(t *testing.T) {
 	dormant := mustCreateSession(t, data, contracts.Session{Name: "dormant"})
 
 	server := newCaptureServer(t)
-	fm := fastmodel.NewWithBackend(stubBackend{reply: "should not be called"}, fastmodel.Config{})
+	fm := fastmodel.NewWithBackend(&stubBackend{reply: "should not be called"}, fastmodel.Config{})
 	jobs := job.New(data, fm, registryclient.New(""))
 	jobs.SetResolver(stubResolver{live.ID: server.addr()})
 

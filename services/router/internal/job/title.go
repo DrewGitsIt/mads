@@ -34,9 +34,9 @@ func (d *sessionTitleDraft) Validate() error {
 }
 
 // GenerateSessionTitle is the job body for a session's first turn completing
-// (digestwatch's Watcher spawns this alongside GenerateDigest on every
-// session.turn_ended): ask the Fast Model for a concise title from the
-// turn's delta and rename the session, but only while its name is still
+// (digestwatch's Watcher spawns this on every live session.turn_ended,
+// following the log from its head): ask the Fast Model for a concise title
+// from the turn's delta and rename the session, but only while its name is still
 // Derived — a session already renamed by a human (NameSource User) or by an
 // earlier run of this same job (NameSource Generated) is left alone. An
 // unconfigured Fast Model backend degrades to a no-op, same as

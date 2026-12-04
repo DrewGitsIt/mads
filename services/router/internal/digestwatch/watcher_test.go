@@ -1,10 +1,14 @@
 package digestwatch_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +22,7 @@ import (
 	"github.com/drewkidwell/mads/services/data/datatest"
 	"github.com/drewkidwell/mads/services/router/internal/digestwatch"
 	"github.com/drewkidwell/mads/services/router/internal/job"
+	"github.com/drewkidwell/mads/services/router/internal/reaction"
 )
 
 func eventually(t *testing.T, budget time.Duration, fn func() bool) {
@@ -81,10 +86,28 @@ func (s stubResolver) SessionAddr(sessionID string) (string, bool) {
 	return addr, ok
 }
 
-type stubBackend struct{ reply string }
+// stubBackend is a Fast Model backend that counts its digest calls
+// (turndigest wraps the turns in <transcript>; title jobs don't).
+type stubBackend struct {
+	reply string
 
-func (b stubBackend) Complete(ctx context.Context, system, prompt, model string) (string, provider.Usage, error) {
+	mu    sync.Mutex
+	calls int
+}
+
+func (b *stubBackend) Complete(ctx context.Context, system, prompt, model string) (string, provider.Usage, error) {
+	if strings.HasPrefix(prompt, "<transcript>") {
+		b.mu.Lock()
+		b.calls++
+		b.mu.Unlock()
+	}
 	return b.reply, provider.Usage{}, nil
+}
+
+func (b *stubBackend) count() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.calls
 }
 
 func setDigestDebounce(t *testing.T, data *dataclient.Client, ms int) {
@@ -94,12 +117,13 @@ func setDigestDebounce(t *testing.T, data *dataclient.Client, ms int) {
 		t.Fatalf("Config: %v", err)
 	}
 	cfg.DigestDebounceMS = ms
+	cfg.FeatureFlags.LinkedSessions = true
 	if err := data.UpdateConfig(context.Background(), &cfg); err != nil {
 		t.Fatalf("UpdateConfig: %v", err)
 	}
 }
 
-func digestJobQueuedCount(t *testing.T, data *dataclient.Client, sessionID string) int {
+func jobQueuedCount(t *testing.T, data *dataclient.Client, sessionID, kind string) int {
 	t.Helper()
 	evs, err := data.Events(context.Background(), 0, sessionID, []string{"job.queued"})
 	if err != nil {
@@ -110,202 +134,348 @@ func digestJobQueuedCount(t *testing.T, data *dataclient.Client, sessionID strin
 		var payload struct {
 			Kind string `json:"kind"`
 		}
-		if err := json.Unmarshal(ev.Payload, &payload); err == nil && payload.Kind == job.DigestKind {
+		if err := json.Unmarshal(ev.Payload, &payload); err == nil && payload.Kind == kind {
 			n++
 		}
 	}
 	return n
 }
 
-// The watcher reacts to a session.turn_ended envelope by spawning a digest
-// job that reaches the reading link's monitor — proving the full seam from
-// event append to delivery, independent of a real session runner emitting
-// the envelope (that's services/session/internal/runner's own test job).
-func TestWatcherSpawnsDigestJobForTurnEnded(t *testing.T) {
-	base := datatest.Start(t)
-	data := dataclient.New(base, "router")
-
-	cfg, err := data.Config(context.Background())
-	if err != nil {
-		t.Fatalf("Config: %v", err)
-	}
-	cfg.FeatureFlags.LinkedSessions = true
-	if err := data.UpdateConfig(context.Background(), &cfg); err != nil {
-		t.Fatalf("UpdateConfig: %v", err)
-	}
-
-	watched := mustCreateSession(t, data, contracts.Session{Name: "watched session"})
-	monitor := mustCreateSession(t, data, contracts.Session{Name: "monitor session"})
-	if _, err := data.CreateLink(context.Background(), contracts.LinkRequest{
-		GrantingSessionID: monitor.ID, SubjectSessionID: watched.ID,
-		Grants: []contracts.Grant{contracts.GrantRead}, Cadence: contracts.CadencePerTurn,
-	}); err != nil {
-		t.Fatalf("CreateLink: %v", err)
-	}
-
-	monitorServer := newCaptureServer(t)
-	fm := fastmodel.NewWithBackend(stubBackend{reply: "digest text"}, fastmodel.Config{})
-	jobs := job.New(data, fm, registryclient.New(""))
-	jobs.SetResolver(stubResolver{monitor.ID: monitorServer.addr()})
-
-	watcher := digestwatch.NewWatcher(data, jobs)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	go watcher.Run(ctx)
-
-	if err := data.Append(ctx, &contracts.Envelope{
-		Type:      contracts.TurnEnded,
-		SessionID: watched.ID,
-		Payload:   json.RawMessage(`{"delta":"user: hi\nassistant: did stuff\n"}`),
-	}); err != nil {
-		t.Fatalf("Append: %v", err)
-	}
-
-	eventually(t, 5*time.Second, func() bool {
-		return monitorServer.count() == 1
-	})
+// logTail captures the standard logger for one test.
+type logTail struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
 }
 
-// A burst of a subject's turn_ended envelopes landing inside the debounce
-// window collapses into exactly one GenerateDigest job/delivery, mirroring
-// synthwatch's own debounce guarantee.
-func TestWatcherDebouncesTurnEndedBurstIntoOneDigest(t *testing.T) {
-	base := datatest.Start(t)
-	data := dataclient.New(base, "router")
-	setDigestDebounce(t, data, 150)
+func (l *logTail) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
 
-	cfg, err := data.Config(context.Background())
+func (l *logTail) count(s string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Count(l.buf.String(), s)
+}
+
+func captureLog(t *testing.T) *logTail {
+	t.Helper()
+	l := &logTail{}
+	prev := log.Writer()
+	log.SetOutput(l)
+	t.Cleanup(func() { log.SetOutput(prev) })
+	return l
+}
+
+// router is the turn-ended half of a Router as main.go wires it: the title
+// Watcher and the reactions Engine with the digest reactor.
+type router struct {
+	backend *stubBackend
+	cancel  context.CancelFunc
+	done    sync.WaitGroup
+}
+
+// startRouter boots one, waiting until both have subscribed (and the
+// Engine has swept), so a turn appended next is a live one.
+func startRouter(t *testing.T, data *dataclient.Client, logs *logTail, resolver stubResolver, reply string) *router {
+	t.Helper()
+	r := &router{backend: &stubBackend{reply: reply}}
+	jobs := job.New(data, fastmodel.NewWithBackend(r.backend, fastmodel.Config{}), registryclient.New(""))
+	jobs.SetResolver(resolver)
+	ctx, cancel := context.WithCancel(context.Background())
+	r.cancel = cancel
+	titles, reactions := logs.count("digestwatch: subscribed to session.turn_ended"), logs.count("reactions: subscribed")
+	r.done.Add(2)
+	go func() { defer r.done.Done(); digestwatch.NewWatcher(data, jobs).Run(ctx) }()
+	go func() { defer r.done.Done(); reaction.New(data, job.NewDigestReactor(jobs)).Run(ctx) }()
+	eventually(t, 5*time.Second, func() bool {
+		return logs.count("digestwatch: subscribed to session.turn_ended") > titles &&
+			(logs.count("reactions: subscribed") > reactions || logs.count("reactions: OFF") > 0)
+	})
+	time.Sleep(100 * time.Millisecond) // let the boot sweep finish
+	t.Cleanup(r.stop)
+	return r
+}
+
+func (r *router) stop() {
+	r.cancel()
+	r.done.Wait()
+}
+
+func endTurn(t *testing.T, data *dataclient.Client, sessionID, payload string) int64 {
+	t.Helper()
+	env := &contracts.Envelope{Type: contracts.TurnEnded, SessionID: sessionID, Payload: json.RawMessage(payload)}
+	if err := data.Append(context.Background(), env); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	return env.Seq
+}
+
+const turnPayload = `{"delta":"user: hi\nassistant: did stuff\n"}`
+
+type linkedPair struct {
+	watched, leader contracts.Session
+	link            contracts.Link
+}
+
+func newLinkedPair(t *testing.T, data *dataclient.Client, cadence contracts.LinkCadence) linkedPair {
+	t.Helper()
+	p := linkedPair{
+		watched: mustCreateSession(t, data, contracts.Session{Name: "watched session"}),
+		leader:  mustCreateSession(t, data, contracts.Session{Name: "leader session"}),
+	}
+	var err error
+	p.link, err = data.CreateLink(context.Background(), contracts.LinkRequest{
+		GrantingSessionID: p.leader.ID, SubjectSessionID: p.watched.ID,
+		Grants: []contracts.Grant{contracts.GrantRead}, Cadence: cadence,
+	})
 	if err != nil {
-		t.Fatalf("Config: %v", err)
-	}
-	cfg.FeatureFlags.LinkedSessions = true
-	if err := data.UpdateConfig(context.Background(), &cfg); err != nil {
-		t.Fatalf("UpdateConfig: %v", err)
-	}
-
-	watched := mustCreateSession(t, data, contracts.Session{Name: "watched session"})
-	monitor := mustCreateSession(t, data, contracts.Session{Name: "monitor session"})
-	if _, err := data.CreateLink(context.Background(), contracts.LinkRequest{
-		GrantingSessionID: monitor.ID, SubjectSessionID: watched.ID,
-		Grants: []contracts.Grant{contracts.GrantRead}, Cadence: contracts.CadencePerTurn,
-	}); err != nil {
 		t.Fatalf("CreateLink: %v", err)
 	}
+	return p
+}
 
-	monitorServer := newCaptureServer(t)
-	fm := fastmodel.NewWithBackend(stubBackend{reply: "digest text"}, fastmodel.Config{})
-	jobs := job.New(data, fm, registryclient.New(""))
-	jobs.SetResolver(stubResolver{monitor.ID: monitorServer.addr()})
+func heldAndDiscarded(t *testing.T, data *dataclient.Client, sessionID string) (held, discarded []contracts.HeldUpdate) {
+	t.Helper()
+	h, err := data.HeldUpdates(context.Background(), sessionID)
+	if err != nil {
+		t.Fatalf("HeldUpdates: %v", err)
+	}
+	return h.Held, h.Discarded
+}
 
-	watcher := digestwatch.NewWatcher(data, jobs)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	go watcher.Run(ctx)
+// A live turn end reaches the reading link's leader as a digest (the
+// reaction) and spawns a title job (the Watcher) — the full seam from event
+// append to delivery, wired the way main.go wires it.
+func TestLiveTurnIsDigestedAndTitled(t *testing.T) {
+	logs := captureLog(t)
+	data := dataclient.New(datatest.Start(t), "router")
+	setDigestDebounce(t, data, 0)
+	p := newLinkedPair(t, data, contracts.CadencePerTurn)
+	leader := newCaptureServer(t)
+	startRouter(t, data, logs, stubResolver{p.leader.ID: leader.addr()}, "unused")
 
-	for i := 0; i < 5; i++ {
-		if err := data.Append(ctx, &contracts.Envelope{
-			Type:      contracts.TurnEnded,
-			SessionID: watched.ID,
-			Payload:   json.RawMessage(`{"delta":"user: hi\nassistant: did stuff\n"}`),
-		}); err != nil {
-			t.Fatalf("Append: %v", err)
-		}
+	endTurn(t, data, p.watched.ID, turnPayload)
+	eventually(t, 5*time.Second, func() bool { return leader.count() == 1 })
+	eventually(t, 5*time.Second, func() bool { return jobQueuedCount(t, data, p.watched.ID, job.SessionTitleKind) == 1 })
+}
+
+// A burst of a subject's turn ends inside the debounce window collapses
+// into exactly one digest and delivery.
+func TestBurstIsDebouncedIntoOneDigest(t *testing.T) {
+	logs := captureLog(t)
+	data := dataclient.New(datatest.Start(t), "router")
+	setDigestDebounce(t, data, 150)
+	p := newLinkedPair(t, data, contracts.CadencePerTurn)
+	leader := newCaptureServer(t)
+	r := startRouter(t, data, logs, stubResolver{p.leader.ID: leader.addr()}, "DIGEST: burst")
+
+	for range 5 {
+		endTurn(t, data, p.watched.ID, `{"delta":"user: hi\nassistant: `+strings.Repeat("did stuff ", 70)+`\n"}`)
 		time.Sleep(20 * time.Millisecond)
 	}
-
-	eventually(t, 5*time.Second, func() bool {
-		return digestJobQueuedCount(t, data, watched.ID) == 1
-	})
-	eventually(t, 5*time.Second, func() bool {
-		return monitorServer.count() == 1
-	})
-
-	// Give the debounce window a further beat to (incorrectly) fire a second
-	// job/delivery before asserting the counts stay at exactly one.
+	eventually(t, 5*time.Second, func() bool { return leader.count() == 1 })
 	time.Sleep(300 * time.Millisecond)
-	if got := digestJobQueuedCount(t, data, watched.ID); got != 1 {
-		t.Fatalf("digest job.queued count = %d, want exactly 1", got)
+	if got := r.backend.count(); got != 1 {
+		t.Fatalf("fast model calls = %d, want exactly 1", got)
 	}
-	if got := monitorServer.count(); got != 1 {
-		t.Fatalf("monitor delivery count = %d, want exactly 1", got)
+	if got := leader.count(); got != 1 {
+		t.Fatalf("leader deliveries = %d, want exactly 1", got)
 	}
 }
 
-// A turn_ended envelope whose entries were solely digest-attributed
-// injections (payload digest_only: true) must never spawn another digest
-// job — the loop-hazard guard that keeps a monitor's own forced turn from
-// re-triggering digestwatch and self-amplifying a monitor chain.
-func TestWatcherSkipsDigestOnlyTurn(t *testing.T) {
-	base := datatest.Start(t)
-	data := dataclient.New(base, "router")
-	setDigestDebounce(t, data, 50)
+// A turn whose entries were solely digest-attributed injections
+// (digest_only) is never digested — a monitor's own forced turn must not
+// self-amplify a monitor chain — but it is consumed: the marker moves.
+func TestDigestOnlyTurnIsConsumedSilently(t *testing.T) {
+	logs := captureLog(t)
+	data := dataclient.New(datatest.Start(t), "router")
+	setDigestDebounce(t, data, 0)
+	p := newLinkedPair(t, data, contracts.CadencePerTurn)
+	leader := newCaptureServer(t)
+	r := startRouter(t, data, logs, stubResolver{p.leader.ID: leader.addr()}, "should not be called")
 
-	cfg, err := data.Config(context.Background())
-	if err != nil {
-		t.Fatalf("Config: %v", err)
-	}
-	cfg.FeatureFlags.LinkedSessions = true
-	if err := data.UpdateConfig(context.Background(), &cfg); err != nil {
-		t.Fatalf("UpdateConfig: %v", err)
-	}
-
-	watched := mustCreateSession(t, data, contracts.Session{Name: "monitor session, forced turn"})
-
-	fm := fastmodel.NewWithBackend(stubBackend{reply: "should not be called"}, fastmodel.Config{})
-	jobs := job.New(data, fm, registryclient.New(""))
-
-	watcher := digestwatch.NewWatcher(data, jobs)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	go watcher.Run(ctx)
-
-	if err := data.Append(ctx, &contracts.Envelope{
-		Type:      contracts.TurnEnded,
-		SessionID: watched.ID,
-		Payload:   json.RawMessage(`{"delta":"user: [digest from subject] did stuff\n","digest_only":true}`),
-	}); err != nil {
-		t.Fatalf("Append: %v", err)
-	}
-
-	time.Sleep(300 * time.Millisecond)
-	if got := digestJobQueuedCount(t, data, watched.ID); got != 0 {
-		t.Fatalf("digest job.queued count = %d, want 0 for a digest_only turn", got)
-	}
-}
-
-// An unrelated event type must not spawn a digest job.
-func TestWatcherIgnoresOtherEventTypes(t *testing.T) {
-	base := datatest.Start(t)
-	data := dataclient.New(base, "router")
-
-	watched := mustCreateSession(t, data, contracts.Session{Name: "watched session"})
-
-	fm := fastmodel.NewWithBackend(stubBackend{reply: "should not be called"}, fastmodel.Config{})
-	jobs := job.New(data, fm, registryclient.New(""))
-
-	watcher := digestwatch.NewWatcher(data, jobs)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	go watcher.Run(ctx)
-
-	if err := data.Append(ctx, &contracts.Envelope{
-		Type:      contracts.SessionActivityChanged,
-		SessionID: watched.ID,
-		Payload:   json.RawMessage(`{}`),
-	}); err != nil {
-		t.Fatalf("Append: %v", err)
-	}
-
-	// No digest job should ever be queued for this session; give the watcher
-	// a beat to (incorrectly) react before checking.
+	seq := endTurn(t, data, p.watched.ID, `{"delta":"user: [digest from subject] did stuff\n","digest_only":true}`)
+	eventually(t, 5*time.Second, func() bool {
+		cur, err := data.ReactorCursor(context.Background(), contracts.ReactorDigest, p.link.ID)
+		return err == nil && cur.ThroughSeq == seq
+	})
 	time.Sleep(200 * time.Millisecond)
-	evs, err := data.Events(ctx, 0, watched.ID, []string{"job.queued"})
-	if err != nil {
-		t.Fatalf("Events: %v", err)
+	if r.backend.count() != 0 || leader.count() != 0 {
+		t.Fatalf("digest_only turn: %d fast model calls, %d deliveries; want none", r.backend.count(), leader.count())
 	}
+}
+
+// An unrelated event type spawns no job.
+func TestWatcherIgnoresOtherEventTypes(t *testing.T) {
+	logs := captureLog(t)
+	data := dataclient.New(datatest.Start(t), "router")
+	watched := mustCreateSession(t, data, contracts.Session{Name: "watched session"})
+	startRouter(t, data, logs, stubResolver{}, "should not be called")
+
+	if err := data.Append(context.Background(), &contracts.Envelope{
+		Type: contracts.SessionActivityChanged, SessionID: watched.ID, Payload: json.RawMessage(`{}`),
+	}); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := jobQueuedCount(t, data, watched.ID, job.SessionTitleKind); n != 0 {
+		t.Fatalf("title jobs for an unrelated envelope: %d, want none", n)
+	}
+}
+
+// A Router start on a seeded log does nothing: no title jobs, no Fast Model
+// calls, no digest rows — neither for history from before the links
+// existed (their markers start at the head) nor for turns an earlier
+// Router already digested.
+func TestRestartOnSeededLogDoesNothing(t *testing.T) {
+	logs := captureLog(t)
+	data := dataclient.New(datatest.Start(t), "router")
+	setDigestDebounce(t, data, 0)
+	watched := mustCreateSession(t, data, contracts.Session{Name: "watched session"})
+	for range 30 {
+		endTurn(t, data, watched.ID, turnPayload)
+	}
+	sleeper := mustCreateSession(t, data, contracts.Session{Name: "sleeping leader"})
+	onSignal := mustCreateSession(t, data, contracts.Session{Name: "on-signal leader"})
+	for _, l := range []struct {
+		leader  contracts.Session
+		cadence contracts.LinkCadence
+	}{{sleeper, contracts.CadencePerTurn}, {onSignal, contracts.CadenceOnSignal}} {
+		if _, err := data.CreateLink(context.Background(), contracts.LinkRequest{
+			GrantingSessionID: l.leader.ID, SubjectSessionID: watched.ID,
+			Grants: []contracts.Grant{contracts.GrantRead}, Cadence: l.cadence,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	first := startRouter(t, data, logs, stubResolver{}, "DIGEST: once")
+	time.Sleep(300 * time.Millisecond)
+	if n := first.backend.count(); n != 0 {
+		t.Fatalf("history from before the links was digested: %d calls", n)
+	}
+	endTurn(t, data, watched.ID, turnPayload) // one live turn, digested once
+	eventually(t, 5*time.Second, func() bool {
+		held, _ := heldAndDiscarded(t, data, sleeper.ID)
+		return len(held) == 1
+	})
+	first.stop()
+	titles := jobQueuedCount(t, data, watched.ID, job.SessionTitleKind)
+	head, _ := data.EventsHead(context.Background())
+
+	second := startRouter(t, data, logs, stubResolver{}, "DIGEST: again")
+	time.Sleep(300 * time.Millisecond)
+	if n := second.backend.count(); n != 0 {
+		t.Fatalf("restart made %d fast model calls, want 0", n)
+	}
+	if n := jobQueuedCount(t, data, watched.ID, job.SessionTitleKind); n != titles {
+		t.Fatalf("restart spawned %d title jobs, want 0", n-titles)
+	}
+	if held, _ := heldAndDiscarded(t, data, sleeper.ID); len(held) != 1 {
+		t.Fatalf("held after restart = %d, want still 1", len(held))
+	}
+	evs, _ := data.Events(context.Background(), head, "", []string{"job.queued", "session.updated"})
 	if len(evs) != 0 {
-		t.Fatalf("job.queued events for an unrelated envelope: %v, want none", evs)
+		t.Fatalf("restart appended %d job/mailbox events: %+v", len(evs), evs)
+	}
+}
+
+// A discarded digest is never proposed again by a restart, discarded in any
+// order; a restored one stays the one row, and no restart adds another.
+func TestDiscardThenRestartNeverReproposes(t *testing.T) {
+	logs := captureLog(t)
+	data := dataclient.New(datatest.Start(t), "router")
+	setDigestDebounce(t, data, 0)
+	p := newLinkedPair(t, data, contracts.CadencePerTurn) // leader asleep: rows are held
+
+	r := startRouter(t, data, logs, stubResolver{}, "unused")
+	for i := 1; i <= 3; i++ {
+		endTurn(t, data, p.watched.ID, turnPayload)
+		eventually(t, 5*time.Second, func() bool {
+			held, _ := heldAndDiscarded(t, data, p.leader.ID)
+			return len(held) == i
+		})
+	}
+	r.stop()
+	held, _ := heldAndDiscarded(t, data, p.leader.ID)
+	ids := []int64{held[0].ID, held[1].ID, held[2].ID}
+
+	for _, order := range [][]int64{{ids[2]}, {ids[0]}, {ids[1]}} { // out of order
+		if _, err := data.DiscardLinkDigests(context.Background(), order); err != nil {
+			t.Fatal(err)
+		}
+		startRouter(t, data, logs, stubResolver{}, "unused").stop()
+		held, discarded := heldAndDiscarded(t, data, p.leader.ID)
+		if len(held)+len(discarded) != 3 {
+			t.Fatalf("after discarding %v and a restart: %d held + %d discarded, want 3 rows in all", order, len(held), len(discarded))
+		}
+	}
+	if _, err := data.RestoreLinkDigests(context.Background(), []int64{ids[1]}); err != nil {
+		t.Fatal(err)
+	}
+	startRouter(t, data, logs, stubResolver{}, "unused").stop()
+	held, discarded := heldAndDiscarded(t, data, p.leader.ID)
+	if len(held) != 1 || held[0].ID != ids[1] || len(discarded) != 2 {
+		t.Fatalf("after restore and a restart: held %+v, discarded %d; want only the restored row", held, len(discarded))
+	}
+}
+
+// A turn that ends while the Router is down is digested once, on boot; a
+// further restart doesn't digest it again.
+func TestTurnEndedWhileDownIsDigestedOnceOnBoot(t *testing.T) {
+	logs := captureLog(t)
+	data := dataclient.New(datatest.Start(t), "router")
+	setDigestDebounce(t, data, 0)
+	p := newLinkedPair(t, data, contracts.CadenceOnSignal)
+
+	seq := endTurn(t, data, p.watched.ID, turnPayload) // no Router running
+	r := startRouter(t, data, logs, stubResolver{}, "unused")
+	eventually(t, 5*time.Second, func() bool {
+		cur, err := data.ReactorCursor(context.Background(), contracts.ReactorDigest, p.link.ID)
+		return err == nil && cur.ThroughSeq == seq
+	})
+	r.stop()
+	startRouter(t, data, logs, stubResolver{}, "unused").stop()
+	rows, err := data.DrainLinkDigests(context.Background(), p.link.ID)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("mailbox = %+v, %v; want the turn digested exactly once", rows, err)
+	}
+}
+
+// Version skew: against a Data Service without reactor markers the Router
+// logs it and runs no reactions — no digest, no replay — while titles
+// still work.
+func TestOldDataServiceRunsNoReactions(t *testing.T) {
+	logs := captureLog(t)
+	base := datatest.Start(t)
+	target, _ := url.Parse(base)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.FlushInterval = -1 // stream events through
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/reactor-cursors") {
+			http.NotFound(w, r)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(old.Close)
+	data := dataclient.New(old.URL, "router")
+	setDigestDebounce(t, data, 0)
+	p := newLinkedPair(t, data, contracts.CadenceOnSignal)
+
+	r := startRouter(t, data, logs, stubResolver{}, "DIGEST: should not happen")
+	if logs.count("reactions: OFF") == 0 {
+		t.Fatal("skew not logged")
+	}
+	endTurn(t, data, p.watched.ID, turnPayload)
+	eventually(t, 5*time.Second, func() bool { return jobQueuedCount(t, data, p.watched.ID, job.SessionTitleKind) == 1 })
+	time.Sleep(200 * time.Millisecond)
+	if r.backend.count() != 0 {
+		t.Fatalf("fast model called %d times against an old Data Service", r.backend.count())
+	}
+	if rows, _ := data.DrainLinkDigests(context.Background(), p.link.ID); len(rows) != 0 {
+		t.Fatalf("digest rows written against an old Data Service: %+v", rows)
 	}
 }

@@ -50,16 +50,7 @@ func (f deferFixture) runner(backendReply string) *job.Runner {
 
 func runDigest(t *testing.T, f deferFixture, runner *job.Runner) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	if _, err := runner.Spawn(ctx, job.DigestKind, f.watched.ID,
-		job.GenerateDigest(f.watched.ID, []string{longDelta})); err != nil {
-		t.Fatalf("Spawn digest: %v", err)
-	}
-	eventually(t, 5*time.Second, func() bool {
-		evs, err := dataclient.New(f.base, "test-verify").Events(ctx, 0, f.watched.ID, []string{"job.completed"})
-		return err == nil && len(evs) > 0
-	})
+	digestTurnsEnded(t, f.data, runner, f.watched.ID, longDelta)
 }
 
 func TestPerTurnDigestToSleepingMonitorDefersWithoutWaking(t *testing.T) {

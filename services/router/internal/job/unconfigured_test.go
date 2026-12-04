@@ -13,6 +13,7 @@ import (
 	"github.com/drewkidwell/mads/providers/fastmodel"
 	"github.com/drewkidwell/mads/services/data/datatest"
 	"github.com/drewkidwell/mads/services/router/internal/job"
+	"github.com/drewkidwell/mads/services/router/internal/reaction"
 )
 
 // unconfiguredFastModel mirrors production's real wiring for "nothing set":
@@ -99,13 +100,11 @@ func TestAllJobKindsSkipSilentlyWithoutFastModelBackend(t *testing.T) {
 
 		runner := job.New(data, unconfiguredFastModel(), registryclient.New(""))
 		runner.SetResolver(stubResolver{monitor.ID: server.addr()})
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		if _, err := runner.Spawn(ctx, job.DigestKind, watched.ID,
-			job.GenerateDigest(watched.ID, []string{"user: hi\nassistant: did stuff\n"})); err != nil {
-			t.Fatalf("Spawn: %v", err)
+		for link, out := range digestTurnsEnded(t, data, runner, watched.ID, longDelta) {
+			if _, ok := out.(reaction.Consumed); !ok {
+				t.Fatalf("link %s: %#v, want the turn consumed (no backend is permanent)", link, out)
+			}
 		}
-		assertNoJobFailed(t, base, watched.ID)
 		if got := server.count(); got != 0 {
 			t.Fatalf("monitor received %d deliveries, want 0 (no Fast Model backend to compress with)", got)
 		}

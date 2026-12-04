@@ -3,17 +3,12 @@
 // observe any of them happening inside a live child, so all ride the existing
 // generic stream rather than adding per-child watchers:
 //
-//   - Watcher: session.turn_ended (appended by a watched session's own
-//     runner on every completed turn, docs/LINKED-SESSIONS-DESIGN.md
-//     decision 4) — subscribes globally, debounces a burst of one subject's
-//     turns by Config.DigestDebounceMS (mirroring synthwatch's
-//     sessionBuffer precedent) and collapses it into a single GenerateDigest
-//     job/delivery, alongside a GenerateSessionTitle job (session
-//     auto-naming, undebounced) per envelope that no-ops once the session's
-//     name is no longer Derived. A turn whose transcript entries are solely
-//     digest-attributed injections is excluded from the digest burst
-//     entirely — a monitor's own forced turn re-entering digestwatch must
-//     never spawn another digest, or monitor chains could self-amplify.
+//   - Watcher: session.turn_ended (appended by a session's own runner on
+//     every completed turn) — follows the log from its head and spawns a
+//     GenerateSessionTitle job (session auto-naming, undebounced) per
+//     envelope, which no-ops once the session's name is no longer Derived.
+//     Turn digests for read links are the digest reaction's
+//     (job.DigestReactor, run by internal/reaction), not this watcher's.
 //   - SignalWatcher: attention signals (session.permission_requested,
 //     session.crashed, task.status_changed reaching done or blocked) for a
 //     session watched by read links — subscribes globally and spawns a
@@ -29,8 +24,8 @@ package digestwatch
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
-	"sync"
 	"time"
 
 	"github.com/drewkidwell/mads/pkg/contracts"
@@ -75,11 +70,23 @@ func subscribeRetry(ctx context.Context, name string, initialBackoff, maxBackoff
 // stream ends while ctx is still live (the Data Service restarted, or a
 // token rotation ended every open stream, docs/LOCAL-FRONT-DOOR-DESIGN.md
 // round 2) — subscribes again from the last seq it saw, so the watcher
-// never silently stops. Returns once ctx is done.
-func consumeForever(ctx context.Context, name string, initialBackoff, maxBackoff time.Duration, subscribe func(since int64) (<-chan contracts.Envelope, error), handle func(contracts.Envelope)) {
+// never silently stops. head, when set, is where the first subscribe
+// starts (the log's head: nothing before this Router start is handled);
+// nil starts from the beginning of the log. Returns once ctx is done.
+func consumeForever(ctx context.Context, name string, initialBackoff, maxBackoff time.Duration, head func() (int64, error), subscribe func(since int64) (<-chan contracts.Envelope, error), handle func(contracts.Envelope)) {
 	var since int64
+	if head != nil {
+		since = -1
+	}
 	for {
 		ch := subscribeRetry(ctx, name, initialBackoff, maxBackoff, func() (<-chan contracts.Envelope, error) {
+			if since < 0 {
+				h, err := head()
+				if err != nil {
+					return nil, fmt.Errorf("read the log's head: %w", err)
+				}
+				since = h
+			}
 			return subscribe(since)
 		})
 		if ch == nil {
@@ -103,96 +110,39 @@ func consumeForever(ctx context.Context, name string, initialBackoff, maxBackoff
 	}
 }
 
-// digestSessionBuffer accumulates one subject session's turn deltas across a
-// debounce burst, and holds the pending timer that collapses the burst into
-// one GenerateDigest job — mirroring synthwatch.sessionBuffer exactly.
-type digestSessionBuffer struct {
-	mu    sync.Mutex
-	turns []string
-	timer *time.Timer
-}
-
-// Watcher subscribes to session.turn_ended envelopes, debounces per subject
-// session by Config.DigestDebounceMS, and spawns one collapsed digest job
-// per burst.
+// Watcher subscribes to session.turn_ended envelopes from the log's head
+// and spawns a session title job per envelope. It never replays: a Router
+// start sees only turns that end from then on.
 type Watcher struct {
 	data *dataclient.Client
 	jobs *job.Runner
-
-	mu      sync.Mutex
-	buffers map[string]*digestSessionBuffer
 }
 
 func NewWatcher(data *dataclient.Client, jobs *job.Runner) *Watcher {
-	return &Watcher{data: data, jobs: jobs, buffers: make(map[string]*digestSessionBuffer)}
+	return &Watcher{data: data, jobs: jobs}
 }
 
-// Run blocks, subscribing to session.turn_ended envelopes across every
-// session and spawning a digest job for each debounced burst. Retries the
-// subscribe with backoff on failure; returns only once ctx is done. Callers
-// run it on its own goroutine for the life of the process.
+// Run blocks, following session.turn_ended across every session from the
+// log's head and spawning a title job for each. Retries the subscribe with
+// backoff on failure; returns only once ctx is done. Callers run it on its
+// own goroutine for the life of the process.
 func (w *Watcher) Run(ctx context.Context) {
-	consumeForever(ctx, "session.turn_ended", digestwatchInitialBackoff, digestwatchMaxBackoff, func(since int64) (<-chan contracts.Envelope, error) {
+	consumeForever(ctx, "session.turn_ended", digestwatchInitialBackoff, digestwatchMaxBackoff, func() (int64, error) {
+		return w.data.EventsHead(ctx)
+	}, func(since int64) (<-chan contracts.Envelope, error) {
 		return w.data.Stream(ctx, since, "", []string{string(contracts.TurnEnded)})
 	}, func(env contracts.Envelope) {
 		var payload struct {
-			Delta      string `json:"delta"`
-			DigestOnly bool   `json:"digest_only"`
+			Delta string `json:"delta"`
 		}
 		if err := json.Unmarshal(env.Payload, &payload); err != nil {
 			log.Printf("digestwatch: decode turn_ended payload for %s: %v", env.SessionID, err)
 			return
 		}
-		if !payload.DigestOnly {
-			w.bufferDigest(ctx, env.SessionID, payload.Delta)
-		}
 		if _, err := w.jobs.Spawn(ctx, job.SessionTitleKind, env.SessionID, job.GenerateSessionTitle(env.SessionID, payload.Delta)); err != nil {
 			log.Printf("digestwatch: spawn session title job for %s: %v", env.SessionID, err)
 		}
 	})
-}
-
-// bufferDigest appends delta to sessionID's debounce buffer, (re)arming the
-// timer that collapses the burst into a single GenerateDigest job — the
-// same pattern as synthwatch.Watcher.handle.
-func (w *Watcher) bufferDigest(ctx context.Context, sessionID, delta string) {
-	cfg, err := w.data.Config(ctx)
-	if err != nil {
-		log.Printf("digestwatch: load config: %v", err)
-		return
-	}
-
-	w.mu.Lock()
-	buf, ok := w.buffers[sessionID]
-	if !ok {
-		buf = &digestSessionBuffer{}
-		w.buffers[sessionID] = buf
-	}
-	w.mu.Unlock()
-
-	buf.mu.Lock()
-	buf.turns = append(buf.turns, delta)
-	if buf.timer != nil {
-		buf.timer.Stop()
-	}
-	buf.timer = time.AfterFunc(time.Duration(cfg.DigestDebounceMS)*time.Millisecond, func() {
-		w.fireDigest(sessionID, buf)
-	})
-	buf.mu.Unlock()
-}
-
-func (w *Watcher) fireDigest(sessionID string, buf *digestSessionBuffer) {
-	buf.mu.Lock()
-	turns := buf.turns
-	buf.turns = nil
-	buf.mu.Unlock()
-
-	if len(turns) == 0 {
-		return
-	}
-	if _, err := w.jobs.Spawn(context.Background(), job.DigestKind, sessionID, job.GenerateDigest(sessionID, turns)); err != nil {
-		log.Printf("digestwatch: spawn digest job for %s: %v", sessionID, err)
-	}
 }
 
 // SignalWatcher subscribes to the attention-signal envelopes and spawns a
@@ -214,7 +164,7 @@ func NewSignalWatcher(data *dataclient.Client, jobs *job.Runner) *SignalWatcher 
 // on failure; returns only once ctx is done. Callers run it on its own
 // goroutine for the life of the process.
 func (w *SignalWatcher) Run(ctx context.Context) {
-	consumeForever(ctx, "attention signals", digestwatchInitialBackoff, digestwatchMaxBackoff, func(since int64) (<-chan contracts.Envelope, error) {
+	consumeForever(ctx, "attention signals", digestwatchInitialBackoff, digestwatchMaxBackoff, nil, func(since int64) (<-chan contracts.Envelope, error) {
 		return w.data.Stream(ctx, since, "", []string{
 			string(contracts.SessionPermissionRequested),
 			string(contracts.SessionCrashed),

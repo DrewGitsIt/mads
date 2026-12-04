@@ -40,17 +40,9 @@ func TestDigestQueuesToOnSignalMailboxAndSignalFlushesIt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	// The digest job compresses (fast model IS called — the mailbox stores
+	// The digest compresses (fast model IS called — the mailbox stores
 	// compressed text) but must not deliver anything to the monitor.
-	if _, err := runner.Spawn(ctx, job.DigestKind, watched.ID,
-		job.GenerateDigest(watched.ID, []string{longDelta})); err != nil {
-		t.Fatalf("Spawn digest: %v", err)
-	}
-	verify := dataclient.New(base, "test-verify")
-	eventually(t, 5*time.Second, func() bool {
-		evs, err := verify.Events(ctx, 0, watched.ID, []string{"job.completed"})
-		return err == nil && len(evs) > 0
-	})
+	digestTurnsEnded(t, data, runner, watched.ID, longDelta)
 	if got := server.count(); got != 0 {
 		t.Fatalf("on-signal monitor received %d digest deliveries, want 0 (mailbox only)", got)
 	}
@@ -115,16 +107,10 @@ func TestDigestNeverWakesOnSignalMonitor(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	if _, err := runner.Spawn(ctx, job.DigestKind, watched.ID,
-		job.GenerateDigest(watched.ID, []string{"user: hi\nassistant: waiting\n"})); err != nil {
-		t.Fatalf("Spawn digest: %v", err)
+	digestTurnsEnded(t, data, runner, watched.ID, "user: hi\nassistant: waiting\n")
+	if perTurnServer.count() != 1 {
+		t.Fatalf("per-turn monitor received %d deliveries, want 1", perTurnServer.count())
 	}
-	eventually(t, 5*time.Second, func() bool { return perTurnServer.count() == 1 })
-	verify := dataclient.New(base, "test-verify")
-	eventually(t, 5*time.Second, func() bool {
-		evs, err := verify.Events(ctx, 0, watched.ID, []string{"job.completed"})
-		return err == nil && len(evs) > 0
-	})
 
 	if got := onSignalServer.count(); got != 0 {
 		t.Fatalf("on-signal monitor received %d deliveries from a digest, want 0", got)

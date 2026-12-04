@@ -28,7 +28,7 @@ func NewMergeWatcher(data *dataclient.Client, jobs *job.Runner) *MergeWatcher {
 // the subscribe with backoff on failure; returns only once ctx is done.
 // Callers run it on its own goroutine for the life of the process.
 func (w *MergeWatcher) Run(ctx context.Context) {
-	consumeForever(ctx, "merge.completed", digestwatchInitialBackoff, digestwatchMaxBackoff, func(since int64) (<-chan contracts.Envelope, error) {
+	consumeForever(ctx, "merge.completed", digestwatchInitialBackoff, digestwatchMaxBackoff, nil, func(since int64) (<-chan contracts.Envelope, error) {
 		return w.data.Stream(ctx, since, "", []string{string(contracts.MergeCompleted)})
 	}, func(env contracts.Envelope) {
 		var p struct {

@@ -27,7 +27,7 @@ func TestWatchersKeepWorkingAcrossARotation(t *testing.T) {
 	live := mustCreateSession(t, data, contracts.Session{Name: "live"})
 
 	server := newCaptureServer(t)
-	fm := fastmodel.NewWithBackend(stubBackend{reply: "unused"}, fastmodel.Config{})
+	fm := fastmodel.NewWithBackend(&stubBackend{reply: "unused"}, fastmodel.Config{})
 	jobs := job.New(data, fm, registryclient.New(""))
 	jobs.SetResolver(stubResolver{live.ID: server.addr()})
 

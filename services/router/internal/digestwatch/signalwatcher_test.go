@@ -41,7 +41,7 @@ func TestSignalWatcherWakesOnSignalMonitorForPermissionRequest(t *testing.T) {
 	}
 
 	server := newCaptureServer(t)
-	fm := fastmodel.NewWithBackend(stubBackend{reply: "should not be called"}, fastmodel.Config{})
+	fm := fastmodel.NewWithBackend(&stubBackend{reply: "should not be called"}, fastmodel.Config{})
 	jobs := job.New(data, fm, registryclient.New(""))
 	jobs.SetResolver(stubResolver{monitor.ID: server.addr()})
 
@@ -88,7 +88,7 @@ func TestSignalWatcherIgnoresNonTerminalStatus(t *testing.T) {
 		t.Fatalf("CreateLink: %v", err)
 	}
 
-	fm := fastmodel.NewWithBackend(stubBackend{reply: "should not be called"}, fastmodel.Config{})
+	fm := fastmodel.NewWithBackend(&stubBackend{reply: "should not be called"}, fastmodel.Config{})
 	jobs := job.New(data, fm, registryclient.New(""))
 
 	watcher := digestwatch.NewSignalWatcher(data, jobs)
