@@ -148,6 +148,9 @@ type Engine struct {
 	// gen numbers armed slot timers, so one that fired just as it was
 	// replaced (Stop too late) can tell it is stale.
 	gen uint64
+	// sweepTimers are the pending fallback sweeps after failed key lookups
+	// (one per reactor at most).
+	sweepTimers map[contracts.Reactor]timer
 }
 
 type slotKey struct {
@@ -176,7 +179,8 @@ func New(data Data, reactors ...Reactor) *Engine {
 		afterFunc: func(d time.Duration, f func()) timer {
 			return time.AfterFunc(d, f)
 		},
-		slots: map[slotKey]*slot{},
+		slots:       map[slotKey]*slot{},
+		sweepTimers: map[contracts.Reactor]timer{},
 	}
 }
 
@@ -337,13 +341,29 @@ func (e *Engine) dispatch(ctx context.Context, env contracts.Envelope) {
 		cancel()
 		if err != nil {
 			log.Printf("reactions: %s: keys for %s seq %d: %v (sweeping in %s)", r.Name(), env.Type, env.Seq, err, retryInitial)
-			e.afterFunc(retryInitial, func() { e.sweepReactor(ctx, r) })
+			e.scheduleSweep(ctx, r)
 			continue
 		}
 		for _, k := range keys {
 			e.schedule(r, k, delay)
 		}
 	}
+}
+
+// scheduleSweep arms one fallback sweep of r in retryInitial, unless one
+// is pending already: a burst of failed key lookups is one sweep.
+func (e *Engine) scheduleSweep(ctx context.Context, r Reactor) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, pending := e.sweepTimers[r.Name()]; pending {
+		return
+	}
+	e.sweepTimers[r.Name()] = e.afterFunc(retryInitial, func() {
+		e.mu.Lock()
+		delete(e.sweepTimers, r.Name())
+		e.mu.Unlock()
+		e.sweepReactor(ctx, r)
+	})
 }
 
 // schedule (re)arms key's timer to reconcile after delay, replacing a
@@ -458,6 +478,10 @@ func (e *Engine) fire(r Reactor, key string) {
 func (e *Engine) stopAll() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	for name, t := range e.sweepTimers {
+		t.Stop()
+		delete(e.sweepTimers, name)
+	}
 	for k, s := range e.slots {
 		if s.timer != nil {
 			s.timer.Stop()

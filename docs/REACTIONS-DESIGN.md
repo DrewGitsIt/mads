@@ -378,6 +378,9 @@ Points the design left open, as built:
   still retries early. Slot timers are numbered, so one that fired just
   as a newer trigger replaced it is dropped rather than cancelling its
   successor's debounce.
+- **Fallback sweeps** after failed key lookups: at most one is pending
+  per reactor (a burst of failures is one sweep 30 s later, not one per
+  event), and Run's end stops it with the slot timers.
 - **No synthesis cap.** Decision 5 caps digests only. The synthesis prompt
   is already bounded by `BuildSynthesisPrompt`'s own size cap, so a long
   outage can't make one call unbounded.

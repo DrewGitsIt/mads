@@ -432,6 +432,38 @@ func TestRerunAfterRetryWaitsForRetryAfter(t *testing.T) {
 	}
 }
 
+// Failed key lookups arm one fallback sweep per reactor, not one per
+// event, and Run's end stops it.
+func TestFailedKeysArmOneSweep(t *testing.T) {
+	d := newFakeData()
+	r := &failingKeys{}
+	e, timers := fakeEngine(d, r)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for range 5 {
+		e.dispatch(ctx, contracts.Envelope{Type: contracts.TurnEnded, SessionID: "s"})
+	}
+	if n := timers.count(); n != 1 {
+		t.Fatalf("%d sweeps armed for 5 failed lookups, want 1", n)
+	}
+	e.stopAll()
+	if _, _, stopped := timers.last(); !stopped {
+		t.Fatal("stopAll left the fallback sweep armed")
+	}
+	timers.fn(0)() // the sweep runs (and clears itself)...
+	e.dispatch(ctx, contracts.Envelope{Type: contracts.TurnEnded, SessionID: "s"})
+	if n := timers.count(); n != 2 {
+		t.Fatalf("after the sweep ran, a failed lookup armed %d more, want 1", n-1)
+	}
+}
+
+// failingKeys is a reactor whose key lookups fail.
+type failingKeys struct{ fakeReactor }
+
+func (*failingKeys) Keys(context.Context, contracts.Envelope) ([]string, error) {
+	return nil, errors.New("data service down")
+}
+
 // A Retry leaves the marker where it is and schedules the next try: after
 // RetryAfter when the cause gave one, else 30 s doubling to 10 min; a
 // success resets the backoff.
