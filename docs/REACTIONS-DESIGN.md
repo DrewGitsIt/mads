@@ -261,3 +261,45 @@ Owed: the subject's signal events past the marker that are **still true**:
   rows are untouched.
 - Skew: a new Router against an old Data Service logs, and runs no
   reactions.
+
+## As built (increment 2: the helper and digests, 2026-12-04)
+
+Points the design left open, as built:
+
+- **Reactor interface.** Beyond the sketch: `Debounce(ctx)` (read per
+  trigger, so a Settings change applies to the next one), `Subject(ctx,
+  key)` (the session whose events a key reads; `""` = reads nothing, e.g. a
+  self-link), and `Keys` also returns an error (a failed lookup schedules a
+  sweep of that reactor 30 s later, so the trigger isn't lost).
+  `Reconcile` gets `Owed{Marker, Events}`; the outcome is
+  `Consumed{Through, Moved}` (Moved: the reactor's own write already moved
+  the marker, or another reconcile won it) or `Retry{After, Err}`.
+- **Version probe.** `GET /reactor-cursors/{reactor}` (new) lists one
+  reactor's markers: the sweep's keys, and the skew check. An older Data
+  Service 404s the route itself, which `dataclient` reports as
+  `ErrReactorsUnsupported`; a deleted link stays a plain `ErrNotFound` from
+  the per-key routes. Under skew the Engine still subscribes, and probes
+  again on every reconnect, so the Data Service's upgrade (a restart)
+  turns reactions on without a Router restart.
+- **Reconnect** resubscribes from the new head, not the last seq seen: the
+  sweep covers the gap. A sweep runs up to 4 keys at once; a key with
+  nothing owed costs three small reads (link, marker, events).
+- **Digest keys** are every link on the subject except self-links, not
+  only read links: links without the read grant consume like
+  `manual_only`, so granting read later doesn't dump history either. With
+  the `linked_sessions` flag off, owed turns are consumed.
+- **Shared Fast Model call** is keyed by the turns digested (first and
+  last seq), not the marker: links made at different times have different
+  markers but owe the same turns. A result is reused for 2 minutes.
+- **Awake leader.** The row is written held, injected, then removed by id
+  (`DELETE /link-digests/{id}`, new). Two known duplicates: a send that
+  drains held updates between the write and the inject delivers it with
+  the send too; a failed removal after a landed inject replays the row at
+  the leader's next start (logged).
+- **Unclassified Fast Model errors** (e.g. a non-429 4xx from an endpoint)
+  are temporary: retried, at most every 10 minutes.
+- **No job events for digests.** A reconcile runs synchronously in the
+  Engine (bounded at 2 minutes, a panic is a Retry), not as a spawned job,
+  so there are no `job.queued` / `job.completed` events of kind `digest`.
+- **Title watcher** follows from the head at boot; after a dropped stream it
+  resumes from the last seq it saw (a catch-up, not a replay).
