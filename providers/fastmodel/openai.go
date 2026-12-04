@@ -69,8 +69,9 @@ func (b *openAIBackend) Complete(ctx context.Context, system, prompt, model stri
 		}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", provider.Usage{}, fmt.Errorf("endpoint %s: status %d: %s",
-			b.baseURL, resp.StatusCode, strings.TrimSpace(string(raw)))
+		return "", provider.Usage{}, &StatusError{
+			BaseURL: b.baseURL, Status: resp.StatusCode, Body: strings.TrimSpace(string(raw)),
+		}
 	}
 
 	var parsed struct {
@@ -97,6 +98,19 @@ func (b *openAIBackend) Complete(ctx context.Context, system, prompt, model stri
 		Model:        parsed.Model,
 	}
 	return parsed.Choices[0].Message.Content, usage, nil
+}
+
+// StatusError is a non-200, non-429 reply from the endpoint (a 429 is a
+// provider.RateLimitError). Typed so a caller can classify the status
+// without parsing the message, which reads as it always has.
+type StatusError struct {
+	BaseURL string
+	Status  int
+	Body    string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("endpoint %s: status %d: %s", e.BaseURL, e.Status, e.Body)
 }
 
 func retryAfter(h string) time.Duration {

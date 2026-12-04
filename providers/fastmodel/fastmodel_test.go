@@ -189,6 +189,24 @@ func TestEndpointRateLimit(t *testing.T) {
 	}
 }
 
+// A non-200, non-429 reply is a typed StatusError carrying the status,
+// and its message reads as it always has.
+func TestEndpointStatusError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "bad key", http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	r := New(nil, Config{BaseURL: srv.URL})
+	_, err := r.Do(context.Background(), Job{Prompt: "x"}, &classification{})
+	var se *StatusError
+	if !errors.As(err, &se) || se.Status != http.StatusUnauthorized {
+		t.Fatalf("want StatusError with status 401, got %#v", err)
+	}
+	if want := fmt.Sprintf("endpoint %s: status 401: bad key", srv.URL); err.Error() != want {
+		t.Fatalf("message = %q, want %q", err.Error(), want)
+	}
+}
+
 func TestExtractJSON(t *testing.T) {
 	cases := []struct {
 		name, in, want string
