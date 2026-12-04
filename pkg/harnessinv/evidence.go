@@ -53,9 +53,11 @@ func RecordStart(madsHome string, rec StartRecord) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	_, err = f.Write(append(line, '\n'))
-	return err
+	if _, err := f.Write(append(line, '\n')); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // VersionEvidence is what this device has seen of one harness version.
@@ -78,7 +80,7 @@ func LoadEvidence(madsHome string) Evidence {
 	if err != nil {
 		return ev
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var lines [][]byte
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {

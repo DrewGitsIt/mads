@@ -74,12 +74,12 @@ func latestServer(t *testing.T, hits *atomic.Int32, npmVersion string, fail *ato
 		}
 		switch {
 		case r.URL.EscapedPath() == "/@openai%2Fcodex/latest":
-			fmt.Fprintf(w, `{"version":%q}`, npmVersion)
+			_, _ = fmt.Fprintf(w, `{"version":%q}`, npmVersion)
 		case r.URL.Path == "/repos/aaif-goose/goose/releases":
-			fmt.Fprint(w, `[{"tag_name":"stable","prerelease":false},{"tag_name":"v1.62.0-rc1","prerelease":true},
+			_, _ = fmt.Fprint(w, `[{"tag_name":"stable","prerelease":false},{"tag_name":"v1.62.0-rc1","prerelease":true},
 				{"tag_name":"v1.61.1","prerelease":false},{"tag_name":"v1.9.9","prerelease":false},{"tag_name":"v1.70.0","draft":true}]`)
 		case r.URL.Path == "/repos/NousResearch/hermes-agent/releases":
-			fmt.Fprint(w, `[{"tag_name":"canary.20261201-v0.23.5","prerelease":true},{"tag_name":"v0.23.6","prerelease":false}]`)
+			_, _ = fmt.Fprint(w, `[{"tag_name":"canary.20261201-v0.23.5","prerelease":true},{"tag_name":"v0.23.6","prerelease":false}]`)
 		default:
 			http.NotFound(w, r)
 		}

@@ -364,14 +364,14 @@ func absDirs(p string) []string {
 // absence), so editing, creating or deleting one invalidates the cache.
 func cacheKey(shell, home string) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "shell=%s\n", shell)
+	_, _ = fmt.Fprintf(h, "shell=%s\n", shell)
 	for _, rc := range rcFiles {
 		info, err := os.Stat(filepath.Join(home, rc))
 		if err != nil {
-			fmt.Fprintf(h, "%s=-\n", rc)
+			_, _ = fmt.Fprintf(h, "%s=-\n", rc)
 			continue
 		}
-		fmt.Fprintf(h, "%s=%d/%d\n", rc, info.Size(), info.ModTime().UnixNano())
+		_, _ = fmt.Fprintf(h, "%s=%d/%d\n", rc, info.Size(), info.ModTime().UnixNano())
 	}
 	return hex.EncodeToString(h.Sum(nil))[:32]
 }
