@@ -16,6 +16,10 @@
 //   - Retry: a timer after a Retry outcome, honouring its After; otherwise
 //     30 s doubling to 10 min. The next live trigger also retries, except
 //     inside a Retry's After (a 429 asked for that wait): it waits it out.
+//   - Retry budget: once a key has failed temporarily 6 times in a row
+//     over at least 15 minutes, its next temporary failure consumes the
+//     owed events (nothing delivered), logged loudly, so an outage that
+//     never ends can't keep them owed forever.
 //
 // At most one reconcile runs per (reactor, key); a trigger mid-run sets a
 // rerun flag. The marker's compare-and-set is the backstop if two Routers
@@ -130,16 +134,29 @@ const (
 // tests needn't wait it out).
 var advanceRetryWait = 250 * time.Millisecond
 
-// timer is the part of *time.Timer the Engine uses.
-type timer interface{ Stop() bool }
+// retryBudgetFailures/retryBudgetSpan are the retry budget: a key that
+// has had at least retryBudgetFailures consecutive temporary failures, the
+// first at least retryBudgetSpan ago, consumes its owed events on the
+// next one. In memory only: a Router restart starts the count again.
+const (
+	retryBudgetFailures = 6
+	retryBudgetSpan     = 15 * time.Minute
+)
+
+// Timer is the part of *time.Timer the Engine uses.
+type Timer interface{ Stop() bool }
+
+type timer = Timer
 
 // Engine runs reactors: one live subscription for all of them, sweeps on
 // boot and reconnect, and the per-key scheduling.
 type Engine struct {
 	data     Data
 	reactors []Reactor
-	// afterFunc is time.AfterFunc; tests swap it to see and fire timers.
+	// afterFunc is time.AfterFunc and now is time.Now; tests swap them
+	// (SetClock) to see and fire timers and to move time.
 	afterFunc func(time.Duration, func()) timer
+	now       func() time.Time
 
 	mu      sync.Mutex
 	ctx     context.Context
@@ -161,14 +178,18 @@ type slotKey struct {
 // slot is one (reactor, key)'s scheduling state. timer is the pending
 // debounce or retry, gen its number; backoff is the last no-After retry
 // wait (0 = none); notBefore is the end of a Retry's After, before which
-// no trigger reconciles.
+// no trigger reconciles. failures counts consecutive Retry outcomes since
+// the last success or consume, firstFailure is when the first of them
+// came: the retry budget.
 type slot struct {
-	running   bool
-	rerun     bool
-	timer     timer
-	gen       uint64
-	backoff   time.Duration
-	notBefore time.Time
+	running      bool
+	rerun        bool
+	timer        timer
+	gen          uint64
+	backoff      time.Duration
+	notBefore    time.Time
+	failures     int
+	firstFailure time.Time
 }
 
 // New builds an Engine over data for reactors.
@@ -179,9 +200,19 @@ func New(data Data, reactors ...Reactor) *Engine {
 		afterFunc: func(d time.Duration, f func()) timer {
 			return time.AfterFunc(d, f)
 		},
+		now:         time.Now,
 		slots:       map[slotKey]*slot{},
 		sweepTimers: map[contracts.Reactor]timer{},
 	}
+}
+
+// SetClock replaces the Engine's clock and timers, for tests driving
+// backoff and the retry budget by hand: now reads the time, afterFunc arms
+// a timer (time.AfterFunc's shape). Call before Run.
+func (e *Engine) SetClock(now func() time.Time, afterFunc func(time.Duration, func()) Timer) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.now, e.afterFunc = now, afterFunc
 }
 
 // Run blocks until ctx is done: subscribe from the head, probe the Data
@@ -373,7 +404,7 @@ func (e *Engine) schedule(r Reactor, key string, delay time.Duration) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	s := e.slotLocked(r, key)
-	if wait := time.Until(s.notBefore); wait > delay {
+	if wait := s.notBefore.Sub(e.now()); wait > delay {
 		delay = wait
 	}
 	e.armLocked(r, key, s, delay)
@@ -438,17 +469,40 @@ func (e *Engine) fire(r Reactor, key string) {
 	e.mu.Unlock()
 
 	rctx, cancel := context.WithTimeout(ctx, reconcileTimeout)
-	out := ReconcileOnce(rctx, e.data, r, key)
+	out, through := reconcileOnce(rctx, e.data, r, key)
 	cancel()
+
+	if retry, ok := out.(Retry); ok {
+		e.mu.Lock()
+		failures, first := s.failures, s.firstFailure
+		spent := through > 0 && failures >= retryBudgetFailures && e.now().Sub(first) >= retryBudgetSpan
+		e.mu.Unlock()
+		if spent {
+			if err := consumeOwed(ctx, e.data, r.Name(), key, through); err != nil {
+				log.Printf("reactions: %s %s: retry budget spent (%d temporary failures since %s) "+
+					"but the owed events couldn't be consumed: %v; still retrying", r.Name(), key, failures,
+					first.Format(time.RFC3339), err)
+			} else {
+				log.Printf("reactions: %s %s: RETRY BUDGET SPENT: %d temporary failures since %s; "+
+					"owed events through seq %d CONSUMED, nothing delivered; last error: %v",
+					r.Name(), key, failures, first.Format(time.RFC3339), through, retry.Err)
+				out = Consumed{Through: through, Moved: true}
+			}
+		}
+	}
 
 	e.mu.Lock()
 	s.running = false
 	rerun := s.rerun
 	s.rerun = false
 	if retry, ok := out.(Retry); ok {
+		if s.failures == 0 {
+			s.firstFailure = e.now()
+		}
+		s.failures++
 		wait := retry.After
 		if wait > 0 {
-			s.notBefore = time.Now().Add(wait)
+			s.notBefore = e.now().Add(wait)
 		} else {
 			s.backoff = min(max(s.backoff*2, retryInitial), retryMax)
 			wait = s.backoff
@@ -457,13 +511,15 @@ func (e *Engine) fire(r Reactor, key string) {
 		// or a failing service would be hit again at once. A pending
 		// trigger's debounce still retries early, unless After forbids it.
 		if (rerun || s.timer == nil || retry.After > 0) && ctx.Err() == nil {
-			log.Printf("reactions: %s %s: retry in %s: %v", r.Name(), key, wait, retry.Err)
+			log.Printf("reactions: %s %s: retry in %s (failure %d): %v", r.Name(), key, wait, s.failures, retry.Err)
 			e.armLocked(r, key, s, wait)
 		}
 		rerun = false
 	} else {
 		s.backoff = 0
 		s.notBefore = time.Time{}
+		s.failures = 0
+		s.firstFailure = time.Time{}
 	}
 	if !rerun && s.timer == nil && !s.running {
 		delete(e.slots, slotKey{r.Name(), key})
@@ -472,6 +528,30 @@ func (e *Engine) fire(r Reactor, key string) {
 	if rerun {
 		go e.fire(r, key)
 	}
+}
+
+// consumeOwed moves key's marker to through with nothing delivered: the
+// retry budget is spent. It moves from wherever the marker is now, which
+// may be past the reconcile's Owed.Marker (a reactor that moved it past
+// part of its work before the Retry, as folder notices do); one already
+// at or past through, or moved by another run, or a key that is gone, is
+// nothing to do.
+func consumeOwed(ctx context.Context, data Data, reactor contracts.Reactor, key string, through int64) error {
+	cur, err := data.ReactorCursor(ctx, reactor, key)
+	if errors.Is(err, dataclient.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read marker: %w", err)
+	}
+	if cur.ThroughSeq >= through {
+		return nil
+	}
+	err = advanceAfterEffect(ctx, data, reactor, key, cur.ThroughSeq, through)
+	if errors.Is(err, dataclient.ErrCursorMoved) || errors.Is(err, dataclient.ErrNotFound) {
+		return nil
+	}
+	return err
 }
 
 // stopAll stops every pending timer once Run returns.
@@ -495,7 +575,15 @@ func (e *Engine) stopAll() {
 // Consumed that didn't move it itself. The Engine calls it per trigger;
 // tests and one-off callers may call it directly (the marker's
 // compare-and-set keeps concurrent calls safe).
-func ReconcileOnce(ctx context.Context, data Data, r Reactor, key string) (out Outcome) {
+func ReconcileOnce(ctx context.Context, data Data, r Reactor, key string) Outcome {
+	out, _ := reconcileOnce(ctx, data, r, key)
+	return out
+}
+
+// reconcileOnce is ReconcileOnce, also returning the seq of the last owed
+// event once they were read (0 if the reconcile failed before that): what
+// the retry budget consumes through.
+func reconcileOnce(ctx context.Context, data Data, r Reactor, key string) (out Outcome, through int64) {
 	defer func() {
 		if p := recover(); p != nil {
 			out = Retry{Err: fmt.Errorf("panic: %v", p)}
@@ -503,29 +591,30 @@ func ReconcileOnce(ctx context.Context, data Data, r Reactor, key string) (out O
 	}()
 	subject, err := r.Subject(ctx, key)
 	if errors.Is(err, dataclient.ErrNotFound) || (err == nil && subject == "") {
-		return Consumed{Moved: true} // gone, or reads nothing
+		return Consumed{Moved: true}, through // gone, or reads nothing
 	}
 	if err != nil {
-		return Retry{Err: fmt.Errorf("subject: %w", err)}
+		return Retry{Err: fmt.Errorf("subject: %w", err)}, through
 	}
 	cur, err := data.ReactorCursor(ctx, r.Name(), key)
 	if errors.Is(err, dataclient.ErrNotFound) {
-		return Consumed{Moved: true}
+		return Consumed{Moved: true}, through
 	}
 	if err != nil {
-		return Retry{Err: fmt.Errorf("read marker: %w", err)}
+		return Retry{Err: fmt.Errorf("read marker: %w", err)}, through
 	}
 	owed, err := readOwed(ctx, data, cur.ThroughSeq, subject, r.Types())
 	if err != nil {
-		return Retry{Err: fmt.Errorf("read owed events: %w", err)}
+		return Retry{Err: fmt.Errorf("read owed events: %w", err)}, through
 	}
 	if len(owed) == 0 {
-		return Consumed{Through: cur.ThroughSeq, Moved: true}
+		return Consumed{Through: cur.ThroughSeq, Moved: true}, through
 	}
+	through = owed[len(owed)-1].Seq
 	out = r.Reconcile(ctx, key, Owed{Marker: cur.ThroughSeq, Events: owed})
 	c, ok := out.(Consumed)
 	if !ok || c.Moved || c.Through <= cur.ThroughSeq {
-		return out
+		return out, through
 	}
 	err = advanceAfterEffect(ctx, data, r.Name(), key, cur.ThroughSeq, c.Through)
 	switch {
@@ -534,9 +623,9 @@ func ReconcileOnce(ctx context.Context, data Data, r Reactor, key string) (out O
 	case err != nil:
 		log.Printf("reactions: %s %s: MARKER NOT MOVED after the effect (%d -> %d): %v; "+
 			"the retry may repeat the effect", r.Name(), key, cur.ThroughSeq, c.Through, err)
-		return Retry{Err: fmt.Errorf("move marker: %w", err)}
+		return Retry{Err: fmt.Errorf("move marker: %w", err)}, through
 	}
-	return Consumed{Through: c.Through, Moved: true}
+	return Consumed{Through: c.Through, Moved: true}, through
 }
 
 // advanceAfterEffect moves key's marker from expect to to once its effect

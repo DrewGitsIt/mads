@@ -617,3 +617,156 @@ func TestReconcileOnceMovesTheMarker(t *testing.T) {
 		t.Fatal("a key with no marker (gone) must be a quiet Consumed")
 	}
 }
+
+// fakeClock is a settable clock for the retry budget.
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *fakeClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *fakeClock) set(t time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = t
+}
+
+// budgetEngine is fakeEngine with a fake clock at t0, and trigger, which
+// reconciles key as a live trigger does at t0+at: schedule, then fire the
+// timer it armed.
+func budgetEngine(d *fakeData, r Reactor) (e *Engine, trigger func(key string, at time.Duration)) {
+	t0 := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	clock := &fakeClock{t: t0}
+	e, timers := fakeEngine(d, r)
+	e.now = clock.now
+	return e, func(key string, at time.Duration) {
+		clock.set(t0.Add(at))
+		e.schedule(r, key, 0)
+		_, fire, _ := timers.last()
+		fire()
+	}
+}
+
+// Temporary failures spend the retry budget only with both its count and
+// its span: many failures inside 15 minutes (live triggers retrying
+// early) keep the events owed; the next failure once 15 minutes have
+// passed consumes them, once, the marker at the last owed seq, nothing
+// delivered. The consume resets the count.
+func TestRetryBudgetConsumesAfterCountAndSpan(t *testing.T) {
+	d := newFakeData()
+	d.cursors["k:s"] = 0
+	for range 3 {
+		d.appendEvent("s", false)
+	}
+	r := &fakeReactor{reconcile: func(string, Owed) Outcome { return Retry{Err: errors.New("503")} }}
+	e, trigger := budgetEngine(d, r)
+
+	for i := range 10 {
+		trigger("k:s", time.Duration(i)*time.Minute+30*time.Second) // 10 failures by 9m30s
+	}
+	trigger("k:s", 14*time.Minute+59*time.Second)
+	if got := d.cursor("k:s"); got != 0 {
+		t.Fatalf("11 failures inside 15 minutes moved the marker to %d", got)
+	}
+	trigger("k:s", 15*time.Minute+30*time.Second)
+	if got := d.cursor("k:s"); got != 3 {
+		t.Fatalf("after the budget was spent the marker is %d, want 3 (the last owed seq)", got)
+	}
+	if n := len(r.calls()); n != 12 {
+		t.Fatalf("%d reconciles, want 12", n)
+	}
+	if len(e.slots) != 0 {
+		t.Fatalf("after the consume, slots = %v; want none (no retry armed)", e.slots)
+	}
+	trigger("k:s", 16*time.Minute)
+	if n := len(r.calls()); n != 12 {
+		t.Fatalf("a trigger after the consume reconciled (%d calls): nothing should be owed", n)
+	}
+
+	d.appendEvent("s", false) // seq 4: the count starts again
+	trigger("k:s", 40*time.Minute)
+	if got := d.cursor("k:s"); got != 3 {
+		t.Fatalf("one failure after a consume moved the marker to %d", got)
+	}
+}
+
+// Six failures aren't enough on their own: two failures an hour apart and
+// more up to six keep the events owed; the seventh consumes.
+func TestRetryBudgetNeedsSixFailures(t *testing.T) {
+	d := newFakeData()
+	d.cursors["k:s"] = 0
+	d.appendEvent("s", false)
+	r := &fakeReactor{reconcile: func(string, Owed) Outcome { return Retry{Err: errors.New("timeout")} }}
+	_, trigger := budgetEngine(d, r)
+
+	for i, at := range []time.Duration{0, time.Hour, 61 * time.Minute, 62 * time.Minute, 63 * time.Minute, 64 * time.Minute} {
+		trigger("k:s", at)
+		if got := d.cursor("k:s"); got != 0 {
+			t.Fatalf("failure %d moved the marker to %d", i+1, got)
+		}
+	}
+	trigger("k:s", 65*time.Minute)
+	if got := d.cursor("k:s"); got != 1 {
+		t.Fatalf("the seventh failure left the marker at %d, want 1", got)
+	}
+}
+
+// A success resets the budget: six failures over 20 minutes, then a
+// success, then a failure 20 minutes later keeps its events owed.
+func TestRetryBudgetResetBySuccess(t *testing.T) {
+	d := newFakeData()
+	d.cursors["k:s"] = 0
+	d.appendEvent("s", false)
+	fail := true
+	r := &fakeReactor{reconcile: func(_ string, owed Owed) Outcome {
+		if fail {
+			return Retry{Err: errors.New("503")}
+		}
+		return Consumed{Through: owed.Through()}
+	}}
+	_, trigger := budgetEngine(d, r)
+
+	for i := range 6 {
+		trigger("k:s", time.Duration(i)*4*time.Minute) // 0..20m
+	}
+	fail = false
+	trigger("k:s", 21*time.Minute)
+	if got := d.cursor("k:s"); got != 1 {
+		t.Fatalf("success: marker %d, want 1", got)
+	}
+	fail = true
+	d.appendEvent("s", false)
+	trigger("k:s", 41*time.Minute)
+	if got := d.cursor("k:s"); got != 1 {
+		t.Fatalf("one failure after a success consumed (marker %d)", got)
+	}
+}
+
+// A reactor that moved the marker past part of its work before its Retry
+// (folder notices do) still has the rest consumed: the budget moves the
+// marker from where it is, not from the reconcile's Owed.Marker.
+func TestRetryBudgetConsumesFromTheCurrentMarker(t *testing.T) {
+	d := newFakeData()
+	d.cursors["k:s"] = 0
+	for range 3 {
+		d.appendEvent("s", false)
+	}
+	r := &fakeReactor{reconcile: func(key string, owed Owed) Outcome {
+		if owed.Marker == 0 {
+			d.AdvanceReactorCursor(context.Background(), testReactor, key, 0, 1) // first delivered
+		}
+		return Retry{Err: errors.New("deliver the second: connection refused")}
+	}}
+	_, trigger := budgetEngine(d, r)
+	for i := range 7 {
+		trigger("k:s", time.Duration(i)*3*time.Minute) // 0..18m
+	}
+	if got := d.cursor("k:s"); got != 3 {
+		t.Fatalf("marker %d, want 3", got)
+	}
+}
