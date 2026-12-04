@@ -303,3 +303,64 @@ Points the design left open, as built:
   so there are no `job.queued` / `job.completed` events of kind `digest`.
 - **Title watcher** follows from the head at boot; after a dropped stream it
   resumes from the last seq it saw (a catch-up, not a replay).
+
+## As built (increment 3: signals, folder notices, synthesis, 2026-12-04)
+
+All four reactions now run on the one Engine (`job.Reactors`, wired in
+`services/router/main.go`). `digestwatch.SignalWatcher`,
+`digestwatch.MergeWatcher` and the whole `synthwatch` package are gone,
+with the `signal`, `folder_notice` and `synthesis` job kinds: like digests,
+these reconciles run synchronously in the Engine, so they append no
+`job.*` events. What is left of `digestwatch` is the title watcher, which
+follows from the head. `consumeForever` no longer has a from-the-start
+mode, and a scan test (`services/router/stream_guard_test.go`) fails on any
+Router subscription to the log that isn't a listed follower, or that
+passes a literal 0.
+
+Points the design left open, as built:
+
+- **The start marker** is `session.provisioning` with step
+  `agent_starting`: the session runner appends it once the harness has
+  started (`services/session/internal/runner/runner.go`), so a start that
+  fails earlier doesn't count as a recovery. Signals and folder notices
+  share one helper for it.
+- **Still-true checks cost**, per reconcile and only when that kind of
+  signal is owed: one paged read of the subject's `session.provisioning`
+  past the earliest owed crash; one paged read of
+  `session.permission_resolved` past the earliest owed request; one task
+  read per distinct task with an owed terminal. A permission event without
+  a `request_id` (older rows) counts as unresolved.
+- **A task with several owed terminals** is told once, for its latest one,
+  and only if the task's status still matches it (blocked, unblocked,
+  blocked again is one notice).
+- **The combined notice** is the signals' lines in log order, separated by
+  blank lines. A single signal reads exactly as before. The NOOP offer
+  closes it only if every included signal would offer it on that link.
+- **Unheard task terminals.** A terminal no link would hear is logged from
+  the live trigger's key lookup (there is no reconcile without a reader); a
+  reader whose push was held without the wake it needed, or failed, is
+  logged from its reconcile, per link rather than "none of N reachable".
+- **Signal keys** are every link on the subject, the implicit hand-raiser
+  included. Links that receive nothing (no read grant, `manual_only`, the
+  `linked_sessions` flag off) consume.
+- **Folder notices** stay one message per merge. If a later one of several
+  fails to deliver, the marker is moved past the ones delivered (a
+  compare-and-set by the reactor itself) before the Retry, so a retry
+  doesn't repeat them. A merge with no files is not a notice.
+- **Synthesis keys** only on substantive turns, so an ordinary turn neither
+  triggers a reconcile nor restarts a pending debounce; it is consumed by
+  the next one. "No backend" needs no separate check any more: the dynamic
+  Fast Model reports it as `ErrBackendUnconfigured`, which the shared
+  classifier (`fastModelRetry`, also the digest's) treats as permanent.
+- **A proposal write that fails** after some proposals of the batch landed
+  consumes rather than retries (logged), so a retry can't duplicate them;
+  a failure before any landed is a Retry. The crash gap stays the only
+  known duplicate.
+- **No synthesis cap.** Decision 5 caps digests only. The synthesis prompt
+  is already bounded by `BuildSynthesisPrompt`'s own size cap, so a long
+  outage can't make one call unbounded.
+- **Sweep cost.** Folder notices and synthesis are keyed by session, so a
+  boot sweep visits every session twice (two small reads each: the marker
+  and the owed events), next to one visit per link for digests and
+  signals. That is hundreds of indexed reads at boot, run four at a time,
+  and no effects.
