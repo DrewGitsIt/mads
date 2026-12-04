@@ -67,7 +67,18 @@ func (p *fakeProbe) probe(_ context.Context, path string, _ []string) (string, e
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.calls[path]++
-	return p.outputs[path], nil
+	if out, ok := p.outputs[path]; ok {
+		return out, nil
+	}
+	// The scanner probes a copy's realpath; tests name the path they
+	// installed. They differ where the temp dir is behind a symlink (macOS:
+	// /var -> /private/var).
+	for name, out := range p.outputs {
+		if real, err := filepath.EvalSymlinks(name); err == nil && real == path {
+			return out, nil
+		}
+	}
+	return "", nil
 }
 
 func (p *fakeProbe) total() int {
@@ -208,7 +219,7 @@ func TestReportedCopiesAreNeverChosenOrCounted(t *testing.T) {
 	}
 	var role string
 	for _, cp := range c.Copies {
-		if cp.Realpath == desktop {
+		if cp.Path == desktop {
 			role = cp.Role
 			if cp.Chosen {
 				t.Error("Claude Desktop's copy was chosen")
