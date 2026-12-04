@@ -14,7 +14,51 @@ on:
   workflow_dispatch:
 
 jobs:
+  # A tag releases only a commit whose CI passed: every job of ci.yml's run on
+  # this exact commit concluded success. A release used to rely on the gate
+  # alone, and rc.11-rc.14 went out on commits with red CI (2026-12-04). It
+  # waits for a CI run still in progress (pushing a commit and its tag
+  # together is fine) and fails, naming the jobs, when CI failed or never
+  # ran. Dry runs (workflow_dispatch) skip it.
+  ci-green:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: CI passed on ${{ github.sha }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          for i in $(seq 1 110); do
+            run="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&per_page=1" --jq '.workflow_runs[0] // empty | "\(.id) \(.status) \(.conclusion)"')"
+            if [ -z "$run" ]; then
+              echo "no CI run for $SHA yet ($i)"
+            else
+              set -- $run
+              case "$2" in
+                completed)
+                  if [ "${3:-}" = success ]; then echo "CI run $1 passed on $SHA"; exit 0; fi
+                  echo "::error::CI run $1 on $SHA ended ${3:-?}; fix main, then tag a commit whose CI is green"
+                  gh api "repos/$REPO/actions/runs/$1/jobs" --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "  \(.name): \(.conclusion)"'
+                  exit 1 ;;
+                *) echo "CI run $1 on $SHA is $2 ($i)" ;;
+              esac
+            fi
+            sleep 30
+          done
+          echo "::error::no finished CI run for $SHA after 55 minutes"
+          exit 1
+
   build:
+    needs: [ci-green]
+    # A dry run skips ci-green; a tag push needs it to pass.
+    if: ${{ !cancelled() && (needs.ci-green.result == 'success' || github.event_name != 'push') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
