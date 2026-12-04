@@ -27,6 +27,27 @@ const (
 	ModeIsolated Mode = "isolated"
 )
 
+// HarnessHomeVars names the variables that relocate a supported harness's
+// config/auth home (docs/research/harness-install-landscape.md §3). They
+// decide which sign-in and settings a spawned harness reads, so they carry
+// no secret themselves but must match the user's: pkg/shellenv adopts them
+// from the login shell, and isolated mode lets them through like
+// BaseAllowlist. Without CODEX_HOME, an isolated codex would read
+// ~/.codex and look signed out. The XDG bases are here because claude
+// and goose resolve their homes through them.
+var HarnessHomeVars = []string{
+	"CLAUDE_CONFIG_DIR",
+	"CODEX_HOME",
+	"GOOSE_PATH_ROOT",
+	"GOOSE_DISABLE_KEYRING",
+	"KIRO_HOME",
+	"HERMES_HOME",
+	"XDG_CONFIG_HOME",
+	"XDG_DATA_HOME",
+	"XDG_STATE_HOME",
+	"XDG_CACHE_HOME",
+}
+
 // BaseAllowlist is the fixed set of parent env var names visible to an
 // isolated agent before any per-profile passthrough is added: everything a
 // normal OS process needs to run (locate binaries, resolve $HOME, find a
@@ -107,6 +128,9 @@ func Select(env []string, names []string) []string {
 func filterEnv(parentEnv []string, passthrough []string) []string {
 	allowed := make(map[string]bool, len(BaseAllowlist)+len(passthrough))
 	for _, name := range BaseAllowlist {
+		allowed[name] = true
+	}
+	for _, name := range HarnessHomeVars {
 		allowed[name] = true
 	}
 	for _, name := range passthrough {

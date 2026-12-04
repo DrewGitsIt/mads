@@ -1,0 +1,12 @@
+# The official ACP adapter for Claude Code: detect-only. It drives the
+# claude install it finds, so it's reported as its own entry.
+# Source: research §5 (npm @agentclientprotocol/claude-agent-acp).
+schema: 1
+id: claude-agent-acp
+display_name: Claude Code ACP adapter
+bin: claude-agent-acp
+version:
+  args: [--version]
+  parse: semverish
+channels:
+  - { match: /node_modules/@agentclientprotocol/claude-agent-acp/, channel: npm }

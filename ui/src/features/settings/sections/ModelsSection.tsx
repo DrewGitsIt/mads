@@ -16,6 +16,7 @@ import {
 import { optionsWith } from "../settingHelpers";
 import { SettingRow, SettingTag } from "../SettingRow";
 import { SettingsCard } from "../SettingsCard";
+import { HarnessesCard } from "./HarnessesCard";
 import { ProvidersCard } from "./ProvidersCard";
 import { InlineLink, StatusLine, type StatusTone } from "../StatusLine";
 import { useCredentials } from "../state/useCredentials";
@@ -147,6 +148,8 @@ export function ModelsSection({ config }: ModelsSectionProps) {
           </div>
         </SettingRow>
       </SettingsCard>
+
+      <HarnessesCard />
 
       <ProvidersCard draft={draft} setDraft={setDraft} />
 

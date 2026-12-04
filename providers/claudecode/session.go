@@ -68,7 +68,7 @@ func (p *Provider) startStream(_ context.Context, opts provider.StartOptions) (p
 	args = append(args, permArgVals...)
 	args = append(args, p.cfg.ExtraArgs...)
 
-	cmd := exec.Command(p.cfg.Bin, args...)
+	cmd := exec.Command(p.bin(), args...)
 	cmd.Dir = opts.Cwd
 	cmd.Env = p.env(opts.Env)
 	stdin, err := cmd.StdinPipe()
@@ -86,7 +86,7 @@ func (p *Provider) startStream(_ context.Context, opts provider.StartOptions) (p
 		if permSettingsPath != "" {
 			_ = os.Remove(permSettingsPath)
 		}
-		return nil, fmt.Errorf("start %s: %w", p.cfg.Bin, err)
+		return nil, fmt.Errorf("start %s: %w", p.bin(), err)
 	}
 
 	s := &streamSession{

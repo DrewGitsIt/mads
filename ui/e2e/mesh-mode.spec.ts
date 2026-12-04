@@ -68,6 +68,10 @@ test.describe("mesh mode", () => {
   const meshSawEvents = { heads: 0, streams: [] as string[] };
   // TLS connections the stand-in accepted, and client keys it refused.
   let meshHandshakes = 0;
+  // What peerbox's hello says it lets the viewer do; one test raises it to admin.
+  let helloAccess = ["view", "chat", "control"];
+  // The newest-release registry the viewer's Router checks (MADS_HARNESS_LATEST_URL).
+  let latestRegistry: http.Server;
   const meshRefusedClients: string[] = [];
   const meshSockets = new Set<TLSSocket>();
   // The stand-in's open requests to the peer Router (SSE streams among
@@ -95,7 +99,19 @@ test.describe("mesh mode", () => {
     // Both stacks share this machine's loopback, where the peer's sign-in
     // CLI holds its callback port: the viewer's forward listens SIGNIN_SHIFT
     // below it instead (a mesh_loopback build's knob, signin.Forwards).
-    viewer = await bootTopology({ fastModelURL: fastModel.url, env: { MADS_TEST_SIGNIN_FORWARD_SHIFT: String(SIGNIN_SHIFT) } });
+    latestRegistry = http.createServer((req, res) => {
+      if (req.url === "/@openai%2Fcodex/latest") {
+        res.writeHead(200, { "Content-Type": "application/json" }).end('{"version":"0.173.0"}');
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((r) => latestRegistry.listen(0, "127.0.0.1", r));
+    const latestURL = `http://127.0.0.1:${(latestRegistry.address() as AddressInfo).port}`;
+    viewer = await bootTopology({
+      fastModelURL: fastModel.url,
+      env: { MADS_TEST_SIGNIN_FORWARD_SHIFT: String(SIGNIN_SHIFT), MADS_HARNESS_LATEST_URL: latestURL },
+    });
     peer = await bootTopology({ fastModelURL: fastModel.url });
     await onboard(viewer);
     peerDir = await onboard(peer);
@@ -143,7 +159,7 @@ test.describe("mesh mode", () => {
         if (req.url === "/mesh/hello") {
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(
-            JSON.stringify({ node: "peerbox", dns_name: "peerbox.ts.net", mads_commit: "e2e", mesh_api: 2, access: ["view", "chat", "control"], device: device.fingerprint, palette: "lagoon" }),
+            JSON.stringify({ node: "peerbox", dns_name: "peerbox.ts.net", mads_commit: "e2e", mesh_api: 2, access: helloAccess, device: device.fingerprint, palette: "lagoon" }),
           );
           return;
         }
@@ -165,6 +181,14 @@ test.describe("mesh mode", () => {
         // sign-in routes, which bind a sign-in to its device; elsewhere the
         // journeys have always run as the peer's own user.
         for (const h of Object.keys(headers)) if (h.startsWith("x-mads-mesh-")) delete headers[h];
+        // Harness pins and updates (hostaction, admin): relayed as the real
+        // Mesh Service would, at whatever level the hello now grants.
+        if (/^\/harnesses(\/|\?|$)/.test(req.url ?? "")) {
+          headers["x-mads-mesh-peer"] = "laptop";
+          headers["x-mads-mesh-level"] = helloAccess.includes("admin") ? "admin" : "control";
+          headers["x-mads-mesh-device"] = viewerDevice;
+          headers["x-mads-actor"] = `device:laptop/${viewerDevice.slice(0, 19)}`;
+        }
         if (/\/auth\/sign-in(\/|\?|$)/.test(req.url ?? "")) {
           headers["x-mads-mesh-peer"] = "laptop";
           headers["x-mads-mesh-level"] = "chat";
@@ -234,6 +258,7 @@ test.describe("mesh mode", () => {
     } finally {
       await viewer?.teardown();
       await peer?.teardown();
+      if (latestRegistry) await new Promise((r) => latestRegistry.close(r));
       await fastModel?.close();
     }
     // The viewer's install token never left the viewer: its Router sent the
@@ -891,6 +916,9 @@ test.describe("mesh mode", () => {
   });
 
   test("Paired devices: pair with a device by pasting its code", async ({ page }) => {
+    // The stand-in device answers only what pairing needs: Settings' Installed
+    // agents asks it for its agents too, and gets the 404 an older mads gives.
+    page.allowStatus("/harnesses");
     const spark = await startStandIn({ name: "sparkbox", allow: deviceFingerprint(viewer.homeDir) });
     try {
       await openPairedDevices(page);
@@ -981,6 +1009,67 @@ test.describe("mesh mode", () => {
     expect(rm.status).toBe(200);
   });
 
+  test("Installed agents: All devices updates an agent on another device, and the host names who asked", async ({ page }) => {
+    // peerbox runs a codex one release behind (a stand-in that rewrites
+    // itself on `update`, as codex's own updater does); the viewer's newest
+    // release comes from the stub registry.
+    const codex = path.join(peer.agentBinDir, "codex");
+    writeFileSync(
+      codex,
+      `#!/bin/sh
+if [ "$1" = update ]; then
+  echo "updating codex"
+  printf '#!/bin/sh\\necho "codex-cli 0.173.0"\\n' > "$0.new" && /bin/chmod +x "$0.new" && /bin/mv "$0.new" "$0"
+  exit 0
+fi
+echo "codex-cli 0.172.0"
+`,
+      { mode: 0o755 },
+    );
+    helloAccess = ["view", "chat", "control", "admin"];
+    try {
+      await apiFetch(`${viewer.routerURL}/devices/check`, { method: "POST" });
+      await expect
+        .poll(async () => {
+          const rows = (await (await apiFetch(`${viewer.routerURL}/devices`)).json()) as { name: string; remote?: { level?: string } }[];
+          return rows.find((r) => r.name === "peerbox")?.remote?.level;
+        })
+        .toBe("admin");
+
+      await openViewer(page);
+      await page.getByRole("button", { name: "Settings" }).click();
+      await page.getByRole("button", { name: "Agents & models" }).click();
+      const card = page.locator("#harnesses-card");
+      const chips = card.getByRole("group", { name: "Devices" });
+      await expect(chips.getByRole("button", { name: /All devices/ })).toHaveAttribute("aria-pressed", "true");
+      const cell = card.locator('[data-cell="peerbox/codex"]');
+      await expect(cell).toContainText("0.172.0");
+      await expect(card.getByTestId("update-all")).toHaveText("Update all (1)");
+
+      await card.getByTestId("update-all").click();
+      const dialog = page.getByRole("alertdialog");
+      await expect(dialog).toContainText("Codex (ChatGPT) on peerbox: 0.172.0 → 0.173.0");
+      await expect(dialog).toContainText(`${codex} update`);
+      await dialog.getByRole("button", { name: "Update 1" }).click();
+      await expect(cell).toContainText("0.173.0 ✓");
+      await expect(card.getByTestId("grid-summary")).toHaveText("1 updated");
+
+      // On peerbox, the update is recorded as laptop's (its activity log).
+      await expect
+        .poll(async () => {
+          const evs = (await (await apiFetch(`${peer.routerURL}/events?types=harness.update_requested,harness.update_done`)).json()) as {
+            type: string;
+            actor: string;
+          }[];
+          return evs.map((e) => `${e.type} ${e.actor.split("/")[0]}`);
+        })
+        .toEqual(["harness.update_requested device:laptop", "harness.update_done device:laptop"]);
+    } finally {
+      helloAccess = ["view", "chat", "control"];
+      await apiFetch(`${viewer.routerURL}/devices/check`, { method: "POST" });
+    }
+  });
+
   test("Paired devices: Remove device… removes the peer here", async ({ page }) => {
     await openPairedDevices(page);
     const row = page.locator('[data-device="peerbox"]');
@@ -997,6 +1086,7 @@ test.describe("mesh mode", () => {
     const left = (await (await apiFetch(`${viewer.routerURL}/devices`)).json()) as { name: string }[];
     expect(left.map((d) => d.name)).not.toContain("peerbox");
   });
+
 });
 
 // The mesh network, Part 2's UI (docs/MESH-NETWORK-DESIGN.md U1–U4 and
@@ -1011,6 +1101,10 @@ test.describe("mesh mode", () => {
 // tailscaled is touched.
 test.describe("mesh network: set up, found devices, troubleshoot", () => {
   test.describe.configure({ mode: "serial" });
+  // These devices are stand-ins that answer only what pairing and the
+  // network need: Settings' Installed agents asks each for its agents too,
+  // and gets the 404 an older mads gives (shown as such in its column).
+  test.beforeEach(({ page }) => page.allowStatus("/harnesses"));
 
   let fastModel: FastModelFixture;
   let netbox: Topology;

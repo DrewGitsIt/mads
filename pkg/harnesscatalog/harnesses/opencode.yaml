@@ -1,0 +1,24 @@
+# OpenCode: detect-only. Sources: research §1-4 (install:80,
+# v2/install:69,374-395). v2 moves credentials into SQLite, so auth.json
+# is only a v1 signal.
+schema: 1
+id: opencode
+display_name: OpenCode
+bin: opencode
+locations:
+  - ~/.opencode/bin/opencode     # both installers hard-code this
+  - /opt/homebrew/bin/opencode
+version:
+  args: [--version]
+  parse: semverish
+config:
+  home: ${XDG_DATA_HOME:-~/.local/share}/opencode
+auth:
+  - file: auth.json
+    means: signed_in
+    note: v1 only; v2 keeps credentials in its database
+channels:
+  - { match: /.opencode/bin/, channel: opencode-installer }
+  - { match: /node_modules/opencode-ai/, channel: npm }
+  - { match: /node_modules/@opencode/cli/, channel: npm }
+  - { match: /Cellar/opencode/, channel: homebrew }

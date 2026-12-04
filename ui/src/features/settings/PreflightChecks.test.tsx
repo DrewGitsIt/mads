@@ -5,6 +5,19 @@ import { fixturePreflightChecks } from "../../router/fixtures";
 import type { PreflightCheck } from "../../router/types";
 
 describe("PreflightChecks", () => {
+  it("says where PATH came from on the shell environment row, healthy or not", () => {
+    const checks: PreflightCheck[] = [
+      { name: "git", healthy: true, detail: "git version 2.50.0" },
+      { name: "shell_env", healthy: true, detail: "PATH from /bin/zsh login shell; added 3 dirs" },
+    ];
+    render(<PreflightChecks checks={checks} loading={false} onRerun={vi.fn()} />);
+    const row = document.querySelector('[data-preflight-check="shell_env"]');
+    expect(row?.textContent).toContain("Shell environment");
+    expect(row?.textContent).toContain("PATH from /bin/zsh login shell; added 3 dirs");
+    // Other healthy rows keep showing just their label.
+    expect(screen.queryByText("git version 2.50.0")).toBeNull();
+  });
+
   it("hides providers that aren't installed but keeps installed-and-broken ones", () => {
     render(<PreflightChecks checks={fixturePreflightChecks} loading={false} onRerun={vi.fn()} />);
     expect(screen.getByText("Claude Code")).toBeTruthy();

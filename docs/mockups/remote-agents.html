@@ -1,0 +1,325 @@
+<!doctype html>
+<!--
+  mads: another device's agents (remote harness view, update and pin). Mockup for Drew's review.
+  ==================================================================================================
+  docs/HARNESS-DETECTION-DESIGN.md increment 4 built the API: a paired device reads a host's
+  inventory through /peers/<host>/harnesses (control), and asks it to update or pin an agent
+  (admin, on the R6 hostaction runner; harness.update_* / harness.pin_changed milestones in the
+  host's log). This page is the screens for that, not built yet.
+
+  Open from disk. The striped bar is mockup-only:
+    Option: where the other device's agents appear (A, B, or A+B, the recommendation).
+    Level: what spark lets this laptop do (control = read only; admin = update and pin).
+    State: what the goose update is doing.
+    Side: the requester's screen (this laptop) or the host's own screen (spark, afterwards).
+
+  Scenario: this laptop is looking at "spark", a paired device that hosts sessions. spark has
+  Claude Code (current), Codex (behind: 0.172.0, 0.173.0 out), goose (behind: 1.45.0, 1.61.1 out,
+  plus Goose Desktop's own 1.57.1 copy), and Gemini CLI (detect-only).
+
+  Block → TSX
+  -----------
+    .Paired_* / .SettingsCard_* / .SettingRow_* / .Button_* ... existing (paired-devices-v3, HarnessesCard)
+    .Agents_* ........ NEW sections/paired/DeviceAgents.tsx (option A: inside a device's details)
+    .HostPick_* ...... NEW HarnessesCard host picker (option B: "On: This device ▾")
+    .Activity_* ...... existing DeviceActivity.tsx, new wording for harness.* milestones
+-->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<title>mads: another device's agents (mockup)</title>
+<style>
+:root {
+  --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --sans: -apple-system, "SF Pro Text", BlinkMacSystemFont, "Segoe UI", Ubuntu, Roboto, sans-serif;
+  --r: 8px; --r-sm: 6px; --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px;
+  --fs-chip: 10.5px; --fs-sm: 12.5px; --fs-body: 13px; --fs-ui: 14px;
+}
+[data-theme="dark"] {
+  --bg0: #161107; --bg1: #1c160c; --bg2: #241e14; --bg3: #2b261b; --bg4: #332d22;
+  --line: #3d372c; --line-soft: #2f2a1f; --text: #efeadf; --text2: #bdb8ae; --text3: #878175;
+  --accent: #c18b60; --accent-hover: #cc966a; --accent-soft: rgba(193,139,96,0.16); --accent-ink: #15110d;
+  --ok-soft: #141911; --ok-fg: #aabf9f; --warn-soft: #1e150c; --warn-fg: #d7b287;
+  --bad-soft: #20140f; --bad-fg: #e7aa92; --info-soft: #182029; --info-fg: #a8b9ca;
+  --shadow: 0 12px 28px rgba(0,0,0,.5); color-scheme: dark;
+}
+[data-theme="light"] {
+  --bg0: #fffbf4; --bg1: #fef6e8; --bg2: #f4ecde; --bg3: #eae2d4; --bg4: #dfd7c9;
+  --line: #d3cbbd; --line-soft: #e5ddcf; --text: #26211a; --text2: #6e6961; --text3: #746f66;
+  --accent: #a1642f; --accent-hover: #925c2c; --accent-soft: rgba(161,100,47,.14); --accent-ink: #fdf9f7;
+  --ok-soft: #f2faef; --ok-fg: #59724c; --warn-soft: #fff6ec; --warn-fg: #8f6024;
+  --bad-soft: #fff5f1; --bad-fg: #a15537; --info-soft: #e3effb; --info-fg: #132537;
+  --shadow: 0 12px 28px rgba(38,33,26,.16); color-scheme: light;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--bg0); color: var(--text); font: 13px/1.5 var(--sans); }
+button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+code { font-family: var(--mono); }
+
+/* ===== MOCKUP-ONLY control bar ===== */
+.Mock_bar { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 12px;
+  background: repeating-linear-gradient(135deg, #0b0b0b 0 10px, #141414 10px 20px); border-bottom: 2px dashed #e0b400; color: #ddd; font: 12px -apple-system, sans-serif; }
+.Mock_tag { font-weight: 800; letter-spacing: .08em; color: #111; background: #e0b400; padding: 4px 6px; border-radius: 3px; }
+.Mock_group { display: flex; align-items: center; gap: 4px; }
+.Mock_group > span { color: #999; margin-right: 2px; }
+.Mock_btn { border: 1px solid #555; background: #1d1d1d; color: #ddd; padding: 4px 8px; border-radius: 4px; }
+.Mock_btn[aria-pressed="true"] { background: #e0b400; color: #111; border-color: #e0b400; font-weight: 650; }
+.Mock_note { flex-basis: 100%; color: #bbb; }
+
+/* ===== page ===== */
+.Page { max-width: 860px; margin: 0 auto; padding: var(--space-5) var(--space-4) 80px; }
+.Page h2 { font: 650 18px var(--sans); margin: 0 0 4px; }
+.Page .crumb { color: var(--text3); font-size: var(--fs-sm); margin-bottom: var(--space-4); }
+.Section { margin-bottom: var(--space-5); }
+.Section_title { font: 650 var(--fs-sm) var(--sans); color: var(--text2); text-transform: uppercase; letter-spacing: .04em; margin: 0 0 var(--space-2); }
+
+/* ===== existing components ===== */
+.SettingsCard_card { border: 1px solid var(--line-soft); border-radius: var(--r); background: var(--bg1); }
+.SettingsCard_title { padding: var(--space-3) var(--space-4) 0; font: 650 var(--fs-sm) var(--sans); color: var(--text2); text-transform: uppercase; letter-spacing: .04em; }
+.SettingRow_row { display: grid; grid-template-columns: 1fr auto; gap: var(--space-4); align-items: center; padding: var(--space-3) var(--space-4); }
+.SettingRow_row + .SettingRow_row { border-top: 1px solid var(--line-soft); }
+.SettingRow_labelLine { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.SettingRow_label { font: 500 var(--fs-ui) var(--sans); }
+.SettingRow_help { margin-top: 2px; color: var(--text3); font-size: var(--fs-sm); }
+.SettingRow_dim { opacity: .5; }
+.Tag { white-space: nowrap; padding: 2px 6px; border-radius: 4px; font: 600 var(--fs-chip) var(--sans); text-transform: uppercase; letter-spacing: .05em; }
+.Tag_ok { background: var(--ok-soft); color: var(--ok-fg); } .Tag_bad { background: var(--bad-soft); color: var(--bad-fg); }
+.Tag_warn { background: var(--warn-soft); color: var(--warn-fg); } .Tag_info { background: var(--info-soft); color: var(--info-fg); }
+.Tag_muted { background: var(--bg3); color: var(--text3); }
+.Button { display: inline-flex; align-items: center; gap: 6px; font: 650 var(--fs-sm) var(--sans); border-radius: var(--r-sm); padding: 5px 10px; border: 1px solid transparent; white-space: nowrap; }
+.Button:disabled { opacity: .4; cursor: default; }
+.Button_primary { background: var(--accent); color: var(--accent-ink); }
+.Button_secondary { color: var(--text2); border-color: var(--line); }
+.Button_ghost { color: var(--text2); }
+.path { font: var(--fs-chip) var(--mono); color: var(--text2); overflow-wrap: anywhere; }
+.muted { color: var(--text3); }
+.line_ok { color: var(--ok-fg); } .line_bad { color: var(--bad-fg); } .line_warn { color: var(--warn-fg); } .line_info { color: var(--info-fg); }
+
+/* Paired devices table (abridged from paired-devices-v3) */
+.Paired_table { width: 100%; border-collapse: collapse; }
+.Paired_table th { text-align: left; font: 600 var(--fs-chip) var(--sans); color: var(--text3); text-transform: uppercase; letter-spacing: .05em; padding: var(--space-2) var(--space-4); }
+.Paired_table td { padding: var(--space-3) var(--space-4); border-top: 1px solid var(--line-soft); }
+.Paired_open td { background: var(--bg2); }
+.Paired_detail td { background: var(--bg0); padding: var(--space-4); }
+.Paired_detailTitle { font: 650 var(--fs-chip) var(--sans); color: var(--text3); text-transform: uppercase; letter-spacing: .05em; margin: var(--space-3) 0 var(--space-2); }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok-fg); margin-right: 6px; }
+
+/* ===== NEW DeviceAgents (option A) ===== */
+.Agents_row { display: grid; grid-template-columns: 1fr auto; gap: var(--space-3); align-items: center; padding: var(--space-2) var(--space-4); }
+.Agents_row + .Agents_row { border-top: 1px solid var(--line-soft); }
+.Agents_name { font: 500 var(--fs-body) var(--sans); }
+.Agents_line { font-size: var(--fs-sm); color: var(--text3); }
+.Agents_foot { display: flex; justify-content: space-between; align-items: center; padding: var(--space-2) var(--space-4); border-top: 1px solid var(--line-soft); font-size: var(--fs-sm); color: var(--text3); }
+.Agents_also { padding: var(--space-2) var(--space-4); border-top: 1px solid var(--line-soft); font-size: var(--fs-sm); color: var(--text3); }
+.link { color: var(--accent); }
+.link:hover { text-decoration: underline; }
+
+/* ===== NEW host picker (option B) ===== */
+.HostPick { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg0); font-size: var(--fs-sm); }
+.Lede { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-4) var(--space-2); color: var(--text3); font-size: var(--fs-sm); }
+.Copies { margin: 0; padding: 0 var(--space-4) var(--space-3); list-style: none; }
+.Copies li { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: var(--space-1) 0; border-top: 1px dashed var(--line-soft); }
+
+/* ===== dialog ===== */
+.Dialog_backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; align-items: center; justify-content: center; z-index: 20; }
+.Dialog_backdrop[data-open] { display: flex; }
+.Dialog { width: 460px; background: var(--bg1); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); padding: var(--space-4); }
+.Dialog h3 { font: 650 15px var(--sans); margin: 0 0 var(--space-2); }
+.Dialog p { color: var(--text2); margin: 0 0 var(--space-2); font-size: var(--fs-body); }
+.Dialog_actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-3); }
+
+/* ===== activity ===== */
+.Activity { list-style: none; margin: 0; padding: 0; }
+.Activity li { display: grid; grid-template-columns: 70px 1fr; gap: var(--space-3); padding: var(--space-2) var(--space-4); font-size: var(--fs-sm); }
+.Activity li + li { border-top: 1px solid var(--line-soft); }
+.Activity time { color: var(--text3); }
+.Note { border-left: 3px solid var(--accent); padding: var(--space-2) var(--space-3); background: var(--bg1); color: var(--text2); font-size: var(--fs-sm); margin: var(--space-3) 0; }
+</style>
+</head>
+<body>
+<div class="Mock_bar">
+  <span class="Mock_tag">MOCKUP</span>
+  <div class="Mock_group"><span>Option</span>
+    <button class="Mock_btn" data-k="opt" data-v="A">A · in Paired devices</button>
+    <button class="Mock_btn" data-k="opt" data-v="B">B · host picker</button>
+    <button class="Mock_btn" data-k="opt" data-v="AB">A+B (recommended)</button></div>
+  <div class="Mock_group"><span>spark lets this laptop</span>
+    <button class="Mock_btn" data-k="level" data-v="control">control</button>
+    <button class="Mock_btn" data-k="level" data-v="admin">administer</button></div>
+  <div class="Mock_group"><span>goose update</span>
+    <button class="Mock_btn" data-k="state" data-v="idle">idle</button>
+    <button class="Mock_btn" data-k="state" data-v="running">running</button>
+    <button class="Mock_btn" data-k="state" data-v="done">done</button>
+    <button class="Mock_btn" data-k="state" data-v="failed">failed</button>
+    <button class="Mock_btn" data-k="state" data-v="busy">another device</button>
+    <button class="Mock_btn" data-k="state" data-v="offline">spark offline</button></div>
+  <div class="Mock_group"><span>Side</span>
+    <button class="Mock_btn" data-k="side" data-v="requester">this laptop</button>
+    <button class="Mock_btn" data-k="side" data-v="host">spark (host)</button></div>
+  <div class="Mock_group"><span>Theme</span>
+    <button class="Mock_btn" data-k="theme" data-v="dark">dark</button>
+    <button class="Mock_btn" data-k="theme" data-v="light">light</button></div>
+  <div class="Mock_note" id="note"></div>
+</div>
+<div class="Page" id="page"></div>
+
+<div class="Dialog_backdrop" id="dlg">
+  <div class="Dialog" role="alertdialog">
+    <h3>Update goose on spark to v1.61.1?</h3>
+    <p>spark runs <code>/home/drew/.local/bin/goose update</code> now, as it would if you clicked Update there.</p>
+    <p>2 sessions on spark use goose: they keep 1.45.0 until their agent restarts.</p>
+    <p class="muted">Recorded in spark's device activity as asked by <b>laptop</b>.</p>
+    <div class="Dialog_actions">
+      <button class="Button Button_ghost" onclick="closeDlg()">Cancel</button>
+      <button class="Button Button_primary" onclick="closeDlg(); set('state','running')">Update</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const S = { opt: "AB", level: "admin", state: "idle", side: "requester", theme: "dark", openCopies: false };
+
+const NOTES = {
+  A: "A: spark's agents are a compact block in its expanded row in Settings → Paired devices, next to its mads Update row. Same place you already update spark's mads.",
+  B: "B: Settings → Agents & models → Installed agents gets an \"On:\" picker listing this device and every paired device that hosts sessions. The whole card (copies, pins) works on spark.",
+  AB: "A+B (recommended): the summary and Update live in Paired devices (where spark's own update is), and \"Manage copies on spark →\" opens Installed agents with spark picked, for the rarer pin work.",
+};
+
+function set(k, v) { S[k] = v; render(); }
+function closeDlg() { document.getElementById("dlg").removeAttribute("data-open"); }
+function openDlg() { document.getElementById("dlg").setAttribute("data-open", ""); }
+
+function gooseLine() {
+  switch (S.state) {
+    case "running": return `<span class="line_info">Updating on spark… <span class="path">Downloading goose 1.61.1…</span></span>`;
+    case "done": return `<span class="line_ok">Updated to v1.61.1 · just now</span>`;
+    case "failed": return `<span class="line_bad">Update failed on spark: exit status 1</span> <a class="link" href="#" onclick="return false">Output</a>`;
+    case "busy": return `<span class="line_warn">pop-os is updating goose on spark</span>`;
+    default: return "";
+  }
+}
+
+function gooseControl() {
+  const admin = S.level === "admin";
+  if (S.state === "offline") return "";
+  if (S.state === "running") return `<button class="Button Button_secondary">Stop</button>`;
+  if (S.state === "done") return "";
+  const disabled = !admin || S.state === "busy";
+  const title = !admin ? `title="spark lets this laptop control mads, not administer it: ask on spark, or raise this laptop's level there"` : "";
+  return `<button class="Button Button_primary" ${disabled ? "disabled" : ""} ${title} onclick="openDlg()">Update to v1.61.1</button>`;
+}
+
+function agentsBlock() {
+  const offline = S.state === "offline";
+  const gv = S.state === "done" ? "1.61.1" : "1.45.0";
+  const behindTag = S.state === "done" ? "" : `<span class="Tag Tag_warn">v1.61.1 available</span>`;
+  const codexBtn = S.level === "admin" ? `<button class="Button Button_secondary" onclick="openDlg()">Update to v0.173.0</button>` : "";
+  return `
+  <div class="Paired_detailTitle">Agents on spark ${offline ? `<span class="Tag Tag_muted">as of 2 h ago</span>` : ""}</div>
+  <div class="SettingsCard_card ${offline ? "SettingRow_dim" : ""}">
+    <div class="Agents_row"><div>
+      <div class="SettingRow_labelLine"><span class="Agents_name">Claude Code</span><span class="Tag Tag_ok">v2.1.334</span><span class="Tag Tag_ok">signed in</span></div>
+      <div class="Agents_line">native installer · up to date</div></div><div></div></div>
+    <div class="Agents_row"><div>
+      <div class="SettingRow_labelLine"><span class="Agents_name">Codex (ChatGPT)</span><span class="Tag Tag_ok">v0.172.0</span><span class="Tag Tag_ok">signed in</span><span class="Tag Tag_warn">v0.173.0 available</span></div>
+      <div class="Agents_line">standalone installer</div></div><div>${offline ? "" : codexBtn}</div></div>
+    <div class="Agents_row"><div>
+      <div class="SettingRow_labelLine"><span class="Agents_name">goose</span><span class="Tag Tag_ok">v${gv}</span><span class="Tag Tag_ok">configured</span>${behindTag}</div>
+      <div class="Agents_line">goose installer${S.state === "idle" || S.state === "offline" ? " · 2 copies at different versions (Goose Desktop has 1.57.1)" : ""}</div>
+      <div class="Agents_line">${gooseLine()}</div></div><div>${gooseControl()}</div></div>
+    <div class="Agents_also">Also on spark: Gemini CLI v0.30.1 · mads can't run it yet</div>
+    ${S.opt === "AB" ? `<div class="Agents_foot"><span>${S.level === "admin" ? "Choose which copy spark runs, and see every copy" : "See every copy"}</span><a class="link" href="#" onclick="set('opt','B');return false">Manage agents on spark →</a></div>` : ""}
+  </div>
+  ${S.level === "control" ? `<div class="Note">spark lets this laptop <b>control</b> mads: you see its agents and versions, but updating or choosing a copy needs <b>administer</b>, the level that can update spark's mads.</div>` : ""}`;
+}
+
+function pairedPage() {
+  return `
+  <h2>Paired devices</h2><div class="crumb">Settings › Paired devices</div>
+  <div class="SettingsCard_card"><table class="Paired_table">
+    <tr><th>Device</th><th>May … mads on this laptop</th><th>Lets this laptop …</th><th>Status</th></tr>
+    <tr class="Paired_open"><td><b>spark</b></td><td>chat with</td><td>${S.level === "admin" ? "administer" : "control"}</td><td>${S.state === "offline" ? `<span class="muted">Offline · 2 h</span>` : `<span class="dot"></span>Connected · 4 ms`}</td></tr>
+    <tr class="Paired_detail"><td colspan="4">
+      <div class="Paired_detailTitle">Advanced options</div>
+      <div class="SettingsCard_card">
+        <div class="SettingRow_row"><div><div class="SettingRow_label">mads version</div><div class="SettingRow_help">v0.9.2 · same as this laptop</div></div><div></div></div>
+        <div class="SettingRow_row"><div><div class="SettingRow_label">Fingerprint</div><div class="SettingRow_help path">7QF2-K9PL-ZX4M-0WRT</div></div><div><button class="Button Button_secondary">Remove device…</button></div></div>
+      </div>
+      ${agentsBlock()}
+      <div class="Paired_detailTitle">Activity</div>
+      <div class="SettingsCard_card"><ul class="Activity">${activity("requester")}</ul></div>
+    </td></tr>
+    <tr><td><b>pop-os</b></td><td>control</td><td>chat with</td><td><span class="dot"></span>Connected · 9 ms</td></tr>
+  </table></div>`;
+}
+
+function installedCard() {
+  const admin = S.level === "admin";
+  const gv = S.state === "done" ? "1.61.1" : "1.45.0";
+  return `
+  <h2>Agents &amp; models</h2><div class="crumb">Settings › Agents &amp; models</div>
+  <div class="SettingsCard_card">
+    <div class="SettingsCard_title">Installed agents</div>
+    <div class="Lede"><span>On <span class="HostPick">spark ▾</span> &nbsp;the agent CLIs on spark, and the copy it runs.</span>
+      <button class="Button Button_ghost">Rescan</button></div>
+    <div class="SettingRow_row"><div>
+      <div class="SettingRow_labelLine"><span class="SettingRow_label">goose</span><span class="Tag Tag_ok">v${gv}</span><span class="Tag Tag_ok">configured</span>${S.state === "done" ? "" : `<span class="Tag Tag_warn">v1.61.1 available</span>`}</div>
+      <div class="SettingRow_help"><span class="path">/home/drew/.local/bin/goose</span> · goose installer</div>
+      <div class="SettingRow_help">${gooseLine()}</div>
+      <div class="SettingRow_help"><a class="link" href="#" onclick="S.openCopies=!S.openCopies;render();return false">3 copies ${S.openCopies ? "▴" : "▾"}</a></div>
+    </div><div>${gooseControl()}</div></div>
+    ${S.openCopies ? `<ul class="Copies">
+      <li><span><span class="path">/home/drew/.local/bin/goose</span><br><span class="muted">v${gv} · goose installer</span></span><span class="Tag Tag_ok">in use</span></li>
+      <li><span><span class="path">/usr/bin/goose</span><br><span class="muted">desktop app, not the CLI</span></span><span></span></li>
+      <li><span><span class="path">/usr/lib/goose/resources/bin/goose</span><br><span class="muted">v1.57.1 · Goose Desktop</span></span>
+        <button class="Button Button_secondary" ${admin ? "" : `disabled title="Needs administer on spark"`}>Use this copy</button></li>
+    </ul>` : ""}
+    <div class="SettingRow_row"><div><div class="SettingRow_labelLine"><span class="SettingRow_label">Codex (ChatGPT)</span><span class="Tag Tag_ok">v0.172.0</span><span class="Tag Tag_warn">v0.173.0 available</span></div>
+      <div class="SettingRow_help"><span class="path">/home/drew/.local/bin/codex</span> · standalone installer</div></div>
+      <div>${admin ? `<button class="Button Button_primary" onclick="openDlg()">Update to v0.173.0</button>` : ""}</div></div>
+  </div>
+  ${!admin ? `<div class="Note">Read-only: spark lets this laptop <b>control</b> mads. Update and Use this copy need <b>administer</b>.</div>` : ""}
+  <div class="Note">The picker lists <b>This device</b> and each paired device that hosts sessions and lets this laptop control or administer it. Choosing one swaps the card's data source to <code>/peers/&lt;device&gt;/harnesses</code>; everything else is the same card.</div>`;
+}
+
+function activity(side) {
+  const by = side === "host" ? "laptop" : "This laptop";
+  const rows = [];
+  if (S.state === "done") rows.push(["now", `${by} updated <b>goose</b> 1.45.0 → 1.61.1`]);
+  if (S.state === "failed") rows.push(["now", `${by}'s update of <b>goose</b> failed: exit status 1`]);
+  if (["running","done","failed"].includes(S.state)) rows.push(["1 min", `${by} asked to update <b>goose</b> (<code>goose update</code>)`]);
+  rows.push(["Tue", `${by} chose Goose Desktop's copy of <b>goose</b>`]);
+  rows.push(["Mon", side === "host" ? "laptop started a session" : "This laptop started a session"]);
+  return rows.map(([t, s]) => `<li><time>${t}</time><span>${s}</span></li>`).join("");
+}
+
+function hostPage() {
+  const gv = S.state === "done" ? "1.61.1" : "1.45.0";
+  return `
+  <h2>On spark, afterwards</h2><div class="crumb">What spark's own user sees: nothing is pushed to them, it's all in places they already look.</div>
+  <div class="Section"><div class="Section_title">Settings › Agents &amp; models › Installed agents (spark's own)</div>
+  <div class="SettingsCard_card"><div class="SettingRow_row"><div>
+    <div class="SettingRow_labelLine"><span class="SettingRow_label">goose</span><span class="Tag Tag_ok">v${gv}</span>${S.state === "done" ? `<span class="Tag Tag_info">updated by laptop</span>` : ""}${S.state === "running" ? `<span class="Tag Tag_info">laptop is updating…</span>` : ""}</div>
+    <div class="SettingRow_help"><span class="path">/home/drew/.local/bin/goose</span> · goose installer</div></div>
+    <div>${S.state === "running" ? `<button class="Button Button_secondary" title="spark's own user can always stop it">Stop</button>` : ""}</div></div></div></div>
+  <div class="Section"><div class="Section_title">A running goose session on spark (existing drift banner)</div>
+  ${S.state === "done" ? `<div class="SettingsCard_card" style="padding:10px 14px;border-color:var(--info-fg)"><b>goose was updated to 1.61.1</b> <span class="muted">(by laptop)</span> · This session started on goose 1.45.0 and keeps running it until the agent restarts. <button class="Button Button_ghost">Restart agent</button></div>` : `<div class="muted">Nothing until the update finishes.</div>`}</div>
+  <div class="Section"><div class="Section_title">Settings › Paired devices › laptop › Activity</div>
+  <div class="SettingsCard_card"><ul class="Activity">${activity("host")}</ul></div></div>
+  <div class="Note">Open question: should spark's user be able to <b>Stop</b> an update a paired device started? The runner binds an action to its starter, so today they can't; I'd add a host-side override.</div>`;
+}
+
+function render() {
+  document.documentElement.dataset.theme = S.theme;
+  for (const b of document.querySelectorAll(".Mock_btn")) b.setAttribute("aria-pressed", String(S[b.dataset.k] === b.dataset.v));
+  document.getElementById("note").textContent = S.side === "host" ? "Host side: what spark's user sees after laptop's request." : NOTES[S.opt];
+  const page = document.getElementById("page");
+  if (S.side === "host") { page.innerHTML = hostPage(); return; }
+  page.innerHTML = S.opt === "B" ? installedCard() : pairedPage();
+}
+for (const b of document.querySelectorAll(".Mock_btn")) b.addEventListener("click", () => set(b.dataset.k, b.dataset.v));
+document.addEventListener("keydown", (e) => e.key === "Escape" && closeDlg());
+render();
+</script>
+</body>
+</html>

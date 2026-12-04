@@ -20,6 +20,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/dataclient"
 	"github.com/drewkidwell/mads/pkg/pipelinerun"
+	"github.com/drewkidwell/mads/pkg/shellenv"
 	"github.com/drewkidwell/mads/providers/claudecode"
 	"github.com/drewkidwell/mads/providers/codexcli"
 	"github.com/drewkidwell/mads/providers/fake"
@@ -102,6 +103,13 @@ func cmdRun(args []string, out io.Writer) error {
 	}
 
 	madsHome := defaultMadsHome()
+
+	// As the router does at start (docs/HARNESS-DETECTION-DESIGN.md D1):
+	// the user's shell PATH and harness config homes, before the provider
+	// resolves its binary. Usually a no-op from a terminal; cached.
+	if r := shellenv.Apply(ctx, shellenv.Options{MadsHome: madsHome}); r.Source == shellenv.SourceFailed {
+		fmt.Fprintln(os.Stderr, "mads run: "+r.Summary())
+	}
 
 	prov, err := resolveProvider(*providerName, *claudeArgs, *kiroArgs, *gooseArgs, *codexArgs, *fakeScenario, madsHome)
 	if err != nil {

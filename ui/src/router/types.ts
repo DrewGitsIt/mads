@@ -1348,6 +1348,25 @@ export interface SessionProvisioningPayload {
   mode?: "in_place" | "worktree"; // "worktree" step only
   skipped?: boolean; // "hook" step only: no commit hook was installed
   provider?: string; // "provider_ready" step only
+  /** "provider_ready" only, for a harness in the catalog: the binary this session's agent runs. */
+  harness_path?: string;
+  harness_version?: string;
+}
+
+/**
+ * Payload of the global "harness.changed" event (pkg/contracts/harness.go):
+ * the copy of a harness mads runs on this device was installed, removed,
+ * updated in place, or switched to another copy.
+ */
+export interface HarnessChangedPayload {
+  harness: string;
+  adapter?: string;
+  change: "installed" | "removed" | "updated" | "switched";
+  path?: string;
+  version?: string;
+  channel?: string;
+  prev_path?: string;
+  prev_version?: string;
 }
 
 // mirrors pkg/contracts/session.go Commit
@@ -2299,6 +2318,112 @@ export interface PreflightCheck {
   /** The version and path found, when present. */
   version?: string;
   path?: string;
+}
+
+/**
+ * GET /harnesses — the device's harness inventory (pkg/harnessinv,
+ * docs/HARNESS-DETECTION-DESIGN.md D3): every installed copy of every
+ * known agent harness, and the one mads drives.
+ */
+export interface HarnessInventory {
+  scanned_at: string;
+  harnesses: Harness[];
+}
+
+export interface Harness {
+  id: string;
+  display_name: string;
+  /** The provider mads drives this harness through; absent for one mads can only detect. */
+  adapter?: string;
+  bin: string;
+  copies: HarnessCopy[];
+  /** The path mads runs; absent when no usable copy was found. */
+  chosen?: string;
+  chosen_by?: "pin" | "path" | "location";
+  /** The user's pin on this device, set even when it no longer resolves. */
+  pin?: string;
+  config_home?: string;
+  config_found: boolean;
+  auth?: HarnessAuthMarker[];
+  notices?: HarnessNotice[];
+  /** How the chosen copy is updated: a command (an explicit Update), or a note. */
+  update?: { argv?: string[]; manual?: string };
+}
+
+/** GET /harnesses/updates: the newest released version per harness id. */
+export interface HarnessLatest {
+  version?: string;
+  checked_at?: string;
+  error?: string;
+  source?: string;
+}
+
+/**
+ * POST /harnesses/{id}/update and its long-poll GET ?action=&after=: the
+ * update as a host action bound to whoever started it.
+ */
+export interface HarnessUpdateAction {
+  id: string;
+  version: number;
+  ended: boolean;
+  job: HarnessUpdateJob;
+  /** Why it was cancelled, when it was. */
+  reason?: string;
+}
+
+/** One explicit update of the chosen copy. */
+export interface HarnessUpdateJob {
+  harness: string;
+  argv: string[];
+  state: "running" | "succeeded" | "failed";
+  started_at: string;
+  finished_at?: string;
+  from_version?: string;
+  to_version?: string;
+  output?: string;
+  error?: string;
+}
+
+export interface HarnessCopy {
+  path: string;
+  realpath: string;
+  also_at?: string[];
+  /** How it was found: on PATH, at a known install location, a reported-only copy, or the pin. */
+  source: "path" | "location" | "copy" | "pin" | "bin_dir";
+  /** A reported-only copy's role, e.g. "claude-desktop" (its own sign-in) or "codex-daemon". */
+  role?: string;
+  /** Install channel, e.g. "claude-native", "codex-standalone", "goose-desktop". */
+  channel?: string;
+  /** A desktop GUI app's executable: never run, never chosen. */
+  desktop_app?: boolean;
+  size: number;
+  mod_time: string;
+  version?: string;
+  version_output?: string;
+  version_error?: string;
+  /** Why mads won't run this copy at all (e.g. hermes without its dependency install). */
+  unusable?: string;
+  chosen?: boolean;
+}
+
+export interface HarnessAuthMarker {
+  file: string;
+  /** "signed_in" or "configured". */
+  means: string;
+  found: boolean;
+  note?: string;
+}
+
+export interface HarnessNotice {
+  code:
+    | "versions_differ"
+    | "pin_missing"
+    | "only_desktop_app"
+    | "config_without_binary"
+    | "version_untried"
+    | "version_failing"
+    | string;
+  text: string;
 }
 
 // Body for POST /agents/generate — moved here from useAgentGeneration.ts so

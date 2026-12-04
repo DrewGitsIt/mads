@@ -48,6 +48,12 @@ type SessionProvisioningPayload struct {
 	Skipped bool `json:"skipped,omitempty"`
 	// Provider is set on the "provider_ready" step.
 	Provider string `json:"provider,omitempty"`
+	// HarnessPath and HarnessVersion are set on "provider_ready" for a
+	// provider with a harness catalog entry: the binary this session's agent
+	// runs, so a later update can be told apart from what the session
+	// started with (docs/HARNESS-DETECTION-DESIGN.md, version tracking).
+	HarnessPath    string `json:"harness_path,omitempty"`
+	HarnessVersion string `json:"harness_version,omitempty"`
 }
 
 // SessionTrust is the session's trust level (MADS-UX §3.2 Trust pill): a flat

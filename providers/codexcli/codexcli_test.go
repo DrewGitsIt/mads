@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/drewkidwell/mads/pkg/buildinfo"
 	"github.com/drewkidwell/mads/providers/conformance"
 	"github.com/drewkidwell/mads/providers/provider"
 )
@@ -865,4 +866,16 @@ func TestCrashReapsToolGrandchild(t *testing.T) {
 	for range s.Events() { // drains until the read loop closes it
 	}
 	waitGone(t, pid)
+}
+
+// codex is told which mads is talking to it: the build's real version
+// (pkg/buildinfo), not a placeholder.
+func TestInitializeSendsMadsVersion(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "received.jsonl")
+	p := fakeProvider(t, "MADS_FAKE_CODEX_LOG="+logPath)
+	startSession(t, p, provider.StartOptions{})
+	info, _ := received(t, logPath, "initialize")["clientInfo"].(map[string]any)
+	if info["name"] != "mads" || info["version"] != buildinfo.Version() || info["version"] == "0" {
+		t.Errorf("clientInfo = %v; want name mads, version %q", info, buildinfo.Version())
+	}
 }

@@ -1050,8 +1050,8 @@ func TestRealClaudeStableKeysSmoke(t *testing.T) {
 		t.Skip("set MADS_CLAUDE_SMOKE=1 (spends tokens) to run against the real claude binary")
 	}
 	p := New(Config{ExtraArgs: []string{"--model", "haiku", "--settings", `{"showThinkingSummaries":true}`}})
-	if fi, err := os.Stat(p.cfg.Bin); err != nil || fi.IsDir() {
-		t.Skipf("no claude binary (%s)", p.cfg.Bin)
+	if fi, err := os.Stat(p.bin()); err != nil || fi.IsDir() {
+		t.Skipf("no claude binary (%s)", p.bin())
 	}
 	// The probe starts sessions without a cwd: run them in a scratch dir,
 	// and take claude's project dir for it away afterwards.

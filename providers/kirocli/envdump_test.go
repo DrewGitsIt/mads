@@ -44,7 +44,7 @@ func buildEnvdump(t *testing.T) string {
 func dumpEnv(t *testing.T, p *Provider, extra []string) map[string]string {
 	t.Helper()
 	dumpPath := filepath.Join(t.TempDir(), "dump.json")
-	cmd := exec.Command(p.cfg.Bin, "-out", dumpPath)
+	cmd := exec.Command(p.bin(), "-out", dumpPath)
 	cmd.Env = p.env(extra)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("run envdump: %v\n%s", err, out)

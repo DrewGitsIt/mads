@@ -5,6 +5,10 @@ import { useIsRemoteHost } from "../../../router/hostScope";
 import { useSessionLive } from "../../../router/mesh";
 import { Button } from "../../../components/Button/Button";
 import { Toast } from "../../../components/Toast/Toast";
+import { Banner } from "../../../components/Banner/Banner";
+import { providerLabel } from "../../settings/providerBehaviors";
+import { driftMessage } from "./harnessDrift";
+import { useHarnessDrift } from "./useHarnessDrift";
 import type { PipelineClient } from "../../../pipeline/client/pipelineClient";
 import type { RouterClient } from "../../../router/client";
 import { coalesce, type Coalescer } from "../../../router/coalesce";
@@ -220,6 +224,11 @@ export function SessionWorkspace({
   // session.activity value: the record can still read "inactive" the
   // instant after a bounce, and a permanently silent transcript reads
   // identically to "nothing happened".
+  // The harness this agent runs changed since it started (an update, a
+  // pinned copy, a removal): say so, and offer the restart that picks it up.
+  const { drift, provider: driftProvider } = useHarnessDrift(sessionId, routerClient, !remoteHost);
+  const driftText = drift && driftProvider ? driftMessage(providerLabel(driftProvider), drift) : undefined;
+
   function restartAgent() {
     setMenuOpen(false);
     setRestarting(true);
@@ -458,6 +467,18 @@ export function SessionWorkspace({
 
       {actionError && (
         <Toast tone="bad" title="Session action failed" description={actionError} onDismiss={() => setActionError(undefined)} />
+      )}
+
+      {driftText && (
+        <Banner
+          active
+          tone="info"
+          variant="inline"
+          className={styles.driftBanner}
+          title={driftText.title}
+          description={driftText.description}
+          action={driftText.canRestart && !restarting ? { label: "Restart agent", onClick: restartAgent } : undefined}
+        />
       )}
 
       {session && (

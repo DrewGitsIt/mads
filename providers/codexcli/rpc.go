@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/drewkidwell/mads/pkg/buildinfo"
 	"github.com/drewkidwell/mads/pkg/procreap"
 )
 
@@ -320,7 +321,7 @@ func (c *conn) write(v any) error {
 // `initialized` notification.
 func (c *conn) initialize(ctx context.Context) error {
 	if _, err := c.request(ctx, "initialize", map[string]any{
-		"clientInfo":   map[string]string{"name": "mads", "version": "0"},
+		"clientInfo":   map[string]string{"name": "mads", "version": buildinfo.Version()},
 		"capabilities": map[string]any{"experimentalApi": true},
 	}); err != nil {
 		return fmt.Errorf("initialize: %w", err)

@@ -6,7 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/drewkidwell/mads/providers/provider"
 )
@@ -154,4 +158,39 @@ func TestStartSelectsModelViaConfigOption(t *testing.T) {
 		t.Fatalf("Start with a configOption model: %v", err)
 	}
 	_ = sess.Close()
+}
+
+// A probe that times out must not leave anything behind: the goose
+// desktop launcher answered `goose acp` by opening its GUI, never spoke
+// ACP, and every retry orphaned the GUI's children (ppid 1).
+func TestDiscoverModelsTimeoutKillsTheWholeTree(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "child.pid")
+	bin := filepath.Join(dir, "silent-agent")
+	script := "#!/bin/sh\nsleep 300 &\necho $! > " + pidFile + "\nexec sleep 300\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := gooseConfig()
+	cfg.Bin = bin
+	cfg.SpawnArgs = nil
+	cfg.OwnProcessTree = false // the binding's choice; the probe overrides it
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if _, err := New(cfg).DiscoverModels(ctx); !errors.Is(err, provider.ErrDiscoveryUnavailable) {
+		t.Fatalf("err = %v, want ErrDiscoveryUnavailable", err)
+	}
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("the fake never started its child: %v", err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+	deadline := time.Now().Add(3 * time.Second)
+	for syscall.Kill(pid, 0) == nil {
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Fatalf("the probe's child %d outlived it", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }

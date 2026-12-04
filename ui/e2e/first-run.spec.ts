@@ -55,6 +55,16 @@ test("first run wizard onboards a fresh install", async ({ page }) => {
   await page.goto(topology.routerURL);
 
   await page.getByRole("button", { name: "Get started" }).click();
+
+  // The preflight step's Installed agents card: the stub claude dropped in
+  // after boot is found (inventory reads are live, not cached), with the
+  // version it reports, as the copy mads will run.
+  const claude = page.locator('[data-harness="claude-code"]');
+  await expect(claude).toContainText("Claude Code");
+  await expect(claude).toContainText("v2.1.5");
+  await expect(page.getByTestId("harness-chosen-claude-code")).toContainText(path.join(topology.agentBinDir, "claude"));
+  await expect(page.locator('[data-harness="codex"]')).toContainText("not installed");
+
   await page.getByRole("button", { name: "Continue" }).click();
 
   // Conversation import: counts, the folders (one gone), the privacy line.

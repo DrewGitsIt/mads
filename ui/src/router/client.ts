@@ -61,6 +61,9 @@ import type {
   PipelinePickup,
   PipelineRun,
   PreflightCheck,
+  HarnessInventory,
+  HarnessLatest,
+  HarnessUpdateAction,
   Profile,
   Proposal,
   Provider,
@@ -392,6 +395,21 @@ export interface RouterClient {
 
   // --- Preflight ---
   getPreflightChecks(): Promise<PreflightCheck[]>;
+
+  // --- Harness inventory (docs/HARNESS-DETECTION-DESIGN.md) ---
+  getHarnesses(): Promise<HarnessInventory>;
+  /** Re-reads the login shell's environment, then rescans. */
+  rescanHarnesses(): Promise<HarnessInventory>;
+  /** Drive this found copy of the harness on this device. */
+  pinHarness(id: string, path: string): Promise<HarnessInventory>;
+  /** Back to the default choice (the copy the terminal runs). */
+  clearHarnessPin(id: string): Promise<HarnessInventory>;
+  /** Newest released version per harness (cached an hour by the Router; refresh forces). */
+  getHarnessLatest(refresh?: boolean): Promise<Record<string, HarnessLatest>>;
+  /** Runs the chosen copy's update command: always an explicit user action. */
+  startHarnessUpdate(id: string): Promise<HarnessUpdateAction>;
+  /** Long-polls the starter's own update action until its version passes `after`. */
+  getHarnessUpdate(id: string, action: string, after: number): Promise<HarnessUpdateAction>;
 
   // --- Update (W7.5 §14.3) ---
   getVersion(): Promise<VersionInfo>;
@@ -1506,6 +1524,35 @@ export class FetchRouterClient implements RouterClient {
   // --- Preflight ---
   async getPreflightChecks(): Promise<PreflightCheck[]> {
     return routerGet(this.baseUrl, "/preflight");
+  }
+
+  // --- Harness inventory ---
+  async getHarnesses(): Promise<HarnessInventory> {
+    return routerGet(this.baseUrl, "/harnesses");
+  }
+
+  async rescanHarnesses(): Promise<HarnessInventory> {
+    return routerPost(this.baseUrl, "/harnesses/rescan");
+  }
+
+  async pinHarness(id: string, path: string): Promise<HarnessInventory> {
+    return routerPut(this.baseUrl, `/harnesses/${encodeURIComponent(id)}/pin`, { path });
+  }
+
+  async clearHarnessPin(id: string): Promise<HarnessInventory> {
+    return routerDelete(this.baseUrl, `/harnesses/${encodeURIComponent(id)}/pin`);
+  }
+
+  async getHarnessLatest(refresh?: boolean): Promise<Record<string, HarnessLatest>> {
+    return routerGet(this.baseUrl, "/harnesses/updates", refresh ? { refresh: "1" } : undefined);
+  }
+
+  async startHarnessUpdate(id: string): Promise<HarnessUpdateAction> {
+    return routerPost(this.baseUrl, `/harnesses/${encodeURIComponent(id)}/update`);
+  }
+
+  async getHarnessUpdate(id: string, action: string, after: number): Promise<HarnessUpdateAction> {
+    return routerGet(this.baseUrl, `/harnesses/${encodeURIComponent(id)}/update`, { action, after: String(after) });
   }
 
   // --- Update (W7.5 §14.3) ---

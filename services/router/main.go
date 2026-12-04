@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/credstore"
 	"github.com/drewkidwell/mads/pkg/dataclient"
 	"github.com/drewkidwell/mads/pkg/devicekey"
+	"github.com/drewkidwell/mads/pkg/harnessinv"
 	"github.com/drewkidwell/mads/pkg/localauth"
 	"github.com/drewkidwell/mads/pkg/localguard"
 	"github.com/drewkidwell/mads/pkg/meshnet"
@@ -34,6 +36,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/preflight"
 	"github.com/drewkidwell/mads/pkg/registryclient"
 	"github.com/drewkidwell/mads/pkg/repostate"
+	"github.com/drewkidwell/mads/pkg/shellenv"
 	"github.com/drewkidwell/mads/pkg/vault"
 	"github.com/drewkidwell/mads/providers/claudecode"
 	"github.com/drewkidwell/mads/providers/codexcli"
@@ -47,6 +50,7 @@ import (
 	"github.com/drewkidwell/mads/services/router/internal/attachments"
 	"github.com/drewkidwell/mads/services/router/internal/digestwatch"
 	"github.com/drewkidwell/mads/services/router/internal/gitstate"
+	"github.com/drewkidwell/mads/services/router/internal/harnessaction"
 	"github.com/drewkidwell/mads/services/router/internal/hostaction"
 	"github.com/drewkidwell/mads/services/router/internal/hostupdate"
 	"github.com/drewkidwell/mads/services/router/internal/job"
@@ -210,7 +214,7 @@ func (f frontDoor) door(classify func(r *http.Request) string) *localauth.Door {
 	return api.NewDoor(classify, f.tokens, f.scoped)
 }
 
-func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runner, providers *provider.Registry, creds *credstore.Store, pf preflight.Checker, vaultRefs *vault.RefStore, vaultSources []vault.Source, staticHandler http.Handler, registry *registryclient.Client, runsDir string, attachmentStore *attachments.Store, fastModelFlagBaseURL string, models *modelcatalog.Catalog, routerURL string, ident identity, guard *localguard.Guard, repoState *repostate.Service, gitState *gitstate.Service, auth frontDoor, meshMgr *mesh.Manager, signIns *signin.Runner, remoteUpdates *hostupdate.Runner) http.Handler {
+func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runner, providers *provider.Registry, creds *credstore.Store, pf preflight.Checker, vaultRefs *vault.RefStore, vaultSources []vault.Source, staticHandler http.Handler, registry *registryclient.Client, runsDir string, attachmentStore *attachments.Store, fastModelFlagBaseURL string, models *modelcatalog.Catalog, routerURL string, ident identity, guard *localguard.Guard, repoState *repostate.Service, gitState *gitstate.Service, auth frontDoor, meshMgr *mesh.Manager, signIns *signin.Runner, remoteUpdates *hostupdate.Runner, harnesses *harnessinv.Service, harnessActions *harnessaction.Actions) http.Handler {
 	var devices http.Handler
 	if meshMgr != nil {
 		devices = meshMgr.Devices()
@@ -224,6 +228,8 @@ func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runne
 		Creds:                creds,
 		Preflight:            pf,
 		Installed:            preflight.ProviderInstalled,
+		Harnesses:            harnesses,
+		HarnessActions:       harnessActions,
 		VaultRefs:            vaultRefs,
 		VaultSources:         vaultSources,
 		StaticHandler:        staticHandler,
@@ -413,6 +419,22 @@ func main() {
 		log.Printf("router: this device is %s", deviceID.Fingerprint().Short())
 	}
 
+	// The user's login-shell PATH and harness config homes, applied to this
+	// process before anything resolves a harness binary: the registry's
+	// adapters fix their binary paths at construction, and the session and
+	// pipeline children inherit this environment
+	// (docs/HARNESS-DETECTION-DESIGN.md D1). Skipped under
+	// $MADS_AGENT_BIN_DIR, so hermetic runs never execute a real shell.
+	// Children (session, pipeline) and every in-process lookup read
+	// $MADS_HOME: binlocate's harness pins (pkg/harnesspin) among them.
+	// Export the root this router runs with so they agree with it, even
+	// when it came from -mads-home rather than the environment.
+	if err := os.Setenv("MADS_HOME", *madsHome); err != nil {
+		log.Printf("router: export MADS_HOME: %v", err)
+	}
+	shellEnv := newShellEnvState(shellenv.Apply(context.Background(), shellenv.Options{MadsHome: *madsHome}))
+	log.Printf("router: %s", shellEnv.get().Summary())
+
 	providers, err := buildProviderRegistry(*madsHome, os.Getenv(envTestProviders) == "1", *fakeSignInCLI)
 	if err != nil {
 		log.Fatalf("router: %v", err)
@@ -473,7 +495,31 @@ func main() {
 		vault.NewAWSSecretsManager(vault.AWSSecretsManagerConfig{}),
 	}
 
-	pf := preflight.New(preflight.Deps{Data: data, Providers: providers, MadsHome: *madsHome})
+	// The harness inventory (docs/HARNESS-DETECTION-DESIGN.md D3): every
+	// installed copy, the one mads drives, pins. An explicit rescan re-reads
+	// the shell first, so a harness installed into a new PATH directory is
+	// found without restarting. Warmed in the background so the first
+	// Settings or preflight view doesn't wait for version probes.
+	harnesses := harnessinv.NewService(*madsHome, harnessinv.Options{})
+	harnesses.BeforeRescan = func(ctx context.Context) {
+		r := shellenv.Apply(ctx, shellenv.Options{MadsHome: *madsHome, Force: true})
+		shellEnv.set(r)
+		log.Printf("router: rescan: %s", r.Summary())
+	}
+	// Version tracking: each scan's changes to the copy mads runs
+	// (installed, removed, updated, switched) go on the event log, and a
+	// local check every few minutes catches self-updaters (codex's daemon
+	// hourly; claude, goose and others on their own schedules) while
+	// nobody has Settings open. Local stats only: no network, so not an
+	// update check (spec §14.3).
+	harnesses.OnChange = appendHarnessChanges(data)
+	go func() {
+		harnesses.Inventory(context.Background())
+		for range time.Tick(harnessCheckInterval) {
+			harnesses.Inventory(context.Background())
+		}
+	}()
+	pf := preflight.New(preflight.Deps{Data: data, Providers: providers, MadsHome: *madsHome, ShellEnv: shellEnv.get, Harnesses: harnesses.Inventory})
 
 	extraOrigins, err := localguard.ParseOrigins(*allowedOrigins)
 	if err != nil {
@@ -543,9 +589,13 @@ func main() {
 	// from here, its milestones come from here and the Update Service.
 	ident := withUpdate(newIdentity(*uiDist), *updateAddr)
 	remoteUpdates := api.NewRemoteUpdates(data, ident.updateURL, tokens)
+	// Harness pins and updates run on hostaction like sign-in: a paired
+	// admin device may ask for them, and its request lands in its activity
+	// log (docs/HARNESS-DETECTION-DESIGN.md increment 4).
+	harnessActions := harnessaction.New(harnesses, hostaction.AppendTo(data))
 	reqCtx, reqCancel := context.WithCancel(context.Background())
 	defer reqCancel()
-	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return reqCtx }, Handler: newMux(data, sup, jobs, providers, creds, pf, vaultRefs, vaultSources, static.New(*uiDist), reg, filepath.Join(*madsHome, "runs"), attachmentStore, *fastmodelBaseURL, models, "http://"+*addr, ident, guard, repoState, gitState, auth, meshMgr, signIns, remoteUpdates)}
+	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return reqCtx }, Handler: newMux(data, sup, jobs, providers, creds, pf, vaultRefs, vaultSources, static.New(*uiDist), reg, filepath.Join(*madsHome, "runs"), attachmentStore, *fastmodelBaseURL, models, "http://"+*addr, ident, guard, repoState, gitState, auth, meshMgr, signIns, remoteUpdates, harnesses, harnessActions)}
 
 	// The first SIGINT/SIGTERM starts shutdown; later ones are logged, never
 	// fatal. Restoring the default action instead (what NotifyContext's stop
@@ -591,7 +641,7 @@ func main() {
 
 	// A device whose grant drops below chat, or that is unpaired, loses its
 	// sign-ins.
-	go hostaction.FollowGrants(ctx, data, signIns.Host(), remoteUpdates.Host())
+	go hostaction.FollowGrants(ctx, data, append([]*hostaction.Runner{signIns.Host(), remoteUpdates.Host()}, harnessActions.Runners()...)...)
 
 	mergeWatcher := digestwatch.NewMergeWatcher(data, jobs)
 	go mergeWatcher.Run(ctx)
@@ -633,6 +683,7 @@ func main() {
 		// No sign-in outlives the Router: their CLIs are killed.
 		signIns.Close(shutdownCtx)
 		remoteUpdates.Close(shutdownCtx)
+		harnessActions.Close(shutdownCtx)
 		sup.Shutdown(shutdownCtx)
 		reqCancel()
 		if err := <-httpDone; err != nil {
@@ -703,4 +754,49 @@ func defaultMeshName() string {
 	}
 	h, _, _ = strings.Cut(h, ".")
 	return h
+}
+
+// harnessCheckInterval is how often the router re-checks installed
+// harnesses for changes: a stat per copy, a probe only for a changed one.
+const harnessCheckInterval = 5 * time.Minute
+
+// shellEnvState is the latest shellenv result: set at start and by each
+// harness rescan, read by preflight's shell_env row.
+type shellEnvState struct {
+	mu sync.Mutex
+	r  shellenv.Result
+}
+
+func newShellEnvState(r shellenv.Result) *shellEnvState { return &shellEnvState{r: r} }
+
+func (s *shellEnvState) set(r shellenv.Result) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.r = r
+}
+
+func (s *shellEnvState) get() *shellenv.Result {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.r
+	return &r
+}
+
+// appendHarnessChanges returns the inventory's OnChange: each change to the
+// copy of a harness mads runs goes on the event log as a system-level
+// harness.changed, for the UI (a session whose harness changed under it)
+// and for history. Best effort: a failed append is logged, not retried.
+func appendHarnessChanges(data *dataclient.Client) func(context.Context, []contracts.HarnessChangedPayload) {
+	return func(ctx context.Context, changes []contracts.HarnessChangedPayload) {
+		for _, c := range changes {
+			log.Printf("router: harness %s %s: %s %s -> %s %s", c.Harness, c.Change, c.PrevPath, c.PrevVersion, c.Path, c.Version)
+			raw, err := json.Marshal(c)
+			if err != nil {
+				continue
+			}
+			if err := data.Append(ctx, &contracts.Envelope{Type: contracts.HarnessChanged, Actor: "router", Payload: raw}); err != nil {
+				log.Printf("router: append harness.changed: %v", err)
+			}
+		}
+	}
 }

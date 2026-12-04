@@ -17,6 +17,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/credstore"
 	"github.com/drewkidwell/mads/pkg/dataclient"
+	"github.com/drewkidwell/mads/pkg/harnessinv"
 	"github.com/drewkidwell/mads/pkg/localauth"
 	"github.com/drewkidwell/mads/pkg/preflight"
 	"github.com/drewkidwell/mads/pkg/registryclient"
@@ -26,6 +27,7 @@ import (
 	"github.com/drewkidwell/mads/services/router/internal/attachments"
 	"github.com/drewkidwell/mads/services/router/internal/dircomplete"
 	"github.com/drewkidwell/mads/services/router/internal/gitstate"
+	"github.com/drewkidwell/mads/services/router/internal/harnessaction"
 	"github.com/drewkidwell/mads/services/router/internal/hostupdate"
 	"github.com/drewkidwell/mads/services/router/internal/job"
 	"github.com/drewkidwell/mads/services/router/internal/modelcatalog"
@@ -43,6 +45,8 @@ type server struct {
 	providers            *provider.Registry
 	creds                *credstore.Store
 	preflight            preflight.Checker
+	harnesses            *harnessinv.Service
+	harnessActions       *harnessaction.Actions
 	installed            func(provider string) (bool, string)
 	vaultRefs            *vault.RefStore
 	vaultSources         []vault.Source
@@ -110,13 +114,19 @@ type Options struct {
 	Preflight preflight.Checker
 	// Installed reports whether a provider's binary is on this machine
 	// (preflight.ProviderInstalled); nil reports every provider installed.
-	Installed     func(provider string) (bool, string)
-	VaultRefs     *vault.RefStore
-	VaultSources  []vault.Source
-	StaticHandler http.Handler
-	Version       string
-	Registry      *registryclient.Client
-	RunsDir       string
+	Installed func(provider string) (bool, string)
+	// Harnesses is the device's harness inventory (GET /harnesses and
+	// friends). Nil answers those routes with 503.
+	Harnesses *harnessinv.Service
+	// HarnessActions runs pins and updates through hostaction; nil with
+	// Harnesses set builds one that records no milestones (tests).
+	HarnessActions *harnessaction.Actions
+	VaultRefs      *vault.RefStore
+	VaultSources   []vault.Source
+	StaticHandler  http.Handler
+	Version        string
+	Registry       *registryclient.Client
+	RunsDir        string
 	// Attachments stores files pasted, dropped or picked into a composer.
 	// Nil answers the attachment routes with 503.
 	Attachments *attachments.Store
@@ -208,13 +218,16 @@ func New(opts Options) http.Handler {
 // (*http.ServeMux).Handler without going over HTTP — New's CORS wrapper
 // hides the underlying *http.ServeMux from callers.
 func NewMux(opts Options) *http.ServeMux {
+	if opts.Harnesses != nil && opts.HarnessActions == nil {
+		opts.HarnessActions = harnessaction.New(opts.Harnesses, nil)
+	}
 	if opts.Preflight == nil {
 		opts.Preflight = preflight.StubChecker{}
 	}
 	if opts.StaticHandler == nil {
 		opts.StaticHandler = http.NotFoundHandler()
 	}
-	s := &server{data: opts.Data, sup: opts.Sup, jobs: opts.Jobs, providers: opts.Providers, creds: opts.Creds, preflight: opts.Preflight, installed: opts.Installed, vaultRefs: opts.VaultRefs, vaultSources: opts.VaultSources, version: opts.Version, registry: opts.Registry, runsDir: opts.RunsDir, attachments: opts.Attachments, fastModelFlagBaseURL: opts.FastModelFlagBaseURL, models: opts.Models, routerURL: opts.RouterURL, root: opts.Root, uiDist: opts.UIDist, startedAt: opts.StartedAt, repoState: opts.RepoState, gitState: opts.GitState, home: opts.Home, tokens: opts.Tokens, scoped: opts.Scoped, dirs: opts.Dirs, signIns: opts.SignIns, remoteUpdates: opts.RemoteUpdates, self: opts.self, updateURL: opts.UpdateURL}
+	s := &server{data: opts.Data, sup: opts.Sup, jobs: opts.Jobs, providers: opts.Providers, creds: opts.Creds, preflight: opts.Preflight, harnesses: opts.Harnesses, harnessActions: opts.HarnessActions, installed: opts.Installed, vaultRefs: opts.VaultRefs, vaultSources: opts.VaultSources, version: opts.Version, registry: opts.Registry, runsDir: opts.RunsDir, attachments: opts.Attachments, fastModelFlagBaseURL: opts.FastModelFlagBaseURL, models: opts.Models, routerURL: opts.RouterURL, root: opts.Root, uiDist: opts.UIDist, startedAt: opts.StartedAt, repoState: opts.RepoState, gitState: opts.GitState, home: opts.Home, tokens: opts.Tokens, scoped: opts.Scoped, dirs: opts.Dirs, signIns: opts.SignIns, remoteUpdates: opts.RemoteUpdates, self: opts.self, updateURL: opts.UpdateURL}
 	if s.dirs == nil {
 		s.dirs = &dircomplete.Completer{}
 	}
@@ -407,6 +420,14 @@ func NewMux(opts Options) *http.ServeMux {
 	mux.HandleFunc("DELETE /profiles/{id}", s.handleDeleteProfile)
 	mux.HandleFunc("POST /profiles/{id}/activate", s.handleActivateProfile)
 	mux.HandleFunc("GET /preflight", s.handlePreflight)
+	mux.HandleFunc("GET /harnesses", s.handleGetHarnesses)
+	mux.HandleFunc("POST /harnesses/rescan", s.handleRescanHarnesses)
+	mux.HandleFunc("PUT /harnesses/{id}/pin", s.handleSetHarnessPin)
+	mux.HandleFunc("DELETE /harnesses/{id}/pin", s.handleClearHarnessPin)
+	mux.HandleFunc("GET /harnesses/updates", s.handleHarnessLatest)
+	mux.HandleFunc("POST /harnesses/{id}/update", s.handleStartHarnessUpdate)
+	mux.HandleFunc("GET /harnesses/{id}/update", s.handleGetHarnessUpdate)
+	mux.HandleFunc("DELETE /harnesses/{id}/update", s.handleCancelHarnessUpdate)
 	mux.HandleFunc("GET /credentials", s.handleListCredentials)
 	mux.HandleFunc("POST /credentials", s.handleSetCredential)
 	mux.HandleFunc("DELETE /credentials/{name}", s.handleDeleteCredential)

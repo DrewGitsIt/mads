@@ -41,7 +41,8 @@ const (
 	// commit/land/push, archive, restart.
 	Control Class = "control"
 	// Admin is control plus pairing, grants and introductions on this host
-	// (D5): the four /devices routes below. The Router's /peers stays Deny
+	// (D5): the four /devices routes below; and the host actions that change
+	// what runs here (harness pin and update). The Router's /peers stays Deny
 	// over the mesh.
 	Admin Class = "admin"
 	// Deny is never forwarded, whatever the device holds.
@@ -170,6 +171,23 @@ var Routes = map[string]Class{
 	// /mesh/fs/list (control there too), held to its home by the Router.
 	"GET /fs/dirs":   Control,
 	"GET /preflight": Control,
+	// The host's harness inventory (docs/HARNESS-DETECTION-DESIGN.md D4):
+	// read and rescan like preflight. Changing which installed copy the
+	// host runs stays local until the remote harness-management design
+	// (task 7, with the releases workstream's remote trigger) decides it.
+	"GET /harnesses":         Control,
+	"POST /harnesses/rescan": Control,
+	// Changing what runs here: an admin's call, through the Router's
+	// hostaction runner (HARNESS-DETECTION-DESIGN.md increment 4).
+	"PUT /harnesses/{id}/pin":    Admin,
+	"DELETE /harnesses/{id}/pin": Admin,
+	// Latest-version checks and an update's status (its starter's own,
+	// hostaction-bound) read like the inventory; starting or cancelling one
+	// is admin.
+	"GET /harnesses/updates":                                  Control,
+	"GET /harnesses/{id}/update":                              Control,
+	"POST /harnesses/{id}/update":                             Admin,
+	"DELETE /harnesses/{id}/update":                           Admin,
 	"POST /attachment-drafts/{id}/attachments":                Control,
 	"GET /attachment-drafts/{id}/attachments/{aid}":           Control,
 	"GET /attachment-drafts/{id}/attachments/{aid}/thumbnail": Control,

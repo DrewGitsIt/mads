@@ -170,6 +170,26 @@ pattern lookup.
   space, registered provider binaries + versions against `pkg/preflight`'s compatibility
   matrix), each with `{name, healthy, detail?, fix_hint?}` (spec §14.8-9); no request body,
   always 200 unless the checker itself errors (never does, today).
+- `GET /harnesses` — the device's harness inventory (`pkg/harnessinv`): every
+  installed copy of every catalog harness (path, install channel, version,
+  desktop-app flag), the copy mads drives and why, config home, sign-in
+  markers and notices. Scanned per request; versions are probed only when a
+  binary changes, so a read is a stat per copy.
+- `POST /harnesses/rescan` — re-read the login shell's environment
+  (`pkg/shellenv`), then rescan.
+- `PUT /harnesses/{id}/pin` `{"path": …}` / `DELETE /harnesses/{id}/pin` —
+  drive a specific found copy on this device (`pkg/harnesspin`); only a copy
+  the scan found that isn't a desktop app is accepted.
+- `GET /harnesses/updates[?refresh=1]` — the newest released version of each
+  harness mads drives (npm registry / GitHub releases per the catalog),
+  cached an hour; never contacted in hermetic runs.
+- `POST /harnesses/{id}/update` (202: a host action), `GET
+  /harnesses/{id}/update?action=&after=` (the starter's long-poll, with the
+  command's output), `DELETE …?action=` (cancel): run the chosen copy's
+  update command for its install channel. Pins and updates run on
+  `internal/hostaction` (kinds in `internal/harnessaction`): a paired device
+  needs admin, and its actions land in its activity log as `harness.*`
+  milestones.
 - `GET /children` — the live session and pipeline children this Router supervises:
   `[{"id","kind":"session"|"pipeline","session_id","pid","socket","started_at"}]`. What
   `mads ps` reads.

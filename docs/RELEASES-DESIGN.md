@@ -1108,6 +1108,28 @@ or A wakes; B's hello then reports the new version (R5).
   it, and the event's actor is that device; a control-level device gets 403.
 - **Not verified:** a real two-device run, with a Router restart mid-request.
 
+### Note from the harness workstream (2026-12-02): harness versions on paired devices
+
+Left here because the harness session couldn't message this one directly.
+No reply is needed unless something below conflicts.
+
+- **Decision (Drew): no harness data on `/mesh/hello`.** Checking and
+  updating harness versions on a paired device is on demand, so hello stays
+  as R5 describes it.
+- **Reading already works.** A paired device reads another's harness
+  inventory through the existing peer forward:
+  `/peers/{peer}/harnesses` → the host's `GET /harnesses`. That route
+  lists every installed copy, its version, its install channel and the copy
+  mads drives (`docs/HARNESS-DETECTION-DESIGN.md`). It is classified
+  **Control** in `services/mesh/internal/authz/routes.go`, like
+  `/preflight`.
+- **Acting remotely rides R6.** Remote harness actions reuse R6's admin-level
+  host-runner pattern, not a second mechanism. They are changing which copy
+  the host runs (`PUT`/`DELETE /harnesses/{id}/pin`, **Deny** over the mesh
+  for now) and, later, triggering a harness update. The harness side will
+  propose its routes against R6 when it designs harness updates. If R6's
+  shape changes, the harness side needs to know.
+
 ## Phases
 
 | # | Phase | Depends on | Done when |

@@ -1,0 +1,16 @@
+# Amp: detect-only. Sources: research §1-4 (amp.sh:5-6,308,349-395).
+schema: 1
+id: amp
+display_name: Amp
+bin: amp
+locations:
+  - ${AMP_HOME:-~/.amp}/bin/amp
+  - ~/.local/bin/amp
+version:
+  args: [version]                # output format unverified
+  parse: semverish
+config:
+  home: ${XDG_CONFIG_HOME:-~/.config}/amp
+channels:
+  - { match: /.amp/bin/, channel: amp-installer }
+  - { match: /node_modules/@sourcegraph/amp, channel: npm }
