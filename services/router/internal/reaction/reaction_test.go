@@ -310,21 +310,126 @@ func TestLiveTriggersDebounceAndRunOneAtATime(t *testing.T) {
 	}
 }
 
-// fakeTimers records each scheduled wait instead of sleeping.
+// fakeTimers records each scheduled wait and callback instead of
+// sleeping; a test fires a callback by hand (even a stopped one, as a
+// timer that fired just as it was stopped).
 type fakeTimers struct {
-	mu    sync.Mutex
-	waits []time.Duration
+	mu      sync.Mutex
+	waits   []time.Duration
+	funcs   []func()
+	stopped []bool
 }
 
-type fakeTimer struct{}
+type fakeTimer struct {
+	f *fakeTimers
+	i int
+}
 
-func (fakeTimer) Stop() bool { return true }
+func (t fakeTimer) Stop() bool {
+	t.f.mu.Lock()
+	defer t.f.mu.Unlock()
+	t.f.stopped[t.i] = true
+	return true
+}
 
-func (f *fakeTimers) afterFunc(d time.Duration, _ func()) timer {
+func (f *fakeTimers) afterFunc(d time.Duration, fn func()) timer {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.waits = append(f.waits, d)
-	return fakeTimer{}
+	f.funcs = append(f.funcs, fn)
+	f.stopped = append(f.stopped, false)
+	return fakeTimer{f, len(f.waits) - 1}
+}
+
+func (f *fakeTimers) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.waits)
+}
+
+func (f *fakeTimers) last() (time.Duration, func(), bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	i := len(f.waits) - 1
+	return f.waits[i], f.funcs[i], f.stopped[i]
+}
+
+func (f *fakeTimers) fn(i int) func() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.funcs[i]
+}
+
+// fakeEngine is an Engine over d and r with hand-fired timers, enabled
+// as Run would leave it.
+func fakeEngine(d *fakeData, r Reactor) (*Engine, *fakeTimers) {
+	timers := &fakeTimers{}
+	e := New(d, r)
+	e.afterFunc = timers.afterFunc
+	e.ctx, e.enabled = context.Background(), true
+	return e, timers
+}
+
+// A debounce timer that fired just as a newer trigger replaced it is
+// stale: it neither reconciles early nor cancels its successor, which
+// still reconciles when it fires.
+func TestStaleTimerDoesNotCancelItsSuccessor(t *testing.T) {
+	d := newFakeData()
+	d.cursors["k:s"] = 0
+	d.appendEvent("s", false)
+	r := &fakeReactor{}
+	e, timers := fakeEngine(d, r)
+
+	e.schedule(r, "k:s", time.Second)
+	first := timers.fn(0)
+	e.schedule(r, "k:s", time.Second) // stops the first, too late
+	first()
+	if n := len(r.calls()); n != 0 {
+		t.Fatalf("the stale timer reconciled (%d), want its successor to wait", n)
+	}
+	if _, _, stopped := timers.last(); stopped {
+		t.Fatal("the stale timer stopped its successor")
+	}
+	timers.fn(1)()
+	if n := len(r.calls()); n != 1 || d.cursor("k:s") != 1 {
+		t.Fatalf("after the successor fired: %d reconciles, marker %d; want 1 and 1", n, d.cursor("k:s"))
+	}
+}
+
+// A trigger that arrives mid-run doesn't rerun at once after a Retry: the
+// rerun waits for the retry (a 429's RetryAfter here), and so does a
+// later trigger inside that wait.
+func TestRerunAfterRetryWaitsForRetryAfter(t *testing.T) {
+	d := newFakeData()
+	d.cursors["k:s"] = 0
+	d.appendEvent("s", false)
+	release := make(chan struct{})
+	r := &fakeReactor{reconcile: func(string, Owed) Outcome {
+		<-release
+		return Retry{After: 7 * time.Second, Err: errors.New("429")}
+	}}
+	e, timers := fakeEngine(d, r)
+
+	e.schedule(r, "k:s", 0)
+	done := make(chan struct{})
+	go func() { defer close(done); timers.fn(0)() }()
+	eventually(t, time.Second, func() bool { return len(r.calls()) == 1 })
+	e.schedule(r, "k:s", 0) // a trigger mid-run
+	timers.fn(1)()          // its debounce fires while the run is going
+	close(release)
+	<-done
+	time.Sleep(50 * time.Millisecond)
+	if n := len(r.calls()); n != 1 {
+		t.Fatalf("%d reconciles: the rerun didn't wait for RetryAfter", n)
+	}
+	if wait, _, _ := timers.last(); wait != 7*time.Second {
+		t.Fatalf("next attempt in %s, want 7s", wait)
+	}
+
+	e.schedule(r, "k:s", 0) // a live trigger inside the 429's wait
+	if wait, _, _ := timers.last(); wait < 6*time.Second {
+		t.Fatalf("a trigger inside RetryAfter was scheduled in %s, want the rest of 7s", wait)
+	}
 }
 
 // A Retry leaves the marker where it is and schedules the next try: after

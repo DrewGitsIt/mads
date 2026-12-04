@@ -371,6 +371,13 @@ Points the design left open, as built:
   make the next reconcile repeat it (re-wake, duplicate proposals).
   `ErrCursorMoved` still means another run won. If all attempts fail it
   is logged loudly (`MARKER NOT MOVED`) and the outcome is a Retry.
+- **Retry waits hold.** A trigger that arrived mid-run doesn't rerun at
+  once after a `Retry`: it waits for the retry (the `After`, or the
+  backoff). Inside a `Retry`'s `After` (a 429's `RetryAfter`) a live
+  trigger waits it out too; after a backoff-only `Retry` a live trigger
+  still retries early. Slot timers are numbered, so one that fired just
+  as a newer trigger replaced it is dropped rather than cancelling its
+  successor's debounce.
 - **No synthesis cap.** Decision 5 caps digests only. The synthesis prompt
   is already bounded by `BuildSynthesisPrompt`'s own size cap, so a long
   outage can't make one call unbounded.

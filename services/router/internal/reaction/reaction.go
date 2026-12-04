@@ -14,7 +14,8 @@
 //   - Boot and reconnect: subscribe first, then sweep every key, so nothing
 //     falls between the sweep and the stream.
 //   - Retry: a timer after a Retry outcome, honouring its After; otherwise
-//     30 s doubling to 10 min. The next live trigger also retries.
+//     30 s doubling to 10 min. The next live trigger also retries, except
+//     inside a Retry's After (a 429 asked for that wait): it waits it out.
 //
 // At most one reconcile runs per (reactor, key); a trigger mid-run sets a
 // rerun flag. The marker's compare-and-set is the backstop if two Routers
@@ -144,6 +145,9 @@ type Engine struct {
 	ctx     context.Context
 	slots   map[slotKey]*slot
 	enabled bool
+	// gen numbers armed slot timers, so one that fired just as it was
+	// replaced (Stop too late) can tell it is stale.
+	gen uint64
 }
 
 type slotKey struct {
@@ -152,12 +156,16 @@ type slotKey struct {
 }
 
 // slot is one (reactor, key)'s scheduling state. timer is the pending
-// debounce or retry; backoff is the last no-After retry wait (0 = none).
+// debounce or retry, gen its number; backoff is the last no-After retry
+// wait (0 = none); notBefore is the end of a Retry's After, before which
+// no trigger reconciles.
 type slot struct {
-	running bool
-	rerun   bool
-	timer   timer
-	backoff time.Duration
+	running   bool
+	rerun     bool
+	timer     timer
+	gen       uint64
+	backoff   time.Duration
+	notBefore time.Time
 }
 
 // New builds an Engine over data for reactors.
@@ -340,15 +348,41 @@ func (e *Engine) dispatch(ctx context.Context, env contracts.Envelope) {
 
 // schedule (re)arms key's timer to reconcile after delay, replacing a
 // pending debounce or retry: a new trigger restarts the debounce and
-// retries early.
+// retries early, though never inside a Retry's After.
 func (e *Engine) schedule(r Reactor, key string, delay time.Duration) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	s := e.slotLocked(r, key)
+	if wait := time.Until(s.notBefore); wait > delay {
+		delay = wait
+	}
+	e.armLocked(r, key, s, delay)
+}
+
+// armLocked replaces s's pending timer with one that reconciles key after
+// delay. Holds e.mu.
+func (e *Engine) armLocked(r Reactor, key string, s *slot, delay time.Duration) {
 	if s.timer != nil {
 		s.timer.Stop()
 	}
-	s.timer = e.afterFunc(delay, func() { e.fire(r, key) })
+	e.gen++
+	gen := e.gen
+	s.gen = gen
+	s.timer = e.afterFunc(delay, func() { e.fireTimer(r, key, gen) })
+}
+
+// fireTimer is a slot timer firing: it reconciles key unless the timer
+// was replaced after it fired (a stale one mustn't cancel its successor).
+func (e *Engine) fireTimer(r Reactor, key string, gen uint64) {
+	e.mu.Lock()
+	s, ok := e.slots[slotKey{r.Name(), key}]
+	if !ok || s.gen != gen {
+		e.mu.Unlock()
+		return
+	}
+	s.timer, s.gen = nil, 0
+	e.mu.Unlock()
+	e.fire(r, key)
 }
 
 func (e *Engine) slotLocked(r Reactor, key string) *slot {
@@ -379,7 +413,7 @@ func (e *Engine) fire(r Reactor, key string) {
 	s.running = true
 	if s.timer != nil {
 		s.timer.Stop()
-		s.timer = nil
+		s.timer, s.gen = nil, 0
 	}
 	e.mu.Unlock()
 
@@ -393,17 +427,23 @@ func (e *Engine) fire(r Reactor, key string) {
 	s.rerun = false
 	if retry, ok := out.(Retry); ok {
 		wait := retry.After
-		if wait <= 0 {
+		if wait > 0 {
+			s.notBefore = time.Now().Add(wait)
+		} else {
 			s.backoff = min(max(s.backoff*2, retryInitial), retryMax)
 			wait = s.backoff
 		}
-		// A trigger that arrived mid-run is retrying sooner already.
-		if !rerun && s.timer == nil && ctx.Err() == nil {
+		// A rerun waits for the retry too: the cause asked for the wait,
+		// or a failing service would be hit again at once. A pending
+		// trigger's debounce still retries early, unless After forbids it.
+		if (rerun || s.timer == nil || retry.After > 0) && ctx.Err() == nil {
 			log.Printf("reactions: %s %s: retry in %s: %v", r.Name(), key, wait, retry.Err)
-			s.timer = e.afterFunc(wait, func() { e.fire(r, key) })
+			e.armLocked(r, key, s, wait)
 		}
+		rerun = false
 	} else {
 		s.backoff = 0
+		s.notBefore = time.Time{}
 	}
 	if !rerun && s.timer == nil && !s.running {
 		delete(e.slots, slotKey{r.Name(), key})
