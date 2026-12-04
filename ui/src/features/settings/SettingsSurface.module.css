@@ -19,6 +19,8 @@
   flex: 1;
   min-width: 0;
   overflow-y: auto;
+  /* The pane scrolls down only: one over-wide child must not give it a sideways scroll. */
+  overflow-x: hidden;
   padding: var(--space-5);
   /* Room under the last section so the save bar never covers its controls.
      Always reserved, not just while the bar shows: toggling it changed the
