@@ -86,6 +86,7 @@ func NewWithIdentity(db *sql.DB, ident Identity) *http.ServeMux {
 	templateRoutes(mux, l)
 	sessionRoutes(mux, l)
 	linkRoutes(mux, l)
+	reactorCursorRoutes(mux, l)
 	delegateRoutes(mux, l)
 	accountAuthRoutes(mux, l)
 	retroRoutes(mux, l)

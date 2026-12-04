@@ -180,7 +180,9 @@ func linkRoutes(mux *http.ServeMux, log *store.Log) {
 
 	// Both mailbox routes are Router-internal plumbing (the digest job
 	// appends, the signal job and the leader's on-demand pull drain) —
-	// never called by the UI directly.
+	// never called by the UI directly. An append carrying expect_through and
+	// through also moves the link's digest marker, in the same transaction
+	// (409 cursor_moved and nothing written if it has moved).
 	mux.HandleFunc("POST /links/{id}/digests", func(w http.ResponseWriter, r *http.Request) {
 		var d contracts.LinkDigest
 		if !decode(w, r, &d) {

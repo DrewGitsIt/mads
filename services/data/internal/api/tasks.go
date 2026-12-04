@@ -22,14 +22,18 @@ func actor(r *http.Request) string {
 // writeStoreError maps store errors onto the API contract: ValidationError →
 // 422 with every problem listed (spec §10.3), LeaseHeldError → 409 code
 // "lease_held", ErrLeaseLost → 409 code "lease_lost", ErrStale → 409 code
-// "stale", ForbiddenError → 403, ErrNotFound → 404, else 500.
+// "stale", CursorMovedError → 409 code "cursor_moved" (with the marker's
+// through_seq), ForbiddenError → 403, ErrNotFound → 404, else 500.
 func writeStoreError(w http.ResponseWriter, err error) {
 	var (
 		verr *contracts.ValidationError
 		lerr *store.LeaseHeldError
 		ferr *store.ForbiddenError
+		cerr *store.CursorMovedError
 	)
 	switch {
+	case errors.As(err, &cerr):
+		writeJSON(w, http.StatusConflict, map[string]any{"error": cerr.Error(), "code": "cursor_moved", "through_seq": cerr.Current})
 	case errors.As(err, &ferr):
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": ferr.Error(), "code": "forbidden"})
 	case errors.Is(err, store.ErrStale):
