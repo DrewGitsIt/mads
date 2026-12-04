@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mads Router reactions: replay → owed once</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --page: #f9f9f7;
+    --surface-1: #fcfcfb;
+    --text-primary: #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted: #898781;
+    --grid: #e1e0d9;
+    --axis: #c3c2b7;
+    --border: rgba(11,11,11,0.10);
+    --before: #86b6ef;   /* blue 250: before (main) */
+    --after: #1c5cab;    /* blue 550: after (branch) */
+    --bar: #2a78d6;      /* blue 450: single series */
+    --good-text: #006300;
+    --chip-old: #fbe9e4;
+    --chip-new: #e3eefb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --page: #0d0d0d; --surface-1: #1a1a19; --text-primary: #ffffff;
+      --text-secondary: #c3c2b7; --text-muted: #898781; --grid: #2c2c2a; --axis: #383835;
+      --border: rgba(255,255,255,0.10); --before: #184f95; --after: #6da7ec; --bar: #3987e5;
+      --good-text: #0ca30c; --chip-old: #3a2420; --chip-new: #1b2a3d;
+    }
+  }
+  :root[data-theme="dark"] .viz-root {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface-1: #1a1a19; --text-primary: #ffffff;
+    --text-secondary: #c3c2b7; --text-muted: #898781; --grid: #2c2c2a; --axis: #383835;
+    --border: rgba(255,255,255,0.10); --before: #184f95; --after: #6da7ec; --bar: #3987e5;
+    --good-text: #0ca30c; --chip-old: #3a2420; --chip-new: #1b2a3d;
+  }
+  body { margin: 0; background: var(--page); }
+  .viz-root { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--text-primary);
+    background: var(--page); max-width: 980px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  h2 { font-size: 18px; margin: 40px 0 8px; }
+  h3 { font-size: 15px; margin: 0 0 8px; }
+  p, li { color: var(--text-secondary); max-width: 760px; }
+  .sub { color: var(--text-muted); margin: 0 0 24px; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 16px 0; }
+  .tile .v { font-size: 28px; font-weight: 600; color: var(--text-primary); }
+  .tile .l { font-size: 13px; color: var(--text-secondary); }
+  .tile .d { font-size: 13px; color: var(--good-text); }
+  .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .flow { display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; }
+  .step { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: var(--surface-1); color: var(--text-secondary); }
+  .step b { color: var(--text-primary); }
+  .old .step.hot { background: var(--chip-old); }
+  .new .step.key { background: var(--chip-new); }
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .arrow { text-align: center; color: var(--text-muted); line-height: 1; }
+  .tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-secondary); margin-right: 4px; }
+  .legend { display: flex; gap: 16px; font-size: 13px; color: var(--text-secondary); margin: 4px 0 8px; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+  svg text { font-family: inherit; }
+  .tip { position: fixed; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; font-size: 13px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); display: none; z-index: 10; }
+  .tip .t { color: var(--text-primary); font-weight: 600; }
+  .tip .r { color: var(--text-secondary); }
+  table { border-collapse: collapse; font-size: 13px; margin-top: 8px; width: 100%; }
+  th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--grid); font-variant-numeric: tabular-nums; color: var(--text-secondary); vertical-align: top; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--text-primary); font-weight: 600; }
+  table.text td, table.text th { text-align: left; font-variant-numeric: normal; }
+  details { margin-top: 8px; color: var(--text-secondary); font-size: 13px; }
+  summary { cursor: pointer; }
+  .note { font-size: 13px; color: var(--text-muted); }
+  .panels { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  code { font-size: 13px; }
+  @media (max-width: 760px) { .compare, .tiles, .panels, .split { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="viz-root">
+
+<h1>Router reactions: from replay-on-boot to owed once</h1>
+<p class="sub">Branch <code>reactions-design</code> · increments 1–4 · measured 2026-12-04 on a copy of the live database, one Router start each on <code>main</code> and the branch · design and as-built notes in <code>docs/REACTIONS-DESIGN.md</code></p>
+
+<div class="card">
+  <h3>What went wrong</h3>
+  <p>The Router has four background reactions that turn events into effects: <b>link digests</b> (a summary of a watched session's turns), <b>link signals</b> (a crash, a permission request or a finished task, which can wake a leader agent), <b>folder-change notices</b> and <b>task synthesis</b> (proposed tasks). Each one reacted to an event <i>having happened</i>, and every Router start re-read the whole event log from the beginning, so every effect fired again on every start.</p>
+  <p>Two things you could see: <b>discarded digests came back</b> after every restart (Drew discarded 9 on 12-03; the next start rewrote them), and <b>a crash from nine days earlier woke its leader</b> for a full LLM turn on every restart, although that session had restarted many times since.</p>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <h3>The fix in brief</h3>
+  <p>A digest or signal is <b>owed once</b>. Each reader (a link, or a session) keeps a <b>marker</b>: “handled through event number N”. The marker moves, by compare-and-set, at the moment the effect is <i>created</i>, so delivering or discarding later changes nothing. An event is only a <i>hint</i> to check; what happens is decided from what is owed now: events past the marker that are <b>still true</b>. One Engine follows the log from its current end and, at boot and after a reconnect, sweeps every marker once. A failure is either permanent (the work is dropped, logged) or temporary (retried, within a budget).</p>
+</div>
+
+<div class="tiles">
+  <div class="card tile"><div class="l">Effects fired by a Router start</div><div class="v">0</div><div class="d">was 15 digests, 1 leader wake, 3,788 title and digest jobs</div></div>
+  <div class="card tile"><div class="l">Events appended by a start</div><div class="v">0</div><div class="d">was 11,370</div></div>
+  <div class="card tile"><div class="l">Data Service requests at boot</div><div class="v">472</div><div class="d">was 18,686 (40× fewer)</div></div>
+  <div class="card tile"><div class="l">Boot until quiet</div><div class="v">21–33 ms</div><div class="d">was 3.1–3.4 s (about 100× faster)</div></div>
+</div>
+
+<h2>Old design vs new design</h2>
+<div class="compare">
+  <div class="card old">
+    <h3>main: replay the whole log on every start</h3>
+    <div class="flow">
+      <div class="step"><span class="tag">Router boot</span><span class="tag">stream reconnect</span></div>
+      <div class="arrow">↓</div>
+      <div class="step hot">each watcher subscribes with <b>since = 0</b>: every event ever, oldest first (3,657+ turn ends)</div>
+      <div class="arrow">↓</div>
+      <div class="step">four watchers, each “this event arrived, so act”:<br>
+        <span class="tag">turn watcher</span><span class="tag">signal watcher</span><span class="tag">merge watcher</span><span class="tag">synth watcher</span></div>
+      <div class="arrow">↓</div>
+      <div class="step hot">one job per event: <b>3,677 title jobs, 111 digest jobs</b> (each over a session's <i>whole</i> history), signal jobs, notices, synthesis</div>
+      <div class="arrow">↓</div>
+      <div class="split">
+        <div class="step hot"><b>digests</b> rewritten, including discarded ones (zombies)</div>
+        <div class="step hot"><b>wakes</b> for a 9-day-old crash; stale mailbox flushed into the leader</div>
+        <div class="step"><b>notices</b> sent to a later run of the session</div>
+        <div class="step"><b>proposals</b> re-synthesized from old turns</div>
+      </div>
+    </div>
+    <p class="note">Nothing could tell a replay from a first time: digest rows had no source anchors, and discard and recovery were ignored.</p>
+  </div>
+  <div class="card new">
+    <h3>branch: level-triggered, owed once</h3>
+    <div class="flow">
+      <div class="split">
+        <div class="step key"><b>live</b>: subscribe from the log's <b>head</b>; an event schedules a check of the keys it concerns (after a debounce)</div>
+        <div class="step key"><b>boot / reconnect</b>: subscribe first, then <b>sweep</b> every marker (4 at a time)</div>
+      </div>
+      <div class="arrow">↓</div>
+      <div class="step">one <b>Engine</b>, one reconcile at a time per (reaction, key)</div>
+      <div class="arrow">↓</div>
+      <div class="step key"><b>marker check</b>: read the events of this reaction past this reader's marker. None → done (three small reads)</div>
+      <div class="arrow">↓</div>
+      <div class="step key"><b>still-true check</b>: has the crashed session started since? the permission been answered? the task's status changed back?</div>
+      <div class="arrow">↓</div>
+      <div class="split">
+        <div class="step key"><b>owed</b> → create the effect and move the marker <b>in one step</b> (a digest row and its marker are one transaction)</div>
+        <div class="step"><b>not owed</b>, or a permanent failure → <b>consume</b>: move the marker, deliver nothing</div>
+      </div>
+      <div class="arrow">↓</div>
+      <div class="step">temporary failure → marker stays, retry 30 s doubling to 10 min (or the 429's wait); budget spent → consume, logged <code>RETRY BUDGET SPENT</code></div>
+    </div>
+    <p class="note">A scan test fails any Router subscription to the log that starts at a literal 0 or isn't a listed follower. Migration 0039 seeds every existing reader's marker at the head, so nothing in history is owed after the upgrade.</p>
+  </div>
+</div>
+
+<h2>Cost 1: work done by one Router start</h2>
+<p>What a single Router start did on <code>main</code>, against the same copy of the live database. On the branch every one of these is <b>0</b>. Log scale: each gridline is ten times the one before, so a bar one gridline longer is ten times as much.</p>
+<div class="card"><svg id="work" role="img" aria-label="Work done per Router start on main; the branch does none"></svg>
+  <details><summary>Table</summary><table id="work-t"></table></details></div>
+
+<h2>Cost 2: Data Service load and time until quiet</h2>
+<p>The two measures that are not zero on the branch: the boot sweep still reads each reader's marker and owed events. Two panels, each on its own log scale (different units); the dot is the measured value (for boot time, the middle of the measured range) and the wide translucent bar shows the range across runs.</p>
+<div class="legend"><span><span class="sw" style="background:var(--before)"></span>main</span><span><span class="sw" style="background:var(--after)"></span>branch</span></div>
+<div class="panels">
+  <div class="card"><h3>Data Service requests per start</h3><svg id="reqs" role="img" aria-label="Data Service requests per start, main vs branch"></svg></div>
+  <div class="card"><h3>Boot until the Router is quiet</h3><svg id="quiet" role="img" aria-label="Time from boot until quiet, main vs branch"></svg></div>
+</div>
+<details><summary>Table</summary><table id="cost-t"></table></details>
+<p class="note">Migration 0039 (create the marker table, add digest source anchors, seed a marker per link and session) took 1.3 ms on the copy of the live database.</p>
+
+<h2>What each reaction now checks</h2>
+<div class="card">
+<table class="text">
+  <tr><th>Reaction (marker key)</th><th>Owed when, past the marker…</th><th>Otherwise</th></tr>
+  <tr><td>Digest (link)</td><td>the watched session's turns ended; at most the 20 most recent go into one digest. Links on the same turns share one Fast Model call.</td><td>a monitor's own forced turns, links that don't read, <code>manual_only</code>, or the feature flag off: consumed silently</td></tr>
+  <tr><td>Signal: crash (link)</td><td>the session crashed <b>and hasn't started since</b> (no <code>agent_starting</code> after it)</td><td>consumed: it recovered</td></tr>
+  <tr><td>Signal: permission (link)</td><td>a permission request with <b>no answer</b> for its <code>request_id</code> and no session start since</td><td>consumed: answered, or the run that asked is gone</td></tr>
+  <tr><td>Signal: task (link)</td><td>a task went done / blocked / won't do / needs review and <b>still exists with that status</b> (the latest one per task)</td><td>consumed: it moved on</td></tr>
+  <tr><td>Folder notice (session)</td><td>a merge landed while the session waited it out, the session is <b>live and hasn't restarted since</b></td><td>consumed: the run it was for is gone</td></tr>
+  <tr><td>Synthesis (session)</td><td>substantive turns ended, and a Fast Model endpoint is configured</td><td>no endpoint: consumed, so adding one later doesn't synthesize the backlog</td></tr>
+</table>
+<p class="note">All owed signals for one link go out as one notice, so a reconcile wakes a leader at most once.</p>
+</div>
+
+<h2>Failure policy</h2>
+<div class="card">
+<table class="text">
+  <tr><th>Kind</th><th>Examples</th><th>What happens</th></tr>
+  <tr><td>Permanent</td><td>no Fast Model configured; unusable output; a Fast Model 4xx other than 408 and 429 (a 401 bad key, a 400 prompt too long)</td><td>the owed events are consumed: marker moves, nothing delivered, never tried again</td></tr>
+  <tr><td>Temporary</td><td>408 (timeout) and 429 (rate limit); a network error; a 5xx; a Data Service error; any provider-mode (<code>claude -p</code>) failure other than a typed rate limit</td><td>marker stays; retried after the 429's wait, else 30 s doubling to 10 min; a new live event also retries early</td></tr>
+  <tr><td>Retry budget</td><td>a key with <b>at least 6</b> temporary failures in a row <b>and at least 15 minutes</b> since the first</td><td>the next temporary failure consumes the owed events, logged as <code>RETRY BUDGET SPENT</code> with the count, first-failure time and last error. Any success resets it, and so does a Router restart (the count lives in memory)</td></tr>
+</table>
+</div>
+
+<div class="tip" id="tip"></div>
+
+<script>
+const work = [
+  // label, main, branch
+  ['Events appended', 11370, 0],
+  ['Session title jobs', 3677, 0],
+  ['Digest jobs', 111, 0],
+  ['Fast Model digest calls', 15, 0],
+  ['New digest rows (zombies)', 15, 0],
+  ['Leader wakes (an LLM turn each)', 1, 0],
+];
+const fmt = v => v.toLocaleString('en-US');
+const fmtMs = v => v >= 1000 ? (v / 1000).toFixed(1) + ' s' : Math.round(v) + ' ms';
+const css = n => getComputedStyle(document.querySelector('.viz-root')).getPropertyValue(n).trim();
+const tip = document.getElementById('tip');
+function showTip(e, rows) { tip.replaceChildren(); rows.forEach(([cls, text]) => { const d = document.createElement('div'); d.className = cls; d.textContent = text; tip.appendChild(d); });
+  tip.style.display = 'block'; const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8);
+  tip.style.left = x + 'px'; tip.style.top = (e.clientY + 14) + 'px'; }
+function hideTip() { tip.style.display = 'none'; }
+const NS = 'http://www.w3.org/2000/svg';
+function el(tag, attrs, parent, text) { const n = document.createElementNS(NS, tag);
+  for (const k in attrs) n.setAttribute(k, attrs[k]); if (text != null) n.textContent = text; parent && parent.appendChild(n); return n; }
+function table(id, head, body) { const t = document.getElementById(id); t.replaceChildren();
+  const tr = document.createElement('tr'); head.forEach(h => { const th = document.createElement('th'); th.textContent = h; tr.appendChild(th); }); t.appendChild(tr);
+  body.forEach(r => { const row = document.createElement('tr'); r.forEach(c => { const td = document.createElement('td'); td.textContent = c; row.appendChild(td); }); t.appendChild(row); }); }
+
+function workChart() {
+  const svg = document.getElementById('work'); svg.innerHTML = '';
+  const LABEL_W = 240, W = 900, ROW = 32, TOP = 8, BOTTOM = 28, RIGHT = 130;
+  const H = TOP + work.length * ROW + BOTTOM; svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('width', '100%');
+  const lo = Math.log10(0.5), hi = Math.log10(20000);
+  const x = v => LABEL_W + ((Math.log10(v) - lo) / (hi - lo)) * (W - LABEL_W - RIGHT);
+  [1, 10, 100, 1000, 10000].forEach(t => { el('line', { x1: x(t), x2: x(t), y1: TOP, y2: H - BOTTOM, stroke: css('--grid') }, svg);
+    el('text', { x: x(t), y: H - 8, 'text-anchor': 'middle', 'font-size': 12, fill: css('--text-muted') }, svg, fmt(t)); });
+  el('text', { x: W - 8, y: H - 8, 'text-anchor': 'end', 'font-size': 12, fill: css('--text-muted') }, svg, 'branch');
+  work.forEach((r, i) => { const y = TOP + i * ROW, bh = 14, by = y + (ROW - bh) / 2;
+    el('text', { x: LABEL_W - 10, y: y + ROW / 2 + 4, 'text-anchor': 'end', 'font-size': 13, fill: css('--text-secondary') }, svg, r[0]);
+    const w = Math.max(6, x(r[1]) - x(0.5));
+    el('path', { d: `M${x(0.5)},${by} h${w - 4} a4,4 0 0 1 4,4 v${bh - 8} a4,4 0 0 1 -4,4 h${-(w - 4)} z`, fill: css('--bar') }, svg);
+    el('text', { x: x(0.5) + w + 6, y: by + bh - 3, 'font-size': 12, fill: css('--text-secondary') }, svg, fmt(r[1]));
+    el('text', { x: W - 8, y: by + bh - 3, 'text-anchor': 'end', 'font-size': 13, 'font-weight': 600, fill: css('--text-primary') }, svg, '0');
+    const hit = el('rect', { x: 0, y, width: W, height: ROW, fill: 'transparent', tabindex: 0 }, svg);
+    const t = e => showTip(e, [['t', r[0]], ['r', 'main: ' + fmt(r[1]) + ' per start'], ['r', 'branch: 0']]);
+    hit.addEventListener('mousemove', t); hit.addEventListener('mouseleave', hideTip); });
+  el('line', { x1: x(0.5), x2: x(0.5), y1: TOP, y2: H - BOTTOM, stroke: css('--axis') }, svg);
+  table('work-t', ['Per Router start', 'main', 'branch'], work.map(r => [r[0], fmt(r[1]), '0']));
+}
+
+// label, value, [lo, hi] range or null, formatter
+function panel(id, rows, ticks, format) {
+  const svg = document.getElementById(id); svg.innerHTML = '';
+  const LABEL_W = 70, W = 420, ROW = 40, TOP = 8, BOTTOM = 28, RIGHT = 70;
+  const H = TOP + rows.length * ROW + BOTTOM; svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('width', '100%');
+  const lo = Math.log10(ticks[0]), hi = Math.log10(ticks[ticks.length - 1]);
+  const x = v => LABEL_W + ((Math.log10(v) - lo) / (hi - lo)) * (W - LABEL_W - RIGHT);
+  ticks.forEach(t => { el('line', { x1: x(t), x2: x(t), y1: TOP, y2: H - BOTTOM, stroke: css('--grid') }, svg);
+    el('text', { x: x(t), y: H - 8, 'text-anchor': 'middle', 'font-size': 12, fill: css('--text-muted') }, svg, format(t)); });
+  rows.forEach((r, i) => { const y = TOP + i * ROW + ROW / 2, color = css(i === 0 ? '--before' : '--after');
+    el('text', { x: LABEL_W - 10, y: y + 4, 'text-anchor': 'end', 'font-size': 13, fill: css('--text-secondary') }, svg, r[0]);
+    if (r[2]) el('line', { x1: x(r[2][0]), x2: x(r[2][1]), y1: y, y2: y, stroke: color, 'stroke-width': 8, 'stroke-linecap': 'round', opacity: 0.45 }, svg);
+    el('circle', { cx: x(r[1]), cy: y, r: 5, fill: color, stroke: css('--surface-1'), 'stroke-width': 2 }, svg);
+    const label = r[3] || (r[2] ? format(r[2][0]) + '–' + format(r[2][1]) : format(r[1]));
+    el('text', { x: x(r[2] ? r[2][1] : r[1]) + 10, y: y + 4, 'font-size': 12, fill: css('--text-secondary') }, svg, label);
+    const hit = el('rect', { x: 0, y: y - ROW / 2, width: W, height: ROW, fill: 'transparent', tabindex: 0 }, svg);
+    hit.addEventListener('mousemove', e => showTip(e, [['t', label], ['r', r[0]]])); hit.addEventListener('mouseleave', hideTip); });
+}
+
+function draw() {
+  workChart();
+  panel('reqs', [['main', 18686, null, '18,686'], ['branch', 472, null, '472']], [100, 1000, 10000, 100000], v => v >= 1000 ? fmt(v / 1000) + 'k' : fmt(v));
+  // Boot until quiet: the dot is the range's midpoint, the bar its spread.
+  panel('quiet', [['main', 3250, [3100, 3400], '3.1–3.4 s'], ['branch', 27, [21, 33], '21–33 ms']], [10, 100, 1000, 10000], fmtMs);
+  table('cost-t', ['Per Router start', 'main', 'branch'], [
+    ['Data Service requests', fmt(18686), fmt(472)],
+    ['Boot until quiet', '3.1–3.4 s', '21–33 ms'],
+    ['Migration 0039 on the live-DB copy (once)', '—', '1.3 ms'],
+  ]);
+}
+draw();
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
+</script>
+</div>
+</body>
+</html>
