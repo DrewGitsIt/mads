@@ -80,8 +80,8 @@ export function DeviceTable({ rows, host, openId, onToggle, onLevel, onCeilings,
             const open = openId === row.id;
             const toggle = () => onToggle(open ? null : row.id);
             const lets = letsCell(row, host, now);
-            const version = versionNote(row, host);
             const offer = updateOffer(row.mads_version, behind);
+            const version = versionNote(row, host, offer);
             const update = updateBadge(offer, row.name);
             const status = statusCell(row, host, now);
             const why = showSessionsWhy(row, host);

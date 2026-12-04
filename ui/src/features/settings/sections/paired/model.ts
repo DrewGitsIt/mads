@@ -586,11 +586,16 @@ export interface VersionNote {
  * (decision 5). A custom build (uncommitted changes, decision 7) is shown,
  * never compared, never warned about. This device's own custom build isn't
  * repeated on every row; the bar at the top says it.
+ *
+ * A row with an update waiting (`offer`) shows only "Update available": the
+ * update is the way to make the versions match, so "Different mads" on top of
+ * it is the same news twice. Without an update to offer, "Different mads" stays.
  */
-export function versionNote(row: DeviceRow, host: string): VersionNote | null {
+export function versionNote(row: DeviceRow, host: string, offer: UpdateOffer | null = null): VersionNote | null {
   const v = row.mads_version;
   switch (row.version_compare) {
     case "different":
+      if (offer) return null;
       return {
         text: "Different mads",
         tone: "warn",
@@ -682,7 +687,7 @@ function checkedAt(offer: UpdateOffer): string {
   return when ? ` Last checked ${when}.` : "";
 }
 
-/** The badge beside a row's version tag; additional to "Different mads", never instead. */
+/** The badge beside a row's name. It stands in for "Different mads" (versionNote) when both would show. */
 export function updateBadge(offer: UpdateOffer | null, deviceName: string): UpdateBadge | null {
   if (!offer) return null;
   return {

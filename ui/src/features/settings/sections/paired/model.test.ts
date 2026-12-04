@@ -273,9 +273,13 @@ describe("update available (docs/RELEASES-DESIGN.md R5)", () => {
     expect([updateBadge(null, "x"), selfUpdateNote(null, "y")]).toEqual([null, null]);
   });
 
-  it("stays beside the different-mads warning, never replacing it", () => {
+  it("replaces the different-mads warning when both would show", () => {
     const r = row({ ...MAC, mads_version: "v0.1.0", version_compare: "different" });
+    const offer = updateOffer(r.mads_version, behind);
+    expect(versionNote(r, "computer", offer)).toBeNull();
+    expect(updateBadge(offer, r.name)).toMatchObject({ text: "Update available" });
+    // No update to offer (already the newest, or nothing known): the warning stays.
+    expect(versionNote(r, "computer", null)).toMatchObject({ text: "Different mads" });
     expect(versionNote(r, "computer")).toMatchObject({ text: "Different mads" });
-    expect(updateBadge(updateOffer(r.mads_version, behind), r.name)).toMatchObject({ text: "Update available" });
   });
 });
