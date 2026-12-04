@@ -1,6 +1,6 @@
 #!/bin/sh
 # mac-credentials-check.sh checks the macOS signing and notarization secrets
-# one at a time, then together, before a release builds anything with them
+# one at a time before a release builds anything with them
 # (docs/RELEASES-DESIGN.md, R2c). It runs on a macOS runner in the release
 # workflow's mac-credentials job and reports every check, then fails if any
 # did, so one run says everything that is wrong.
@@ -125,6 +125,11 @@ if [ "$route" = appleid ] && [ -n "$cert_team" ] && [ "$APPLE_TEAM_ID" != "$cert
     route=""
 fi
 
+# Together: the certificate and the notary are proven against each other by
+# the real build's notarization, which prints Apple's log when it refuses.
+# A test submission here cost 1-20+ minutes on every release (Drew,
+# 2026-12-04), so set MADS_CREDCHECK_NOTARIZE=1 only to debug the pairing.
+if [ "${MADS_CREDCHECK_NOTARIZE:-}" = 1 ]; then
 say "4. Together: notarize the test binary signed in step 2"
 if [ "$signed" -ne 1 ] || [ -z "$route" ]; then
     skip "needs steps 1-3 to pass"
@@ -138,6 +143,8 @@ else
         sid="$(printf '%s\n' "$out" | sed -n 's/^ *id: \([0-9a-f-]*\)$/\1/p' | head -n 1)"
         [ -z "$sid" ] || xcrun notarytool log "$sid" "$@" 2>&1 | head -n 40
     fi
+fi
+
 fi
 
 if [ "$failed" -ne 0 ]; then

@@ -95,22 +95,25 @@ else
 fi
 for f in "$STAGE"/bin/*; do codesign --verify --strict "$f" || die "$f does not verify after signing"; done
 
-notarize_zip() { # NOTARIZE_FILE: submit it and insist on Accepted
+notary() { # notary <notarytool subcommand and args>: with the credentials appended
     case "$NOTARY" in
-        api) set -- --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" ;;
-        *) set -- --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID" ;;
+        api) set -- "$@" --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" ;;
+        *) set -- "$@" --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID" ;;
     esac
-    res="$(xcrun notarytool submit "$NOTARIZE_FILE" "$@" --wait 2>&1)" || { printf '%s\n' "$res" >&2; die "notarytool failed"; }
-    printf '%s\n' "$res" >&2
-    printf '%s\n' "$res" | grep -q 'status: Accepted' || die "notarization of $NOTARIZE_FILE was not accepted"
+    xcrun notarytool "$@"
 }
+BIN_SUBMISSION=""
 if [ -n "$NOTARY" ]; then
     # A bare Mach-O can't be stapled; Gatekeeper finds its ticket online.
-    log "notarizing bin/*"
+    # Submitted now and collected after the app is built, so Apple works on
+    # it while electron-builder packages, signs and notarizes the app.
+    log "submitting bin/* for notarization (collected after the app)"
     NZ="$(mktemp -d)"
     ditto -c -k --keepParent "$STAGE/bin" "$NZ/bin.zip"
-    NOTARIZE_FILE="$NZ/bin.zip"
-    notarize_zip
+    res="$(notary submit "$NZ/bin.zip" --output-format json 2>&1)" || { printf '%s\n' "$res" >&2; die "notarytool submit failed"; }
+    BIN_SUBMISSION="$(printf '%s' "$res" | sed -n 's/.*"id" *: *"\([0-9a-f-]*\)".*/\1/p' | head -n 1)"
+    [ -n "$BIN_SUBMISSION" ] || { printf '%s\n' "$res" >&2; die "notarytool gave no submission id"; }
+    log "bin/* submission $BIN_SUBMISSION"
     rm -rf "$NZ"
 fi
 
@@ -164,6 +167,16 @@ if [ -n "$NOTARY" ]; then
     spctl -a -vv -t exec "$app" || die "Gatekeeper rejects the app"
 else
     log "SKIPPED: stapler and spctl checks (no notarization)"
+fi
+
+if [ -n "$BIN_SUBMISSION" ]; then
+    log "waiting for bin/* notarization ($BIN_SUBMISSION)"
+    res="$(notary wait "$BIN_SUBMISSION" --timeout 45m 2>&1)" || true
+    printf '%s\n' "$res" >&2
+    if ! printf '%s\n' "$res" | grep -q 'status: Accepted'; then
+        notary log "$BIN_SUBMISSION" >&2 || true
+        die "notarization of bin/* was not accepted"
+    fi
 fi
 
 for ext in dmg zip; do
