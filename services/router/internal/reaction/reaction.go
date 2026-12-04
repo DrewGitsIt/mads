@@ -479,13 +479,13 @@ func (e *Engine) fire(r Reactor, key string) {
 		e.mu.Unlock()
 		if spent {
 			if err := consumeOwed(ctx, e.data, r.Name(), key, through); err != nil {
-				log.Printf("reactions: %s %s: retry budget spent (%d temporary failures since %s) "+
-					"but the owed events couldn't be consumed: %v; still retrying", r.Name(), key, failures,
+				log.Printf("reactions: %s %s: retry budget spent (%d temporary failures in a row since %s) "+
+					"but the owed events couldn't be consumed: %v; still retrying", r.Name(), key, failures+1,
 					first.Format(time.RFC3339), err)
 			} else {
-				log.Printf("reactions: %s %s: RETRY BUDGET SPENT: %d temporary failures since %s; "+
+				log.Printf("reactions: %s %s: RETRY BUDGET SPENT: %d temporary failures in a row since %s; "+
 					"owed events through seq %d CONSUMED, nothing delivered; last error: %v",
-					r.Name(), key, failures, first.Format(time.RFC3339), through, retry.Err)
+					r.Name(), key, failures+1, first.Format(time.RFC3339), through, retry.Err)
 				out = Consumed{Through: through, Moved: true}
 			}
 		}

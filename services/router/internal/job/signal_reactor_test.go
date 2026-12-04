@@ -8,6 +8,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -251,6 +252,105 @@ func TestSignalPushFailedRetries(t *testing.T) {
 	reaction.ReconcileOnce(ctx, data, job.NewSignalReactor(runner), link.ID)
 	if c, _ := data.DeferredLinkCounts(ctx); c[leader.ID] != 1 {
 		t.Fatalf("after the retry, held for the leader = %v, want 1", c)
+	}
+}
+
+// handTimers is a clock and timers for an Engine, moved and fired by hand.
+type handTimers struct {
+	mu    sync.Mutex
+	t     time.Time
+	funcs []func()
+}
+
+func (h *handTimers) now() time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.t
+}
+
+func (h *handTimers) afterFunc(_ time.Duration, f func()) reaction.Timer {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.funcs = append(h.funcs, f)
+	return handTimer{}
+}
+
+func (h *handTimers) count() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.funcs)
+}
+
+// fireAt moves the clock to t and fires the latest timer.
+func (h *handTimers) fireAt(t time.Time) {
+	h.mu.Lock()
+	h.t = t
+	f := h.funcs[len(h.funcs)-1]
+	h.mu.Unlock()
+	f()
+}
+
+type handTimer struct{}
+
+func (handTimer) Stop() bool { return true }
+
+// The retry budget covers signals too: a crash notice that can be neither
+// delivered nor held (pushFailed) stays owed through six failures, and the
+// next one, 15 minutes on, consumes it with nothing delivered.
+func TestSignalPushFailedSpendsTheRetryBudget(t *testing.T) {
+	base := datatest.Start(t)
+	target, _ := url.Parse(base)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	flaky := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/digests") {
+			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(flaky.Close)
+	data := dataclient.New(base, "router")
+	enableLinkedSessions(t, data)
+	watched := mustCreateSession(t, data, contracts.Session{Name: "watched"})
+	leader := mustCreateSession(t, data, contracts.Session{Name: "leader"})
+	link := mustCreateLink(t, data, contracts.LinkRequest{
+		GrantingSessionID: leader.ID, SubjectSessionID: watched.ID,
+		Grants: []contracts.Grant{contracts.GrantRead}, Cadence: contracts.CadenceOnSignal,
+	})
+	runner := job.New(dataclient.New(flaky.URL, "router"), fastmodel.NewWithBackend(&countingBackend{}, fastmodel.Config{}), registryclient.New(""))
+	runner.SetResolver(stubResolver{}) // asleep, and no waker: the wake fails
+	before := reactorMarker(t, data, contracts.ReactorSignal, link.ID)
+	crash := raiseSignal(t, data, watched.ID, job.Signal{Kind: job.SignalCrash, Reason: "exit status 2"})
+
+	t0 := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	clock := &handTimers{t: t0}
+	e := reaction.New(data, job.NewSignalReactor(runner))
+	e.SetClock(clock.now, clock.afterFunc)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); e.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	// The boot sweep is the first failure; its retry timer is the next.
+	deadline := time.Now().Add(10 * time.Second)
+	for clock.count() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the boot sweep armed no retry")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for i := 1; i < 6; i++ {
+		clock.fireAt(t0.Add(time.Duration(i) * 3 * time.Minute)) // failures 2..6, to 15m
+		if got := reactorMarker(t, data, contracts.ReactorSignal, link.ID); got != before {
+			t.Fatalf("failure %d moved the marker to %d", i+1, got)
+		}
+	}
+	clock.fireAt(t0.Add(18 * time.Minute))
+	if got := reactorMarker(t, data, contracts.ReactorSignal, link.ID); got != crash.Seq {
+		t.Fatalf("after the seventh failure the marker is %d, want %d (the crash)", got, crash.Seq)
+	}
+	if c, _ := data.DeferredLinkCounts(context.Background()); c[leader.ID] != 0 {
+		t.Fatalf("held for the leader = %v, want nothing delivered", c)
 	}
 }
 
