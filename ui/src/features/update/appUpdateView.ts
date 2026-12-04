@@ -55,6 +55,8 @@ export type AppUpdateState =
   /** Installed on disk; the running app is the old one. */
   | { kind: "relaunch"; version: string }
   | { kind: "relaunching" }
+  /** Installed on disk by the Update Service for an app that can't relaunch itself: the person quits and reopens it. */
+  | { kind: "reopen"; version: string }
   | { kind: "failed"; version: string; message: string; releaseUrl: string }
   /** A shell that can't update itself (no bridge): the way out is the release page. `needed` when the services can't work without it. */
   | { kind: "legacy"; needed: boolean; releaseUrl: string }
@@ -70,7 +72,13 @@ export function installMode(kind: string): InstallMode {
 }
 
 export function deriveAppUpdate(i: AppUpdateInput): AppUpdateState {
-  const { app, shell, local } = i;
+  const { app, local } = i;
+  // An app from before the bridge that `mads up` found the file of: the
+  // Update Service installs for it (status.app.installer), on a click.
+  const viaServices = !i.shell && Boolean(i.legacyShell) && app?.installer === "services";
+  const shell: AppInfo | null | undefined = viaServices
+    ? { kind: (app?.kind as AppInfo["kind"]) || "appimage", version: app?.current_version ?? "", shellApi: app?.shell_api || LEGACY_SHELL_API, canInstall: true }
+    : i.shell;
   if (!shell && i.legacyShell) {
     // A shell from before the bridge reported its API still implements the
     // original contract (API 1): it is "too old" only for services that need
@@ -84,9 +92,9 @@ export function deriveAppUpdate(i: AppUpdateInput): AppUpdateState {
   const version = app?.staged_version || app?.target_version || "";
   const releaseUrl = app?.release_url || RELEASES_URL;
   const platform = shell.kind;
-  const mode = installMode(shell.kind);
+  const mode = viaServices ? "button" : installMode(shell.kind);
 
-  if (app?.action === "relaunch") return { kind: "relaunch", version };
+  if (app?.action === "relaunch") return viaServices ? { kind: "reopen", version } : { kind: "relaunch", version };
   if (local.installing) return { kind: "installing", version };
 
   const needsNewer = Boolean(app?.needs_newer_app) || (i.requiredShellApi > 0 && i.requiredShellApi > shell.shellApi);
@@ -140,7 +148,12 @@ export function describeAppUpdate(state: AppUpdateState): AppUpdateView | null {
       return {
         tone: "warn",
         title: `mads app ${showVersion(state.version)} is ready to install`,
-        description: state.platform === "deb" ? "Installing asks for your administrator password." : "Installing may ask for your administrator password.",
+        description:
+          state.platform === "appimage"
+            ? "This app can't update itself, so mads replaces its file. Quit and reopen mads afterwards."
+            : state.platform === "deb"
+              ? "Installing asks for your administrator password."
+              : "Installing may ask for your administrator password.",
         actions: ["install_app"],
         banner: true,
       };
@@ -165,6 +178,14 @@ export function describeAppUpdate(state: AppUpdateState): AppUpdateView | null {
       };
     case "relaunching":
       return { tone: "info", title: "Restarting mads…", actions: [], banner: true };
+    case "reopen":
+      return {
+        tone: "ok",
+        title: "Quit and reopen mads to finish updating the app",
+        description: `${state.version ? `${showVersion(state.version)} is installed. ` : ""}This app can't restart itself: close it, then open mads again.`,
+        actions: [],
+        banner: true,
+      };
     case "failed":
       return {
         tone: "bad",

@@ -37,7 +37,11 @@ const (
 // appStatus is /update/status's `app`: null with no shell (a headless or dev
 // run, or one whose shell predates this field).
 type appStatus struct {
-	Kind           string `json:"kind"`
+	Kind string `json:"kind"`
+	// Installer is "services" for a shell from before the update bridge: the
+	// Update Service installs its package (POST /update/app/install), the
+	// shell can't. Empty: the shell installs itself.
+	Installer      string `json:"installer,omitempty"`
 	CurrentVersion string `json:"current_version,omitempty"`
 	// ShellAPI is the running shell's; ShellAPIRequired is the release's
 	// (manifest shell_api). NeedsNewerApp is the first falling short of the second.
@@ -74,7 +78,7 @@ func decideApp(in appInput) *appStatus {
 		return nil
 	}
 	st := &appStatus{
-		Kind: in.Info.Kind, CurrentVersion: in.Info.Version, ShellAPI: in.Info.ShellAPI,
+		Kind: in.Info.Kind, Installer: in.Info.Installer, CurrentVersion: in.Info.Version, ShellAPI: in.Info.ShellAPI,
 		ShellAPIRequired: in.ShellAPIRequired, TargetVersion: in.Target,
 	}
 	st.NeedsNewerApp = in.ShellAPIRequired > 0 && in.Info.ShellAPI > 0 && in.ShellAPIRequired > in.Info.ShellAPI

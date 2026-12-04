@@ -62,6 +62,11 @@ describe("describeUpdateBanner: the app is the second step", () => {
     expect(describeUpdateBanner({ kind: "none" }, { kind: "available", version: "v" })).toBeNull();
   });
   it("the app alone, when it has something to do", () => {
+    // An app the services installed for (no bridge to relaunch with): quit and reopen it.
+    expect(describeUpdateBanner({ kind: "none" }, { kind: "reopen", version: "v0.2.0" })).toMatchObject({
+      title: "Reopen mads to finish updating the app",
+      steps: [{ name: "App", text: "v0.2.0 is installed. Quit and reopen mads to finish.", tone: "warn", actions: [] }],
+    });
     expect(describeUpdateBanner({ kind: "none" }, relaunch)).toMatchObject({ title: "Updating the mads app", tone: "warn", dismissible: true });
     expect(describeUpdateBanner({ kind: "none" }, needed)).toMatchObject({ title: "This version of mads needs a newer app", dismissible: false });
     expect(describeUpdateBanner({ kind: "none" }, { kind: "installing", version: "v" })).toMatchObject({ dismissible: false, tone: "info" });

@@ -2410,6 +2410,12 @@ export type UpdateAppAction = "" | "download" | "install" | "relaunch";
 export interface UpdateAppStatus {
   /** appimage, deb or mac (none never appears). */
   kind: string;
+  /**
+   * "services" for an app from before the update bridge (rc.3 and earlier):
+   * it can't install itself, so the Update Service replaces its file
+   * (POST /update/app/install). Absent: the shell installs itself.
+   */
+  installer?: "services";
   current_version?: string;
   /** The running shell's API, and what the release being staged requires. */
   shell_api?: number;

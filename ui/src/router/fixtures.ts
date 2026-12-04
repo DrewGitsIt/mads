@@ -2256,6 +2256,10 @@ export class FakeRouterClient implements RouterClient {
     return structuredClone(fixtureUpdateStatus);
   }
 
+  async installAppUpdate(): Promise<UpdateStatus> {
+    return structuredClone(fixtureUpdateStatus);
+  }
+
   // --- Providers / behaviors / models ---
   async listProviders(): Promise<ProviderInfo[]> {
     return fixtureProviders;

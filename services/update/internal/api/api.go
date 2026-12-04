@@ -129,6 +129,8 @@ type Server struct {
 
 	upd    *updater
 	hashes fileHashes
+
+	appInstall sync.Mutex // one install of the old shell's app file at a time
 }
 
 // appFailure is why the app package for a version could not be staged.
@@ -172,6 +174,7 @@ func (s *Server) Handler(health http.HandlerFunc) *http.ServeMux {
 	mux.HandleFunc("POST /update/stage", s.handleUpdateStage)
 	mux.HandleFunc("POST /update/apply", s.handleUpdateApply)
 	mux.HandleFunc("DELETE /update/apply", s.handleUpdateCancel)
+	mux.HandleFunc("POST /update/app/install", s.handleAppInstall)
 	return mux
 }
 

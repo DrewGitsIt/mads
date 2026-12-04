@@ -143,3 +143,18 @@ func TestAppEnvRoundTrip(t *testing.T) {
 		t.Error("none counts as an app")
 	}
 }
+
+func TestAppInstallerSurvivesTheEnvironment(t *testing.T) {
+	a := &AppInfo{Kind: AppAppImage, Version: "0.1.0-rc.2", ShellAPI: 1, Path: "/x/mads.AppImage", Installer: InstallerServices}
+	env := map[string]string{}
+	for _, e := range AppEnv(a) {
+		k, v, _ := strings.Cut(e, "=")
+		env[k] = v
+		if !IsAppEnv(e) {
+			t.Errorf("%s is not recognised as the shell's", k)
+		}
+	}
+	if got := AppFromEnv(func(k string) string { return env[k] }); got == nil || *got != *a {
+		t.Errorf("round trip = %+v, want %+v", got, a)
+	}
+}

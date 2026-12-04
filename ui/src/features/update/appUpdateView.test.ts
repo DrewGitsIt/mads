@@ -87,6 +87,24 @@ describe("deriveAppUpdate", () => {
     // A browser tab (not a shell at all) hears nothing.
     expect(deriveAppUpdate({ app: null, shell: null, requiredShellApi: 2, local: NO_LOCAL, appRelease: { url: "u" } })).toEqual({ kind: "none" });
   });
+  it("a shell with no bridge whose app file the services found: they install it on a click, then the person reopens", () => {
+    const app = (action: UpdateAppStatus["action"], extra: Partial<UpdateAppStatus> = {}): UpdateAppStatus => ({
+      kind: "appimage", installer: "services", current_version: "0.1.0-rc.2", shell_api: 1, target_version: "v0.2.0", staged_version: "v0.2.0", action, ...extra,
+    });
+    const d = (a: UpdateAppStatus | null, o: { required?: number; installing?: boolean } = {}) =>
+      deriveAppUpdate({ app: a, shell: null, requiredShellApi: o.required ?? 1, local: { ...NO_LOCAL, installing: Boolean(o.installing) }, legacyShell: true, appRelease: { url: "u" } });
+    expect(d(app("download"))).toEqual({ kind: "available", version: "v0.2.0" });
+    // Never "install automatically": that is the bridge's, and there is none.
+    expect(d(app("install"))).toEqual({ kind: "ready", version: "v0.2.0", mode: "button", platform: "appimage" });
+    expect(d(app("install"), { installing: true })).toEqual({ kind: "installing", version: "v0.2.0" });
+    expect(d(app("relaunch"))).toEqual({ kind: "reopen", version: "v0.2.0" });
+    // Services that need a newer shell than API 1 offer the install as the way forward.
+    expect(d(app("install"), { required: 2 })).toMatchObject({ kind: "needs_newer", step: "install", mode: "button", platform: "appimage" });
+    // Up to date, or no file found (no installer): nothing, or the old link.
+    expect(d(app("", { target_version: "", staged_version: "" }))).toEqual({ kind: "none" });
+    expect(d({ ...app("install"), installer: undefined })).toEqual({ kind: "legacy", needed: false, releaseUrl: "u" });
+    expect(d(null)).toEqual({ kind: "legacy", needed: false, releaseUrl: "u" });
+  });
   it("installMode", () => {
     expect([installMode("appimage"), installMode("deb"), installMode("mac")]).toEqual(["auto", "button", "button"]);
   });
@@ -101,6 +119,8 @@ describe("describeAppUpdate", () => {
     ["ready, mac", { kind: "ready", version: "v0.2.0", mode: "button", platform: "mac" }, { tone: "warn", title: "mads app v0.2.0 is ready to install", description: "Installing may ask for your administrator password.", actions: ["install_app"], banner: true }],
     ["installing", { kind: "installing", version: "v0.2.0" }, { tone: "info", title: "Installing the app update…", actions: [], banner: true }],
     ["relaunch", { kind: "relaunch", version: "v0.2.0" }, { tone: "ok", title: "Restart mads to finish updating the app", description: "v0.2.0 is installed.", actions: ["relaunch"], banner: true }],
+    ["ready, appimage installed by the services", { kind: "ready", version: "v0.2.0", mode: "button", platform: "appimage" }, { tone: "warn", title: "mads app v0.2.0 is ready to install", description: "This app can't update itself, so mads replaces its file. Quit and reopen mads afterwards.", actions: ["install_app"], banner: true }],
+    ["reopen", { kind: "reopen", version: "v0.2.0" }, { tone: "ok", title: "Quit and reopen mads to finish updating the app", description: "v0.2.0 is installed. This app can't restart itself: close it, then open mads again.", actions: [], banner: true }],
     ["relaunching", { kind: "relaunching" }, { tone: "info", title: "Restarting mads…", actions: [], banner: true }],
     ["failed", { kind: "failed", version: "v0.2.0", message: "cancelled", releaseUrl: "u" }, { tone: "bad", title: "The app update v0.2.0 didn't install", description: "cancelled", actions: ["release_page"], banner: true, releaseUrl: "u" }],
     ["needs newer, install (deb)", { kind: "needs_newer", step: "install", version: "v0.2.0", mode: "button", platform: "deb", releaseUrl: "u" }, { tone: "warn", title: "This version of mads needs a newer app", description: "Install the app update to continue.", actions: ["install_app"], banner: true }],

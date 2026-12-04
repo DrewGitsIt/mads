@@ -241,6 +241,7 @@ func NewMux(opts Options) *http.ServeMux {
 	mux.HandleFunc("POST /update/stage", s.handleUpdateProxy)
 	mux.HandleFunc("POST /update/apply", s.handleUpdateProxy)
 	mux.HandleFunc("DELETE /update/apply", s.handleUpdateProxy)
+	mux.HandleFunc("POST /update/app/install", s.handleUpdateProxy)
 	mux.HandleFunc("POST /update/remote", s.handleStartRemoteUpdate)
 	mux.HandleFunc("GET /update/remote/{id}", s.handleGetRemoteUpdate)
 	mux.HandleFunc("DELETE /update/remote/{id}", s.handleCancelRemoteUpdate)

@@ -62,6 +62,7 @@ func newAppEnvAt(t *testing.T, current string, rel *updatetest.Release, app *upc
 
 type appJSON struct {
 	Kind          string `json:"kind"`
+	Installer     string `json:"installer"`
 	StagedVersion string `json:"staged_version"`
 	StagedPath    string `json:"staged_path"`
 	Action        string `json:"action"`

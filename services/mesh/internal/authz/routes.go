@@ -284,12 +284,13 @@ var Routes = map[string]Class{
 	// remote-update routes below: an admin device asks for one request,
 	// "stage this version, then switch when idle", which the Router's
 	// runner binds to that device (docs/RELEASES-DESIGN.md decision 25).
-	"POST /update/check":   Deny,
-	"GET /update/status":   Deny,
-	"GET /update/behind":   Deny,
-	"POST /update/stage":   Deny,
-	"POST /update/apply":   Deny,
-	"DELETE /update/apply": Deny,
+	"POST /update/check":       Deny,
+	"GET /update/status":       Deny,
+	"GET /update/behind":       Deny,
+	"POST /update/stage":       Deny,
+	"POST /update/apply":       Deny,
+	"POST /update/app/install": Deny,
+	"DELETE /update/apply":     Deny,
 	// Admin, not control: it replaces the software this host runs.
 	"POST /update/remote":        Admin,
 	"GET /update/remote/{id}":    Admin,

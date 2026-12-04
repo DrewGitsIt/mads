@@ -13,3 +13,7 @@ package shellapi
 
 // Required is the lowest shell API these services work with.
 const Required = 1
+
+// Legacy is the shell API of an app from before the shell reported one
+// (v0.1.0-rc.3 and earlier): the original contract.
+const Legacy = 1

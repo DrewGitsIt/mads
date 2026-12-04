@@ -404,6 +404,8 @@ export interface RouterClient {
   applyUpdate(mode: UpdateMode): Promise<UpdateStatus>;
   /** Withdraws a pending switch ("Later"). */
   cancelUpdate(): Promise<UpdateStatus>;
+  /** Has the Update Service replace the app file of a shell that can't update itself (status.app.installer === "services"). */
+  installAppUpdate(): Promise<UpdateStatus>;
 
   // --- Providers / behaviors / models ---
   listProviders(): Promise<ProviderInfo[]>;
@@ -1529,6 +1531,10 @@ export class FetchRouterClient implements RouterClient {
 
   async cancelUpdate(): Promise<UpdateStatus> {
     return routerDelete(this.baseUrl, "/update/apply");
+  }
+
+  async installAppUpdate(): Promise<UpdateStatus> {
+    return routerPost(this.baseUrl, "/update/app/install");
   }
 
   // --- Providers / behaviors / models ---

@@ -87,6 +87,8 @@ function appStep(app: AppUpdateState, servicesInPlay: boolean): UpdateStep | nul
       return step(`${app.version ? `${showVersion(app.version)} is installed. ` : ""}Relaunch to finish.`, "warn");
     case "relaunching":
       return step("Relaunching…", "info");
+    case "reopen":
+      return step(`${app.version ? `${showVersion(app.version)} is installed. ` : ""}Quit and reopen mads to finish.`, "warn");
     case "failed":
       return step(`Didn't install: ${app.message}`, "bad");
     case "legacy":
@@ -127,6 +129,7 @@ function title(state: UpdateBannerState, app: AppUpdateState, tone: Tone): strin
   if (state.kind === "none") {
     // The app alone: a services update isn't part of the story.
     if (app.kind === "needs_newer" || (app.kind === "legacy" && app.needed)) return "This version of mads needs a newer app";
+    if (app.kind === "reopen") return "Reopen mads to finish updating the app";
     return "Updating the mads app";
   }
   const v = "version" in state && state.version ? ` to ${showVersion(state.version)}` : "";
