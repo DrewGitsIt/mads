@@ -160,3 +160,34 @@ func TestBehindListsOnlyOlderCleanReleases(t *testing.T) {
 		}
 	}
 }
+
+// newest_newer is what the Settings dot reads from the saved check alone: a
+// release build behind the newest known, never a dev build, never the newest.
+func TestStatusNewestNewer(t *testing.T) {
+	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
+	for _, tc := range []struct {
+		version string
+		want    bool
+	}{
+		{"v1.0.0", true},
+		{"v1.1.0", false},
+		{"v1.2.0", false},
+		{"dev", false},
+		{"v1.0.0-3-gabc-dirty", false},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			e := newReleaseEnv(t, tc.version, rel)
+			e.check(t)
+			resp, err := http.Get(e.url + "/update/status") //nolint:noctx // local httptest server
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := decodeJSON[struct {
+				NewestNewer bool `json:"newest_newer"`
+			}](t, resp)
+			if got.NewestNewer != tc.want {
+				t.Errorf("newest_newer = %v, want %v", got.NewestNewer, tc.want)
+			}
+		})
+	}
+}

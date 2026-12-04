@@ -138,6 +138,8 @@ func main() {
 	defer stopWatch()
 	// The switch's own milestones, written once after the restart.
 	go srv.Watch(watchCtx)
+	// The check at start and about daily after (decision 15).
+	go srv.AutoCheck(watchCtx)
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- hs.Serve(ln) }()
 

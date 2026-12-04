@@ -367,6 +367,14 @@ type Config struct {
 	// is on; otherwise stored but ignored.
 	UpdateFeedURL string `json:"update_feed_url,omitempty"`
 
+	// UpdateAutoCheck is Settings' "Check for updates automatically"
+	// (docs/RELEASES-DESIGN.md decision 15): the Update Service checks its
+	// manifest at start and about daily. Absent (nil) means ON, so every
+	// stored config that predates the field, and every client that PUTs a
+	// config without it, keeps checking; a pointer because the zero value of
+	// a plain bool would read as OFF. Read it through UpdateAutoCheckOn.
+	UpdateAutoCheck *bool `json:"update_auto_check,omitempty"`
+
 	// ActiveProfileID is the currently active profile, empty if none
 	// (profiles-v2). Install state, not itself part of any profile snapshot —
 	// set by profile activation, alongside the captured fields it restores.
@@ -402,6 +410,12 @@ var RestartRequiredFields = map[string]bool{
 // retention (docs/SHADOW-GIT-DIFFS-ADR.md, Resolutions), applied when
 // ShadowRetentionDays is 0/absent.
 const DefaultShadowRetentionDays = 30
+
+// UpdateAutoCheckOn reports whether the automatic update check is enabled:
+// on unless UpdateAutoCheck is explicitly false.
+func (c *Config) UpdateAutoCheckOn() bool {
+	return c.UpdateAutoCheck == nil || *c.UpdateAutoCheck
+}
 
 // DefaultPipelineStageTimeoutMinutes is applied when PipelineStageTimeoutMinutes
 // is 0/absent — see its doc comment for why 30m (the pre-existing CLI
