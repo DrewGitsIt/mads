@@ -304,8 +304,8 @@ func TestDigestwatchSubscribesAtBootAndDeliversDigest(t *testing.T) {
 		t.Fatalf("UpdateConfig: %v", err)
 	}
 
-	// A Fast Model backend must actually be configured for this test:
-	// GenerateDigest now skips delivery entirely (fastmodel.
+	// A Fast Model backend must actually be configured for this test: the
+	// digest reaction consumes a turn with nothing delivered (fastmodel.
 	// ErrBackendUnconfigured) when nothing selects an endpoint, so without
 	// this fixture the /injections assertion below would never see a
 	// delivery.
@@ -341,10 +341,12 @@ func TestDigestwatchSubscribesAtBootAndDeliversDigest(t *testing.T) {
 		t.Fatalf("booting the Router created %s/.hermes (%v): something ran hermes-acp", homeDir, err)
 	}
 
-	// Both watchers (turn-ended digests, run digests) must reach subscribed
-	// — this is the "no 422 at boot" acceptance criterion.
+	// Both watchers (turn-ended titles, attention signals) and the
+	// reactions must reach subscribed — this is the "no 422 at boot"
+	// acceptance criterion.
 	bootEventually(t, 5*time.Second, func() bool {
-		return router.stderr.count("digestwatch: subscribed to ") >= 2
+		return router.stderr.count("digestwatch: subscribed to ") >= 2 &&
+			router.stderr.count("reactions: subscribed") >= 1
 	})
 	if n := router.stderr.count("status 422"); n != 0 {
 		t.Fatalf("router logged %d occurrence(s) of \"status 422\":\n%s", n, strings.Join(router.stderr.snapshot(), "\n"))
@@ -382,7 +384,7 @@ func TestDigestwatchSubscribesAtBootAndDeliversDigest(t *testing.T) {
 
 	// testchild has no real session runner, so this appends the
 	// session.turn_ended envelope directly — mirroring
-	// digestwatch/watcher_test.go's TestWatcherSpawnsDigestJobForTurnEnded,
+	// digestwatch/watcher_test.go's TestLiveTurnIsDigestedAndTitled,
 	// just driven through a real boot path instead of a hand-wired one.
 	if err := data.Append(context.Background(), &contracts.Envelope{
 		Type:      contracts.TurnEnded,

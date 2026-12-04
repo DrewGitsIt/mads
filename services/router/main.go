@@ -52,6 +52,7 @@ import (
 	"github.com/drewkidwell/mads/services/router/internal/job"
 	"github.com/drewkidwell/mads/services/router/internal/mesh"
 	"github.com/drewkidwell/mads/services/router/internal/modelcatalog"
+	"github.com/drewkidwell/mads/services/router/internal/reaction"
 	"github.com/drewkidwell/mads/services/router/internal/runlogs"
 	"github.com/drewkidwell/mads/services/router/internal/signin"
 	"github.com/drewkidwell/mads/services/router/internal/static"
@@ -583,8 +584,15 @@ func main() {
 	// are really active; follows the log from its head.
 	go gitState.Run(ctx)
 
+	// Session titles from live turn ends, from the log's head.
 	watcher := digestwatch.NewWatcher(data, jobs)
 	go watcher.Run(ctx)
+
+	// Owed-once reactions (docs/REACTIONS-DESIGN.md): follows the log from
+	// its head, sweeps every reader's marker at boot and on reconnect, and
+	// stays off (loudly) against a Data Service without markers.
+	reactions := reaction.New(data, job.NewDigestReactor(jobs))
+	go reactions.Run(ctx)
 
 	signalWatcher := digestwatch.NewSignalWatcher(data, jobs)
 	go signalWatcher.Run(ctx)
