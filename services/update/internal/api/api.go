@@ -217,24 +217,34 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	res := updateCheck{CurrentVersion: s.version, CheckedAt: time.Now().UTC()}
 	var m *update.Manifest
 	var signed update.SignedManifest
-	if !update.IsRelease(s.version) {
-		// Nothing to fetch for: a dev build doesn't take releases.
-		res.DevBuild = true
-		res.Detail = "This is a dev build; updates are for releases."
-	} else if keys, kerr := s.trustedKeys(); kerr != nil {
+	dev := !update.IsRelease(s.version)
+	if keys, kerr := s.trustedKeys(); kerr != nil {
 		res.Detail = "could not load the release keys: " + kerr.Error()
 	} else {
 		ctx, cancel := context.WithTimeout(r.Context(), checkTimeout)
 		m, signed, err = update.FetchManifest(ctx, s.opts.HTTP, url, keys)
 		cancel()
-		if err != nil {
+		switch {
+		case err != nil:
 			// Unreachable or untrusted is data, not a 500.
 			m = nil
 			res.Detail = "could not check for updates: " + err.Error()
-		} else {
+		case dev:
+			// A dev build never takes a release itself (decision 7), but it
+			// still learns which release is newest: that is what tells its
+			// paired devices they are behind, and what an admin dev device
+			// offers to update them to.
+			s.recordVerified(url, m, res.CheckedAt)
+			res.LatestVersion = m.Version
+			m = nil
+		default:
 			s.recordVerified(url, m, res.CheckedAt)
 			s.judgeManifest(&res, m)
 		}
+	}
+	if dev {
+		res.DevBuild = true
+		res.Detail = "This is a dev build; updates are for releases."
 	}
 
 	u := s.upd

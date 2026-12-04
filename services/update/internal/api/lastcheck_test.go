@@ -118,13 +118,24 @@ func TestNewestKnownIgnoredForAnotherManifestURL(t *testing.T) {
 	}
 }
 
-// A dev build never fetches, so it has nothing to keep.
-func TestNewestKnownNotKeptByDevBuild(t *testing.T) {
+// A dev build never takes a release, but it learns the newest one: an admin
+// dev device must be able to tell its paired devices they are behind, and
+// offer to update them (Drew, 2026-12-03).
+func TestDevBuildKeepsNewestKnown(t *testing.T) {
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
-	e := newReleaseEnv(t, "v1.0.0-dirty", rel)
-	e.check(t)
-	if nk := e.newest(t); nk != nil {
-		t.Errorf("dev build kept %+v", nk)
+	for _, v := range []string{"v1.0.0-dirty", "test", "unstamped"} {
+		e := newReleaseEnv(t, v, rel)
+		c := e.check(t)
+		if !c.DevBuild || c.UpdateAvailable || c.LatestVersion != "v1.1.0" {
+			t.Errorf("%s: check = %+v, want a dev build that names v1.1.0 and offers nothing", v, c)
+		}
+		nk := e.newest(t)
+		if nk == nil || nk.Version != "v1.1.0" {
+			t.Fatalf("%s: newest known = %+v, want v1.1.0", v, nk)
+		}
+		if b := e.behind(t, "v1.0.0", v); len(b.Behind) != 1 || b.Behind[0] != "v1.0.0" {
+			t.Errorf("%s: behind = %v, want [v1.0.0] (a dev build itself is never behind)", v, b.Behind)
+		}
 	}
 }
 
