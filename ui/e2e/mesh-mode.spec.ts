@@ -1065,8 +1065,16 @@ echo "codex-cli 0.172.0"
         })
         .toEqual(["harness.update_requested device:laptop", "harness.update_done device:laptop"]);
     } finally {
+      // Back to control, and wait for it: the next test removes peerbox, and
+      // a level change still settling then reconnects to a peer that's gone.
       helloAccess = ["view", "chat", "control"];
       await apiFetch(`${viewer.routerURL}/devices/check`, { method: "POST" });
+      await expect
+        .poll(async () => {
+          const rows = (await (await apiFetch(`${viewer.routerURL}/devices`)).json()) as { name: string; remote?: { level?: string } }[];
+          return rows.find((r) => r.name === "peerbox")?.remote?.level;
+        })
+        .toBe("control");
     }
   });
 
