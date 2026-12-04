@@ -21,9 +21,10 @@ export type UpdateBannerState =
   /** `reloadKey` is set once the window failed to reload itself: the user finishes it with that key. */
   | { kind: "switched"; version: string; by?: string; reloadKey?: string }
   | { kind: "rolled_back"; version: string; reason?: string; by?: string }
-  | { kind: "confirmed"; version: string };
+  /** `whatsNew`: the release notes are known and haven't been offered for this version yet. */
+  | { kind: "confirmed"; version: string; whatsNew?: boolean };
 
-export type UpdateBannerAction = "restart_now" | "later" | AppUpdateAction;
+export type UpdateBannerAction = "restart_now" | "later" | "whats_new" | AppUpdateAction;
 
 type Tone = "warn" | "bad" | "info" | "ok";
 
@@ -66,7 +67,7 @@ function servicesStep(state: UpdateBannerState): UpdateStep | null {
     case "rolled_back":
       return step(`Didn't start, so mads went back to the old version${state.reason ? `: ${state.reason}` : ""}.`, "bad");
     case "confirmed":
-      return step("Updated.", "ok");
+      return step("Updated.", "ok", state.whatsNew ? ["whats_new"] : []);
   }
 }
 

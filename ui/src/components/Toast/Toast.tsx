@@ -30,6 +30,8 @@ export interface ToastProps {
   onDismiss?: () => void;
   /** Undo-style affordance (§7): rendered as a small Button below the description. Dismisses the toast once clicked. */
   action?: { label: string; onClick: () => void; disabled?: boolean; hint?: string };
+  /** More buttons beside `action`, in order; each dismisses the toast once clicked. */
+  moreActions?: { label: string; onClick: () => void }[];
   /**
    * Where the toast leads — "Open task", the session an error belongs to.
    * Clicking anywhere on the toast's body follows it; toasts without one don't
@@ -104,6 +106,7 @@ export function Toast({
   className,
   onDismiss,
   action,
+  moreActions,
   target,
   duration = defaultToastDuration(tone),
 }: ToastProps) {
@@ -177,7 +180,7 @@ export function Toast({
     >
       <div className={styles.title}>{title}</div>
       {description && <div className={styles.description}>{description}</div>}
-      {(action || target) && (
+      {(action || moreActions?.length || target) && (
         <div className={styles.actions}>
           {action && (
             <Button
@@ -192,6 +195,19 @@ export function Toast({
               {action.label}
             </Button>
           )}
+          {moreActions?.map((a) => (
+            <Button
+              key={a.label}
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                a.onClick();
+                onDismiss?.();
+              }}
+            >
+              {a.label}
+            </Button>
+          ))}
           {action?.disabled && action.hint && <span className={styles.hint}>{action.hint}</span>}
           {target && (
             <button type="button" className={styles.target} onClick={followTarget}>

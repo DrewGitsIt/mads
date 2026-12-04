@@ -1,15 +1,15 @@
 import { useEffect } from "react";
 import { router } from "../../../router/client";
 import { getUpdateStatus, setUpdateStatus, useUpdateStatusSnapshot } from "./updateStore";
-import { updateIndicator } from "./updateView";
+import { updateIndicator, type UpdateIndicator } from "./updateView";
 
 /**
- * The hint for the rail's update dot, or null. Reads GET /update/status once
+ * The rail's update dot (its hint and tone), or null. Reads GET /update/status once
  * when the app loads (a local read: it never reaches the release manifest),
  * then follows whatever the About card publishes into the store. A Router
  * without the route, or one that is down, simply shows no dot.
  */
-export function useUpdateIndicator(): string | null {
+export function useUpdateIndicator(): UpdateIndicator | null {
   const status = useUpdateStatusSnapshot();
   useEffect(() => {
     if (getUpdateStatus()) return;

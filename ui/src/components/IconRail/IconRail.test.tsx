@@ -79,4 +79,19 @@ describe("IconRail badge", () => {
     expect(screen.getAllByRole("img")).toHaveLength(1);
     expect(screen.getByRole("img", { name: "Update v1 is ready" })).toBeTruthy();
   });
+
+  it("tints a heads-up dot (info) differently from the default accent dot", () => {
+    render(
+      <IconRail
+        items={[
+          { id: "a", label: "Alpha", icon: "A", badge: "Update v1 available", badgeTone: "info" },
+          { id: "b", label: "Beta", icon: "B", badge: "Update v1 is ready" },
+        ]}
+      />,
+    );
+    const info = screen.getByRole("img", { name: "Update v1 available" });
+    const accent = screen.getByRole("img", { name: "Update v1 is ready" });
+    expect(info.className).toMatch(/badgeInfo/);
+    expect(accent.className).not.toMatch(/badgeInfo/);
+  });
 });

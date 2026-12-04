@@ -1,4 +1,5 @@
 import type { UpdateCheckResult, UpdateStatus } from "../../../router/types";
+import { availableUpdate } from "./updateNotes";
 
 export type UpdateTone = "ok" | "warn" | "bad" | "muted";
 
@@ -152,14 +153,22 @@ export function needsPolling(status: UpdateStatus | null, restarting: boolean): 
   return status.stage?.phase === "downloading" || Boolean(status.pending_request) || phase === "switching" || phase === "waiting_idle";
 }
 
+/** What the Settings rail's dot says: `pending` (accent) is a staged update or a switch under way; `available` (info) is one that is out but not downloaded. */
+export interface UpdateIndicator {
+  hint: string;
+  tone: "pending" | "available";
+}
+
 /**
- * The global indicator: a staged update is waiting, or a switch is pending.
- * Returns the hint for the Settings rail item, or null for nothing to show.
+ * The global indicator: a staged update is waiting, a switch is pending, or
+ * a newer release is available to download. Not dismissible: it goes when the
+ * state does (downloaded, installed). Null for nothing to show.
  */
-export function updateIndicator(status: UpdateStatus | null | undefined): string | null {
-  const stage = status?.stage?.phase;
+export function updateIndicator(status: UpdateStatus | null | undefined): UpdateIndicator | null {
   if (!status) return null;
-  if (status.pending_request) return `Update ${showVersion(status.pending_request.name)} restarts when idle`;
-  if (stage === "staged") return `Update ${showVersion(status.stage.version)} is ready`;
+  if (status.pending_request) return { tone: "pending", hint: `Update ${showVersion(status.pending_request.name)} restarts when idle` };
+  if (status.stage?.phase === "staged") return { tone: "pending", hint: `Update ${showVersion(status.stage.version)} is ready` };
+  const available = availableUpdate(status);
+  if (available) return { tone: "available", hint: `Update ${showVersion(available.version)} available` };
   return null;
 }

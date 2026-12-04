@@ -184,13 +184,48 @@ describe("needsPolling", () => {
 });
 
 describe("updateIndicator", () => {
-  it("shows for a staged update and a pending switch only", () => {
-    expect(updateIndicator(null)).toBeNull();
-    expect(updateIndicator(status())).toBeNull();
-    expect(updateIndicator(status({ stage: { phase: "staged", version: "v0.5.0", done: 0, total: 0 } }))).toBe("Update v0.5.0 is ready");
-    expect(updateIndicator(status({ pending_request: { name: "v0.5.0", mode: "when_idle", requested_at: "" } }))).toBe(
-      "Update v0.5.0 restarts when idle",
-    );
+  const staged = { phase: "staged" as const, version: "v0.5.0", done: 0, total: 0 };
+  const checkOf = (over: Partial<UpdateCheckResult>): UpdateCheckResult => ({ current_version: "v0.4.0", update_available: false, ...over });
+  const newerCheck = checkOf({ update_available: true, latest_version: "v0.5.0", notes: "x" });
+  const known = { version: "v0.5.0", checked_at: "", manifest_url: "u", notes: "n" };
+
+  it.each([
+    ["nothing", null, null],
+    ["an idle status", status(), null],
+    ["a staged update (accent)", status({ stage: staged }), { tone: "pending", hint: "Update v0.5.0 is ready" }],
+    [
+      "a pending switch (accent)",
+      status({ pending_request: { name: "v0.5.0", mode: "when_idle", requested_at: "" } }),
+      { tone: "pending", hint: "Update v0.5.0 restarts when idle" },
+    ],
+    ["the check saying update_available (info)", status({ check: newerCheck }), { tone: "available", hint: "Update v0.5.0 available" }],
+    [
+      "a saved check newer than this build (info)",
+      status({ newest_known: known, newest_newer: true }),
+      { tone: "available", hint: "Update v0.5.0 available" },
+    ],
+    ["a saved check that is not newer", status({ newest_known: known, newest_newer: false }), null],
+    ["an older Update Service without newest_newer", status({ newest_known: known }), null],
+    ["a check that found nothing newer", status({ check: checkOf({ latest_version: "v0.4.0" }) }), null],
+    [
+      "staged outranks available",
+      status({ check: newerCheck, stage: staged }),
+      { tone: "pending", hint: "Update v0.5.0 is ready" },
+    ],
+    [
+      "pending outranks staged and available",
+      status({ check: newerCheck, stage: staged, pending_request: { name: "v0.5.0", mode: "now", requested_at: "" } }),
+      { tone: "pending", hint: "Update v0.5.0 restarts when idle" },
+    ],
+    [
+      "a download in flight is still available",
+      status({ check: newerCheck, stage: { phase: "downloading", version: "v0.5.0", done: 1, total: 4 } }),
+      { tone: "available", hint: "Update v0.5.0 available" },
+    ],
+    ["a dev build never shows itself as behind", status({ check: checkOf({ update_available: true, latest_version: "v0.5.0", dev_build: true }), newest_known: known, newest_newer: false }), null],
+    ["a dev build's check, even if a stale flag said newer", status({ check: checkOf({ dev_build: true, latest_version: "v0.5.0" }) }), null],
+  ])("%s", (_name, input, want) => {
+    expect(updateIndicator(input as UpdateStatus | null)).toEqual(want);
   });
 
   it("tolerates an answer that isn't a status", () => {

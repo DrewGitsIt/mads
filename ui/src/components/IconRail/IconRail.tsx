@@ -7,6 +7,8 @@ export interface IconRailItem {
   icon: ReactNode;
   /** A small dot on the icon, with this as its hint (title and screen-reader text). */
   badge?: string;
+  /** The dot's colour: the accent by default (something to finish); "info" for a heads-up (something is available). */
+  badgeTone?: "info";
 }
 
 export interface IconRailProps {
@@ -58,7 +60,7 @@ export function IconRail({ items, activeId, onSelect, className }: IconRailProps
           >
             <span className={styles.icon}>
               {item.icon}
-              {item.badge && <span className={styles.badge} role="img" aria-label={item.badge} title={item.badge} />}
+              {item.badge && <span className={[styles.badge, item.badgeTone === "info" && styles.badgeInfo].filter(Boolean).join(" ")} role="img" aria-label={item.badge} title={item.badge} />}
             </span>
             <span className={styles.label}>{item.label}</span>
           </button>

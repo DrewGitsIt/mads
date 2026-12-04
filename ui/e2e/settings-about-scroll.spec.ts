@@ -44,7 +44,7 @@ for (const [w, h] of [
     await page.getByRole("button", { name: "Settings" }).click();
     await page.getByRole("button", { name: "About mads" }).click();
     await expect(page.getByTestId("update-status")).toContainText("v9.9.9 is ready");
-    await page.getByText("Release notes").click();
+    await expect(page.getByTestId("release-notes")).toBeVisible(); // expanded by default now
 
     const metrics = () =>
       pane(page).evaluate((el) => ({

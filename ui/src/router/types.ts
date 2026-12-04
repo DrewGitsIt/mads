@@ -2171,6 +2171,8 @@ export interface Config {
 
   onboarding_complete: boolean;
   update_feed_url?: string;
+  /** Check for updates automatically; absent means on. */
+  update_auto_check?: boolean;
 
   // active_profile_id/credential_bindings mirror pkg/contracts/config.go
   // (profiles-v2). credential_bindings holds NAMES only — never values.
@@ -2442,6 +2444,17 @@ export interface UpdateStatus {
   busy: UpdateBusy;
   /** Absent from an older Update Service. */
   app?: UpdateAppStatus | null;
+  /** The last verified check, kept across restarts; null until one has verified. Absent from an older Update Service. */
+  newest_known?: UpdateNewestKnown | null;
+  /** This is a release build and the newest known release is newer than it (dev builds are never behind). Absent from an older Update Service. */
+  newest_newer?: boolean;
+}
+
+export interface UpdateNewestKnown {
+  version: string;
+  checked_at: string;
+  manifest_url: string;
+  notes?: string;
 }
 
 /**

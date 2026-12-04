@@ -21,6 +21,7 @@ describe("describeUpdateBanner: services only", () => {
     ["rolled back", { kind: "rolled_back", version: "v0.5.0", reason: "health check failed" }, { tone: "bad", title: "The update to v0.5.0 didn't work", steps: [["Services", "Didn't start, so mads went back to the old version: health check failed.", "bad", []]], dismissible: true }],
     ["rolled back, no reason, by", { kind: "rolled_back", version: "v0.5.0", by: "laptop" }, { tone: "bad", title: "The update to v0.5.0 didn't work", description: "Started from laptop.", steps: [["Services", "Didn't start, so mads went back to the old version.", "bad", []]], dismissible: true }],
     ["confirmed", { kind: "confirmed", version: "v0.5.0" }, { tone: "ok", title: "Updated to v0.5.0", steps: [["Services", "Updated.", "ok", []]], dismissible: false }],
+    ["confirmed with What's new", { kind: "confirmed", version: "v0.5.0", whatsNew: true }, { tone: "ok", title: "Updated to v0.5.0", steps: [["Services", "Updated.", "ok", ["whats_new"]]], dismissible: false }],
   ];
   it.each(rows)("%s", (_n, state, want) => {
     const got = describeUpdateBanner(state);

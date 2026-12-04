@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AboutSection } from "./AboutSection";
 import { fixtureConfig, fixtureUpdateStatus, fixtureVersionInfo } from "../../../router/fixtures";
-import { setUpdateStatus } from "../state/updateStore";
+import { requestNotesFocus, setUpdateStatus } from "../state/updateStore";
 import { resetAppUpdateForTests } from "../../update/useAppUpdate";
 import type { UseConfig } from "../state/useConfig";
 import type { UpdateCheckResult, UpdateStatus } from "../../../router/types";
@@ -101,11 +101,14 @@ describe("AboutSection", () => {
     await waitFor(() => expect(posts(fetchMock, "/update/check")).toHaveLength(2));
   });
 
-  it("offers the update with collapsible notes and the app notice, then downloads it", async () => {
+  it("offers the update with its notes expanded and the app notice, then downloads it", async () => {
     const fetchMock = stubRouter({ check: newer, status: fixtureUpdateStatus });
     render(<AboutSection config={makeConfig()} />);
     await waitFor(() => expect(screen.getByText("Update available v0.5.0")).toBeTruthy());
-    expect(screen.getByText("Release notes")).toBeTruthy();
+    expect(screen.getByTestId("release-notes").textContent).toBe("Faster startup.");
+    expect(screen.queryByText(/more$/)).toBeNull(); // short notes have nothing to expand
+    const page = screen.getByRole("link", { name: "Full release notes on GitHub" }) as HTMLAnchorElement;
+    expect(page.href).toBe("https://github.com/DrewGitsIt/mads/releases/tag/v0.5.0");
     const link = screen.getByRole("link", { name: /see the release/i }) as HTMLAnchorElement;
     expect(link.href).toBe(newer.app_release_url);
 
@@ -204,6 +207,59 @@ describe("AboutSection", () => {
     render(<AboutSection config={makeConfig()} />);
     expect(screen.getByText(/orchestrates multi-agent/i)).toBeTruthy();
   });
+  const longNotes = Array.from({ length: 22 }, (_, i) => `- change ${i + 1}`).join("\n");
+
+  it("shows the first 8 lines of long notes and expands the rest on '+ N more'", async () => {
+    stubRouter({ check: { ...newer, notes: longNotes }, status: fixtureUpdateStatus });
+    render(<AboutSection config={makeConfig()} />);
+    await waitFor(() => expect(screen.getByTestId("release-notes")).toBeTruthy());
+    expect(screen.getByTestId("release-notes").textContent?.split("\n")).toHaveLength(8);
+    fireEvent.click(screen.getByRole("button", { name: "+ 14 more" }));
+    expect(screen.getByTestId("release-notes").textContent?.split("\n")).toHaveLength(22);
+    expect(screen.queryByRole("button", { name: /more$/ })).toBeNull();
+  });
+
+  it("links the release page for a custom release manifest, and omits it for a mirror", async () => {
+    const custom = { ...fixtureUpdateStatus, manifest_url: "https://github.com/DrewGitsIt/mads/releases/download/v0.5.0-rc.1/manifest.json" };
+    stubRouter({ check: newer, status: custom });
+    const { unmount } = render(<AboutSection config={makeConfig()} />);
+    const link = (await screen.findByRole("link", { name: "Full release notes on GitHub" })) as HTMLAnchorElement;
+    expect(link.href).toBe("https://github.com/DrewGitsIt/mads/releases/tag/v0.5.0-rc.1");
+    unmount();
+    setUpdateStatus(null);
+    stubRouter({ check: newer, status: { ...fixtureUpdateStatus, manifest_url: "https://mirror.example/mads/manifest.json" } });
+    render(<AboutSection config={makeConfig()} />);
+    await waitFor(() => expect(screen.getByTestId("release-notes")).toBeTruthy());
+    expect(screen.queryByRole("link", { name: "Full release notes on GitHub" })).toBeNull();
+  });
+
+  it("after an update, What's new notes come from the saved check and open when asked for", async () => {
+    const updated: UpdateStatus = {
+      ...fixtureUpdateStatus,
+      current_version: "0.1.0-dev",
+      newest_known: { version: "v0.1.0-dev", checked_at: "", manifest_url: "u", notes: "- a\n- b" },
+    };
+    stubRouter({ check: { current_version: "0.1.0-dev", update_available: false }, status: updated });
+    requestNotesFocus();
+    render(<AboutSection config={makeConfig()} />);
+    const summary = await screen.findByText("What’s new in v0.1.0-dev");
+    await waitFor(() => expect(summary.closest("details")?.open).toBe(true));
+    expect(screen.getByTestId("release-notes").textContent).toBe("- a\n- b");
+  });
+
+  it("has the automatic check switch: on unless explicitly off, and saves a change", async () => {
+    stubRouter({ check: { current_version: "0.1.0-dev", update_available: false }, status: fixtureUpdateStatus });
+    const config = makeConfig();
+    const { unmount } = render(<AboutSection config={config} />);
+    const sw = screen.getByRole("switch", { name: "Check for updates automatically" });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(sw);
+    expect(config.saveFields).toHaveBeenCalledWith({ update_auto_check: false });
+    unmount();
+    render(<AboutSection config={makeConfig({ draft: { ...fixtureConfig, update_auto_check: false } })} />);
+    expect(screen.getByRole("switch", { name: "Check for updates automatically" }).getAttribute("aria-checked")).toBe("false");
+  });
+
 });
 
 describe("appLabel", () => {
