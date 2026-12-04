@@ -101,6 +101,22 @@ jobs:
     environment: ${{ github.event_name == 'push' && 'release' || '' }}
     steps:
       - uses: actions/checkout@v4
+      # The signing and notarization secrets, checked one at a time and then
+      # together, before any build work: a wrong secret fails here within
+      # minutes, by name. Fix it in the release environment and use "Re-run
+      # failed jobs" (secrets are read per run). Tag pushes only.
+      - name: Check the signing and notarization secrets
+        if: github.event_name == 'push'
+        env:
+          MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: sh scripts/mac-credentials-check.sh
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -111,7 +127,7 @@ jobs:
         with:
           name: release
           path: services
-      # No secret reaches an install or build step except the two below.
+      # No secret reaches an install or build step except the check above and the two below.
       - run: npm --prefix ui ci
       - name: Signing keychain
         env:
