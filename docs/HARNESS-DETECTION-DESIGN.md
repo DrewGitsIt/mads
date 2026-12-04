@@ -342,7 +342,7 @@ The inventory provides what those need:
      "different versions" notice.
    - Version parsing (`Version.ParseVersion`) and hermes's readiness gate
      (`harnessinv.ReadyChecks`) each have one home; preflight uses both.
-   - `tools/harnessscan -inventory` prints the inventory.
+   - `go run -tags perf ./tools/harnessscan -inventory` prints the inventory.
    - Shell alias/function detection (D3 step 5) is deferred to the UI
      task, which is where it's shown.
 5. ✅ Router API. As built:

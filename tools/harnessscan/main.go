@@ -1,3 +1,5 @@
+//go:build perf
+
 // Command harnessscan is a SPIKE (not product code): it inventories every
 // agent harness install on this device and compares three answers per
 // harness —
@@ -13,8 +15,8 @@
 // plus the config/auth home each one reads. A mismatch between "user runs"
 // and "mads drives" is the bug class this spike exists to surface.
 //
-//	go run ./tools/harnessscan            # table
-//	go run ./tools/harnessscan -json      # machine-readable
+//	go run -tags perf ./tools/harnessscan            # table
+//	go run -tags perf ./tools/harnessscan -json      # machine-readable
 package main
 
 import (
