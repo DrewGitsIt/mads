@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -640,5 +642,48 @@ func TestDigestRacingReconcilesWriteOneRow(t *testing.T) {
 		if c, ok := o.(reaction.Consumed); !ok || !c.Moved {
 			t.Errorf("reconcile %d outcome = %#v, want consumed", i, o)
 		}
+	}
+}
+
+// A delivered digest's held row is removed even when the reconcile's
+// context is cancelled (a shutdown) just as the inject lands: otherwise
+// the leader would get the digest again at its next start.
+func TestDigestDeliveredRowRemovedDespiteCancel(t *testing.T) {
+	base := datatest.Start(t)
+	target, _ := url.Parse(base)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	shutdown := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/link-digests/") {
+			cancel() // the Router shuts down as the removal starts
+			select {
+			case <-r.Context().Done():
+				return // the caller gave up: the row stays
+			case <-time.After(300 * time.Millisecond):
+			}
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(shutdown.Close)
+	data := dataclient.New(base, "router")
+	enableLinkedSessions(t, data)
+	watched := mustCreateSession(t, data, contracts.Session{Name: "watched"})
+	leader := mustCreateSession(t, data, contracts.Session{Name: "leader"})
+	link := mustCreateLink(t, data, contracts.LinkRequest{
+		GrantingSessionID: leader.ID, SubjectSessionID: watched.ID,
+		Grants: []contracts.Grant{contracts.GrantRead}, Cadence: contracts.CadencePerTurn,
+	})
+	server := newCaptureServer(t, http.StatusAccepted)
+	runner := job.New(dataclient.New(shutdown.URL, "router"), fastmodel.NewWithBackend(&countingBackend{reply: "DIGEST: d"}, fastmodel.Config{}), registryclient.New(""))
+	runner.SetResolver(stubResolver{leader.ID: server.addr()})
+
+	endTurns(t, data, watched.ID, longDelta)
+	reaction.ReconcileOnce(ctx, data, job.NewDigestReactor(runner), link.ID)
+	if server.count() != 1 {
+		t.Fatalf("%d deliveries, want 1", server.count())
+	}
+	if n := heldCount(t, data, leader.ID); n != 0 {
+		t.Fatalf("the leader still holds %d update(s) after a delivered inject: it would get the digest twice", n)
 	}
 }

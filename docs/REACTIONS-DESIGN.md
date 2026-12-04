@@ -295,7 +295,9 @@ Points the design left open, as built:
   (`DELETE /link-digests/{id}`, new). Two known duplicates: a send that
   drains held updates between the write and the inject delivers it with
   the send too; a failed removal after a landed inject replays the row at
-  the leader's next start (logged).
+  the leader's next start (logged). The removal runs detached from the
+  reconcile's cancel and deadline (5 s of its own), so a shutdown just
+  after the inject doesn't leave the row to be replayed.
 - **Unclassified Fast Model errors** (e.g. a non-429 4xx from an endpoint)
   are temporary: retried, at most every 10 minutes.
 - **No job events for digests.** A reconcile runs synchronously in the

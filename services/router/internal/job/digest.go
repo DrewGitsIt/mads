@@ -231,11 +231,19 @@ func (r *DigestReactor) reconcile(ctx context.Context, deps Deps, key string, ow
 		log.Printf("digest: deliver to %s via link %s: %v (held for its next turn)", link.GrantingSessionID, link.ID, err)
 		return moved
 	}
-	if _, err := deps.Data.DeleteLinkDigest(ctx, id); err != nil {
+	// The inject landed: removing the held row must not be cut off by a
+	// shutdown or the reconcile's deadline, or the leader gets it twice.
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deliveredRowRemoveTimeout)
+	defer cancel()
+	if _, err := deps.Data.DeleteLinkDigest(dctx, id); err != nil {
 		log.Printf("digest: remove delivered row %d on link %s: %v (it may be delivered again)", id, link.ID, err)
 	}
 	return moved
 }
+
+// deliveredRowRemoveTimeout bounds removing a delivered digest's held row,
+// which runs detached from the reconcile's context.
+const deliveredRowRemoveTimeout = 5 * time.Second
 
 // written turns a digest row's append result into the reconcile outcome:
 // written (or the marker moved by another reconcile, or the link gone) is
