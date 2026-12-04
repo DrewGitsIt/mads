@@ -79,6 +79,10 @@ describe("deriveAppUpdate", () => {
       deriveAppUpdate({ app: null, shell: null, requiredShellApi: required, local: NO_LOCAL, legacyShell: true, appRelease: release });
     expect(d(0, null)).toEqual({ kind: "none" });
     expect(d(0, { url: "https://r" })).toEqual({ kind: "legacy", needed: false, releaseUrl: "https://r" });
+    // Services that need API 1 (every release so far) work with a legacy shell:
+    // it implements the original contract (rc.2's app under rc.10, 2026-12-04).
+    expect(d(1, { url: "https://r" })).toEqual({ kind: "legacy", needed: false, releaseUrl: "https://r" });
+    expect(d(1, null)).toEqual({ kind: "none" });
     expect(d(2, null)).toEqual({ kind: "legacy", needed: true, releaseUrl: RELEASES_URL });
     // A browser tab (not a shell at all) hears nothing.
     expect(deriveAppUpdate({ app: null, shell: null, requiredShellApi: 2, local: NO_LOCAL, appRelease: { url: "u" } })).toEqual({ kind: "none" });

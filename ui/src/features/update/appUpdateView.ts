@@ -62,6 +62,9 @@ export type AppUpdateState =
   | { kind: "needs_newer"; step: NeededStep; version: string; mode: InstallMode; platform: string; releaseUrl: string; detail?: string };
 
 /** AppImages replace themselves quietly; deb and macOS wait for a click (they may ask for a password). */
+/** The shell API an app implements when it is too old to say (v0.1.0-rc.3 and before). */
+export const LEGACY_SHELL_API = 1;
+
 export function installMode(kind: string): InstallMode {
   return kind === "appimage" ? "auto" : "button";
 }
@@ -69,7 +72,10 @@ export function installMode(kind: string): InstallMode {
 export function deriveAppUpdate(i: AppUpdateInput): AppUpdateState {
   const { app, shell, local } = i;
   if (!shell && i.legacyShell) {
-    const needed = i.requiredShellApi > 0;
+    // A shell from before the bridge reported its API still implements the
+    // original contract (API 1): it is "too old" only for services that need
+    // more than that.
+    const needed = i.requiredShellApi > LEGACY_SHELL_API;
     return needed || i.appRelease ? { kind: "legacy", needed, releaseUrl: i.appRelease?.url || RELEASES_URL } : { kind: "none" };
   }
   // In a browser tab there is no shell to update from here.
