@@ -64,9 +64,13 @@ func (s *Sessions) Create(ctx context.Context, sess *contracts.Session, actor st
 			return err
 		}
 		payload, _ := json.Marshal(map[string]string{"name": sess.Name, "workspace": sess.Workspace})
-		return tx.Append(&contracts.Envelope{
+		if err := tx.Append(&contracts.Envelope{
 			Type: contracts.SessionCreated, SessionID: sess.ID, Actor: actor, Payload: payload,
-		})
+		}); err != nil {
+			return err
+		}
+		// Its reactions start at the head (docs/REACTIONS-DESIGN.md).
+		return seedCursorsInTx(tx, sess.ID, sessionReactors...)
 	})
 }
 
@@ -511,6 +515,9 @@ func (s *Sessions) Delete(ctx context.Context, id, actor string) error {
 			return err
 		}
 		if _, err := tx.Exec("DELETE FROM sessions WHERE id = ?", id); err != nil {
+			return err
+		}
+		if err := deleteCursorsInTx(tx, id, sessionReactors...); err != nil {
 			return err
 		}
 		payload, _ := json.Marshal(map[string]string{"name": old.Name})

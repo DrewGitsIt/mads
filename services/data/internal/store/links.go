@@ -174,9 +174,14 @@ func (l *Links) Create(ctx context.Context, link *contracts.Link, actor string) 
 			"subject_session_id":  link.SubjectSessionID,
 			"grants":              link.Grants,
 		})
-		return tx.Append(&contracts.Envelope{
+		if err := tx.Append(&contracts.Envelope{
 			Type: contracts.LinkCreated, SessionID: link.SubjectSessionID, Actor: actor, Payload: payload,
-		})
+		}); err != nil {
+			return err
+		}
+		// A new link only hears about what happens from now on
+		// (docs/REACTIONS-DESIGN.md, "Markers").
+		return seedCursorsInTx(tx, link.ID, linkReactors...)
 	})
 }
 
@@ -461,8 +466,7 @@ func (l *Links) Update(ctx context.Context, link *contracts.Link, actor string) 
 	})
 }
 
-// Delete removes a link. No cascade concerns — nothing references a link's
-// id.
+// Delete removes a link, its mailbox and its reactor markers.
 func (l *Links) Delete(ctx context.Context, id, actor string) error {
 	return l.log.WithTx(ctx, func(tx *Tx) error {
 		old, err := getLinkInTx(tx, id)
@@ -475,6 +479,9 @@ func (l *Links) Delete(ctx context.Context, id, actor string) error {
 		// The mailbox has no reason to outlive its link — unlike sessions,
 		// where deletion deliberately leaves links dangling.
 		if _, err := tx.Exec("DELETE FROM link_digests WHERE link_id = ?", id); err != nil {
+			return err
+		}
+		if err := deleteCursorsInTx(tx, id, linkReactors...); err != nil {
 			return err
 		}
 		payload, _ := json.Marshal(map[string]string{
@@ -655,6 +662,9 @@ func (l *Links) CreateImplicitHandRaiser(ctx context.Context, sessionID, actor s
 		}); err != nil {
 			return err
 		}
+		if err := seedCursorsInTx(tx, link.ID, linkReactors...); err != nil {
+			return err
+		}
 		out = link
 		return nil
 	})
@@ -677,6 +687,9 @@ func (l *Links) RemoveImplicitHandRaiser(ctx context.Context, sessionID, actor s
 			return nil
 		}
 		if _, err := tx.Exec("DELETE FROM links WHERE id = ?", existing.ID); err != nil {
+			return err
+		}
+		if err := deleteCursorsInTx(tx, existing.ID, linkReactors...); err != nil {
 			return err
 		}
 		payload, _ := json.Marshal(map[string]string{
@@ -952,7 +965,16 @@ const linkDigestCap = 32
 // dropping oldest-first within the entry's class. No event is emitted —
 // mailbox traffic is internal plumbing between the Router's jobs and a
 // later wake, not activity-feed material.
+//
+// With d.ExpectThrough and d.Through, the link's digest marker moves from
+// one to the other in the same transaction as the row
+// (docs/REACTIONS-DESIGN.md, "Markers"): a digest is never written without
+// its marker moving, nor the marker moved without the row. A marker that
+// isn't at ExpectThrough writes nothing and returns a *CursorMovedError.
 func (l *Links) AppendDigest(ctx context.Context, id string, d *contracts.LinkDigest) error {
+	if verr := validateDigestMarker(d); verr != nil {
+		return verr
+	}
 	if d.CreatedAt.IsZero() {
 		d.CreatedAt = time.Now().UTC()
 	}
@@ -969,12 +991,21 @@ func (l *Links) AppendDigest(ctx context.Context, id string, d *contracts.LinkDi
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(
-			`INSERT INTO link_digests (link_id, text, from_turn, to_turn, created_at, deferred, noop, attribution)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		if d.ExpectThrough != nil {
+			if _, err := advanceCursorInTx(tx, contracts.ReactorDigest, id, *d.ExpectThrough, *d.Through); err != nil {
+				return err
+			}
+		}
+		res, err := tx.Exec(
+			`INSERT INTO link_digests (link_id, text, from_turn, to_turn, created_at, deferred, noop, attribution, from_seq, to_seq)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, d.Text, d.FromTurn, d.ToTurn, d.CreatedAt.Format(time.RFC3339Nano),
-			boolInt(d.Deferred), boolInt(d.Noop), attribution,
-		); err != nil {
+			boolInt(d.Deferred), boolInt(d.Noop), attribution, d.FromSeq, d.ToSeq,
+		)
+		if err != nil {
+			return err
+		}
+		if d.ID, err = res.LastInsertId(); err != nil {
 			return err
 		}
 		// Discarded rows are outside the cap: they neither count toward it
@@ -991,6 +1022,20 @@ func (l *Links) AppendDigest(ctx context.Context, id string, d *contracts.LinkDi
 		}
 		return nil
 	})
+}
+
+// validateDigestMarker checks an append's optional marker move: both ends
+// or neither, and not backwards.
+func validateDigestMarker(d *contracts.LinkDigest) *contracts.ValidationError {
+	if d.ExpectThrough == nil && d.Through == nil {
+		return nil
+	}
+	if d.ExpectThrough == nil || d.Through == nil {
+		var v contracts.ValidationError
+		v.Add("through", "expect_through and through go together")
+		return &v
+	}
+	return validateAdvance("expect_through", "through", *d.ExpectThrough, *d.Through)
 }
 
 // appendWaitingChanged emits session.updated for the recipient of a
@@ -1033,7 +1078,7 @@ func (l *Links) drain(ctx context.Context, id string, deferred bool) ([]contract
 	var out []contracts.LinkDigest
 	err := l.log.WithTx(ctx, func(tx *Tx) error {
 		rows, err := tx.Query(
-			`SELECT id, text, from_turn, to_turn, created_at, deferred, noop, attribution
+			`SELECT id, text, from_turn, to_turn, created_at, deferred, noop, attribution, from_seq, to_seq
 			 FROM link_digests WHERE link_id = ? AND deferred = ? AND discarded_at = '' ORDER BY id`, id, boolInt(deferred))
 		if err != nil {
 			return err
@@ -1044,7 +1089,7 @@ func (l *Links) drain(ctx context.Context, id string, deferred bool) ([]contract
 				createdAt, attrib string
 				def, noop         int
 			)
-			if err := rows.Scan(&d.ID, &d.Text, &d.FromTurn, &d.ToTurn, &createdAt, &def, &noop, &attrib); err != nil {
+			if err := rows.Scan(&d.ID, &d.Text, &d.FromTurn, &d.ToTurn, &createdAt, &def, &noop, &attrib, &d.FromSeq, &d.ToSeq); err != nil {
 				_ = rows.Close()
 				return err
 			}

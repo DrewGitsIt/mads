@@ -226,6 +226,19 @@ type LinkDigest struct {
 	// Noop says a deferred push may close with the NOOP offer.
 	Noop        bool         `json:"noop,omitempty"`
 	Attribution *Attribution `json:"attribution,omitempty"`
+
+	// FromSeq/ToSeq are the digest's source anchors
+	// (docs/REACTIONS-DESIGN.md): the event seqs of the first and last
+	// turn_ended it covers, 0 = unknown.
+	FromSeq int64 `json:"from_seq,omitempty"`
+	ToSeq   int64 `json:"to_seq,omitempty"`
+
+	// ExpectThrough/Through, on append only, move the link's digest marker
+	// from ExpectThrough to Through in the same transaction as the row: on
+	// a marker that has moved, nothing is written (409 cursor_moved). Both
+	// or neither. Never stored or read back.
+	ExpectThrough *int64 `json:"expect_through,omitempty"`
+	Through       *int64 `json:"through,omitempty"`
 }
 
 // HeldUpdate is one push deferred for a sleeping session, as the
