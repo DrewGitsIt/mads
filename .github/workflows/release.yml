@@ -87,6 +87,9 @@ jobs:
   # uses no environment and is handed no secret, so it is ad-hoc signed.
   app-mac:
     needs: build
+    # Escape hatch: set the repository variable RELEASE_SKIP_MAC to true to
+    # release without macOS at all (no approval wait, no runner).
+    if: ${{ vars.RELEASE_SKIP_MAC != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -164,6 +167,10 @@ jobs:
   # unsigned until sign-publish (or the dry run).
   manifest:
     needs: [build, app-linux, app-mac]
+    # Linux is the release; macOS rides along when it finished. A failed or
+    # stuck mac job (Apple notarization took 20-90 minutes for a new team on
+    # 2026-12-04) must not block publishing, so this runs whatever app-mac did.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.app-linux.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -179,14 +186,35 @@ jobs:
           pattern: app-linux-*
           merge-multiple: true
           path: out
-      # The darwin tarballs from build are unsigned; app-mac's replace them,
-      # so the manifest hashes the signed bytes.
-      - run: rm -f out/mads-services_*_darwin_*.tar.gz
+      # An app-mac-<arch> artifact exists only if that arch's job got to its
+      # last step, so what lands in mac/ is exactly what succeeded. A pattern
+      # that matches nothing downloads nothing and is not an error.
       - uses: actions/download-artifact@v4
         with:
           pattern: app-mac-*
           merge-multiple: true
-          path: out
+          path: mac
+      # Per arch: where the mac job succeeded, its signed and notarized darwin
+      # tarball replaces the unsigned one from build, so the manifest hashes
+      # the signed bytes, and its app package is added. Where it did not, the
+      # unsigned darwin tarball from build stays (mads's own updater verifies
+      # the manifest signature and sha256, not Apple's, so it installs either
+      # way) and that arch has no mac app.
+      - name: Merge the mac artifacts that succeeded
+        run: |
+          set -eu
+          mkdir -p mac
+          : > "$RUNNER_TEMP/mac-status.md"
+          for arch in amd64 arm64; do
+            signed="$(ls mac/mads-services_*_darwin_${arch}.tar.gz 2>/dev/null || true)"
+            if [ -n "$signed" ]; then
+              rm -f out/mads-services_*_darwin_${arch}.tar.gz
+              cp mac/*_darwin_${arch}.* out/
+              echo "- macOS ${arch}: app and signed, notarized services tarball included" >> "$RUNNER_TEMP/mac-status.md"
+            else
+              echo "- macOS ${arch}: **no app** (mac job did not succeed); the unsigned darwin services tarball from build is included instead" >> "$RUNNER_TEMP/mac-status.md"
+            fi
+          done
       - name: Manifest over the services tarballs and app packages
         run: |
           set -eu
@@ -196,6 +224,28 @@ jobs:
           jq -r .notes out/manifest.json > "$RUNNER_TEMP/notes.md"
           go run ./tools/release manifest -dir out -version "$version" -mesh-api "$mesh_api" -notes-file "$RUNNER_TEMP/notes.md"
           cat out/SHA256SUMS
+      - name: Run summary
+        env:
+          MAC_RESULT: ${{ needs.app-mac.result }}
+          LINUX_RESULT: ${{ needs.app-linux.result }}
+        run: |
+          {
+            echo "## Release ${GITHUB_REF_NAME}"
+            echo
+            echo "- Linux (amd64, arm64): app and services tarballs included (app-linux: ${LINUX_RESULT})"
+            cat "$RUNNER_TEMP/mac-status.md"
+            echo
+            case "$MAC_RESULT" in
+              success) echo "macOS: all platforms are in this release." ;;
+              skipped) echo "macOS: **skipped** (repository variable RELEASE_SKIP_MAC is true); no mac app in this release." ;;
+              *) echo "macOS: app-mac ended **${MAC_RESULT}**. This release is incomplete for mac: re-run the failed jobs and re-publish, or ship a follow-up tag." ;;
+            esac
+            echo
+            echo "Files in the manifest:"
+            echo '```'
+            sed 's/^[0-9a-f]*  //' out/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: release-final
