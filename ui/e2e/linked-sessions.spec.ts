@@ -97,8 +97,9 @@ test.describe("linked sessions: link UI behind the flag", () => {
     await expect(workerPanel.getByText("kick off the payments refactor")).toBeVisible();
 
     // A real chat turn on the worker drives the real digest pipeline
-    // (session.turn_ended -> digestwatch -> job.GenerateDigest -> Fast Model
-    // fixture -> deliverDigest) rather than seeding a fake event directly.
+    // (session.turn_ended -> the Router's reaction Engine -> the digest
+    // reactor -> Fast Model fixture -> deliverDigest) rather than seeding a
+    // fake event directly.
     // Padded past turndigest's short-verbatim cutoff (600 bytes), so the
     // turn reaches the Fast Model instead of going out as-is.
     await sendChatMessage(routerURL, workerId, `echo digest trigger ${"padding ".repeat(80)}`);

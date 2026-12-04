@@ -18,16 +18,18 @@ test.describe("synthesis proposals: agent turn -> proposal card -> approve -> ta
 
     const composer = page.getByPlaceholder("Message the agent — @ to mention, / for commands");
     await expect(composer).toBeVisible();
-    // "sounds good" is one of synthwatch's confirmationPhrases
-    // (services/router/internal/synthwatch/watcher.go) — a high-value trigger
-    // that fires the synthesizer regardless of debounce tier, once the turn ends.
+    // "sounds good" is one of the synthesis reactor's confirmationPhrases
+    // (services/router/internal/job/synthesis.go) — a high-value trigger
+    // that fires the synthesizer regardless of debounce tier, once the turn
+    // ends. Synthesis needs a Fast Model endpoint: the harness passes
+    // -fastmodel-base-url (lib/topology.ts).
     await composer.fill("echo sounds good, let's go with that plan");
     await page.getByRole("button", { name: /^(Send|Queue)$/ }).click();
     await expect(page.getByText("you said sounds good, let's go with that plan")).toBeVisible();
 
     // synthesis_debounce_ms defaults to 2000ms (pkg/contracts/config.go): the
-    // router's synthwatch collapses the turn into one synthesis job after that
-    // window, which hits the Fast Model fixture and persists a Proposal —
+    // router's synthesis reactor collapses the turn into one synthesis after
+    // that window, which hits the Fast Model fixture and persists a Proposal —
     // the rail's proposal store picks it up live over the shared event stream.
     //
     // The context rail starts collapsed (f3dedeb, 2026-09-28), so the card

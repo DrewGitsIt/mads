@@ -29,6 +29,12 @@ var followers = map[string]string{
 // TestNoRouterReaderReplaysTheLog scans the Router's sources for event-log
 // subscriptions: each must be a known follower (above), none may pass a
 // literal 0 as since, and consumeForever must always be given a head.
+//
+// It is a syntactic net: it catches a new call site, and a literal 0 or
+// nil head, but not a zero cursor threaded in through a variable or a
+// closure. The behavioural regression net is the restart tests in
+// internal/digestwatch: TestRestartOnSeededLogDoesNothing and
+// TestRestartRepeatsNoSignalNoticeOrSynthesis.
 func TestNoRouterReaderReplaysTheLog(t *testing.T) {
 	seen := map[string]bool{}
 	fset := token.NewFileSet()

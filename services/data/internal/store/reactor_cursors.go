@@ -109,6 +109,12 @@ func validateAdvance(expectField, toField string, expect, to int64) *contracts.V
 
 // cursorInTx reads a marker, creating a missing one at the head (logged).
 // The key's link or session must exist.
+//
+// Created at the head, the marker is already past the event that triggered
+// this read, so that event is dropped rather than reacted to. A marker can
+// only be missing for a link or session created while the Data Service was
+// rolled back to a version before migration 0039, which doesn't seed
+// markers on create; the drop is the price of never replaying the log.
 func cursorInTx(tx *Tx, reactor contracts.Reactor, key string) (*contracts.ReactorCursor, error) {
 	if err := cursorKeyExistsInTx(tx, reactor, key); err != nil {
 		return nil, err
