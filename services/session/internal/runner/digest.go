@@ -24,9 +24,9 @@ type digestAccumulator struct {
 	buf []turndigest.Entry
 
 	// sawUser/allUserDigestAttributed track whether every recordUser call
-	// this turn was a job.GenerateDigest push (Attribution.DigestAttributed)
+	// this turn was a digest push (the Router's digest reactor) (Attribution.DigestAttributed)
 	// rather than a real user/leader message — renderAndReset reports this
-	// as digestOnly so digestwatch can skip re-triggering on a monitor's own
+	// as digestOnly so the digest reactor can skip re-triggering on a monitor's own
 	// forced turn (self-amplification guard).
 	sawUser                 bool
 	allUserDigestAttributed bool
@@ -73,7 +73,7 @@ func (d *digestAccumulator) recordEvent(ev provider.Event) {
 // resets it for the next turn. Empty when nothing accumulated (e.g. a turn
 // with no assistant text or tool use) — the caller skips the push entirely.
 // digestOnly reports whether every recordUser call this turn was a
-// job.GenerateDigest push, with no real user/leader message mixed in.
+// digest push, with no real user/leader message mixed in.
 func (d *digestAccumulator) renderAndReset() (out string, digestOnly bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

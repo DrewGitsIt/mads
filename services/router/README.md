@@ -115,10 +115,11 @@ pattern lookup.
   revokes every scoped token. Install-token users
   (the services, the CLI, children through their token file) carry on; **running
   sessions' orchestrate tools stop until each session restarts** (H6: the scoped tokens
-  aren't re-issued), and `mads token rotate` says so. The Router's background watchers
-  (digest, merge, signal, synthesis, gitstate) resubscribe to the Data Service from their last seq
-  when a rotation ends their stream (gitstate places itself at the log head first,
-  never replaying history).
+  aren't re-issued), and `mads token rotate` says so. The Router's background followers
+  resubscribe when a rotation ends their stream, never replaying history: the
+  reactions Engine (digests, signals, folder notices, synthesis;
+  docs/REACTIONS-DESIGN.md) resubscribes from the head and sweeps each reader's
+  marker; gitstate and the title watcher place themselves at the log head first.
 - **Open streams end with their credential:** every authenticated request is watched;
   a rotation cancels them all at once (only those whose credential it killed), and a
   revoked scoped token ends its streams within a second (`localauth.Door`).

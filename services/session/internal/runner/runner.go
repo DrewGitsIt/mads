@@ -1262,7 +1262,7 @@ func (r *Runner) recordInjectionAudit(ctx context.Context, attribution contracts
 // busy, delivers the next one — all under one continuous lock hold, so a
 // concurrent Send or Inject can't steal the slot ahead of a message that
 // was already queued (FIFO ordering, decision 1). A run of queued digest
-// pushes (job.GenerateDigest, decision 4) from the same link at the front
+// pushes (the Router's digest reactor, decision 4) from the same link at the front
 // of the queue is coalesced into a single forced turn instead of one per
 // queued digest — see drainNextLocked. Any other queued injection (a real
 // user/leader message, or a digest from a different link) stops the
@@ -1452,11 +1452,11 @@ func (r *Runner) drainNextLocked() pendingInjection {
 
 // pushTurnEnded renders and resets the digest accumulator, appending a
 // TurnEnded envelope carrying the raw delta if the turn produced any
-// activity. The Router's digest watcher does the actual compression and
-// per-link fan-out (job.GenerateDigest) — this is just the trigger.
+// activity. The Router's digest reactor does the actual compression and
+// per-link fan-out (docs/REACTIONS-DESIGN.md) — this is just the hint.
 // digest_only marks a turn whose entries were solely digest-attributed
-// injections (a monitor's own forced turn): digestwatch skips spawning
-// another digest for it, so monitor chains can't self-amplify.
+// injections (a monitor's own forced turn): the digest reactor consumes it
+// without a digest, so monitor chains can't self-amplify.
 // Best-effort: a failure here logs and is skipped, never surfaced to the
 // caller, so a digest problem can never perturb the watched session's own
 // turn (docs/LINKED-SESSIONS-DESIGN.md decision 4).

@@ -252,6 +252,26 @@ Owed: the subject's signal events past the marker that are **still true**:
 | digest rows | ~15 (zombies) | 0 |
 | leader wakes | 1+ (stale crash) | 0 |
 
+### Measured (2026-12-04, a copy of the live database)
+
+558,119 events, 18 links, 89 sessions; the same copy for both. Per Router
+start, in-process, with fake agents, Fast Model and waker (overview with
+charts: `docs/reactions-owed-once.html`).
+
+| Per Router start | main | this branch |
+|---|---|---|
+| title jobs | 3,677 | 0 |
+| digest jobs | 111 | 0 |
+| Fast Model digest calls | 15 | 0 |
+| new digest rows | 15 | 0 |
+| leader wakes | 1 (`ses_71729a99`, the 2026-11-25 crash) | 0 |
+| events appended | 11,370 | 0 |
+| Data Service requests | 18,686 | 472 |
+| boot until quiet | 3.1–3.4 s | 21–33 ms |
+
+Migration 0039 on that copy: 1.3 ms up, 2.9 ms down; existing digest rows
+unchanged.
+
 ## Tests
 
 - A Router restart on a seeded log produces zero digest, signal, notice,

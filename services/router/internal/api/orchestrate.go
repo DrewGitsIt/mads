@@ -224,7 +224,7 @@ func (s *server) orchestrateTurnEnvelopes(ctx context.Context, subjectID string)
 // {"delta": "..."} payload into a turndigest.Turn for get_session_summary's
 // digest. turndigest.Parse recovers the structured Entry list (kind + text,
 // tool calls reduced to name+path) from the delta's rendered line format,
-// the same normalized shape GenerateDigest already builds from the same
+// the same normalized shape the digest reactor already builds from the same
 // payload for its own compression (services/router/internal/job/digest.go)
 // — a digest-of-already-normalized-data, not a re-summarization from
 // scratch. The turn carries no Number (2026-10-19): it used to be the
