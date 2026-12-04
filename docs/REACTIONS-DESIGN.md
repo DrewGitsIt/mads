@@ -88,7 +88,8 @@ the holdouts.
    - *Temporary* (a 429 `provider.RateLimitError`, a network error, a 5xx, a
      timeout, a Data Service error): the marker stays where it is, and the
      events stay owed for a later retry.
-   - *A Fast Model 4xx other than 429* (agreed 2026-12-04), e.g. a 401 bad
+   - *A Fast Model 4xx other than 429 and 408* (agreed 2026-12-04; 408 is a
+     timeout, so temporary), e.g. a 401 bad
      key or a 400 for a prompt past the context length, is permanent: the
      same call fails the same way every time.
    - *Retry budget* (agreed 2026-12-04): once a (reactor, key) has had at
@@ -263,8 +264,8 @@ Owed: the subject's signal events past the marker that are **still true**:
 - A permission request that has been resolved is not owed. A task that is
   no longer blocked is not owed.
 - Failures: unconfigured, unusable or rejected output moves the marker with
-  nothing delivered, and so does an endpoint's 4xx other than 429. A 429
-  leaves the marker in place and retries after `RetryAfter`. A network
+  nothing delivered, and so does an endpoint's 4xx other than 429 and 408.
+  A 429 or 408 leaves the marker in place and retries after `RetryAfter`. A network
   error retries. The retry budget consumes only with both its count and
   its span, once, at the last owed seq; a success resets it.
 - A turn that ends while the Router is down is digested once on boot.
@@ -412,8 +413,8 @@ Points the design left open, as built:
   non-429 reply (a 429 is still a `provider.RateLimitError`). Its message
   reads exactly as the old `fmt.Errorf` did, so other callers and logs are
   unchanged. `fastModelRetry` (digests and synthesis) treats a
-  `StatusError` with a 4xx other than 429 as permanent; a 5xx stays
-  temporary. 408 is a 4xx and so permanent too, as agreed.
+  `StatusError` with a 4xx other than 429 and 408 as permanent; a 408
+  (a timeout, decision 4) and a 5xx stay temporary.
 - **Provider mode** (`claude -p` and the other CLIs' one-shots) has no
   typed status: a failure there is an exit error with the CLI's text,
   which differs per provider. Only its rate limit is typed (already a

@@ -595,9 +595,10 @@ func statusEndpoint(t *testing.T, status int) *fastmodel.Runner {
 	return fastmodel.New(nil, fastmodel.Config{BaseURL: srv.URL})
 }
 
-// An endpoint's 4xx other than 429 (a bad key, a prompt past the context
-// length) is permanent: the owed turns are consumed at once, nothing
-// delivered. A 429 and a 5xx from the same endpoint stay owed.
+// An endpoint's 4xx other than 429 and 408 (a bad key, a prompt past the
+// context length) is permanent: the owed turns are consumed at once,
+// nothing delivered. A 429, a 408 and a 5xx from the same endpoint stay
+// owed.
 func TestDigestEndpointStatusClassified(t *testing.T) {
 	for _, tc := range []struct {
 		status  int
@@ -608,6 +609,7 @@ func TestDigestEndpointStatusClassified(t *testing.T) {
 		{http.StatusBadRequest, true, 0},
 		{http.StatusNotFound, true, 0},
 		{http.StatusTooManyRequests, false, 7 * time.Second},
+		{http.StatusRequestTimeout, false, 0},
 		{http.StatusBadGateway, false, 0},
 	} {
 		t.Run(http.StatusText(tc.status), func(t *testing.T) {

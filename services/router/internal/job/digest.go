@@ -264,9 +264,10 @@ func written(link contracts.Link, through int64, err error) reaction.Outcome {
 // (docs/REACTIONS-DESIGN.md decision 4). Permanent is temporary=false: the
 // caller consumes the owed events with nothing delivered. Permanent is no
 // backend configured, output that never parsed (fastmodel.IsSkippable),
-// or an endpoint's 4xx other than 429 (a bad key, a prompt past the
-// context length: the same call would fail the same way). Anything else
-// is temporary and retried: a 429 after its RetryAfter, and every other
+// or an endpoint's 4xx other than 429 and 408 (a bad key, a prompt past
+// the context length: the same call would fail the same way). Anything
+// else is temporary and retried: a 429 after its RetryAfter, a 408 (a
+// timeout, decision 4), and every other
 // error (the network, a 5xx, a timeout, the Data Service behind the
 // backend's config) on the Engine's backoff, within its retry budget.
 // Provider mode (claude -p and the like) has no typed status: its
@@ -280,7 +281,8 @@ func fastModelRetry(err error) (retry reaction.Retry, temporary bool) {
 		return reaction.Retry{After: rl.RetryAfter, Err: err}, true
 	}
 	var se *fastmodel.StatusError
-	if errors.As(err, &se) && se.Status >= 400 && se.Status < 500 && se.Status != http.StatusTooManyRequests {
+	if errors.As(err, &se) && se.Status >= 400 && se.Status < 500 && se.Status != http.StatusTooManyRequests &&
+		se.Status != http.StatusRequestTimeout {
 		return reaction.Retry{}, false
 	}
 	return reaction.Retry{Err: err}, true
