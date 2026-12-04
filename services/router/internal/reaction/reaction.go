@@ -168,6 +168,13 @@ type Engine struct {
 	// sweepTimers are the pending fallback sweeps after failed key lookups
 	// (one per reactor at most).
 	sweepTimers map[contracts.Reactor]timer
+	// inflight counts running reconciles; Run waits for them before it
+	// returns, so a shutdown can't cut the marker move after an effect
+	// (a wake already delivered) and have the next boot deliver it again.
+	// stopped (set by stopAll, under mu) refuses new ones, so no Add races
+	// that Wait.
+	inflight sync.WaitGroup
+	stopped  bool
 }
 
 type slotKey struct {
@@ -224,6 +231,10 @@ func (e *Engine) Run(ctx context.Context) {
 	e.mu.Lock()
 	e.ctx = ctx
 	e.mu.Unlock()
+	// Deferred in this order so stopAll runs first: no new reconcile
+	// starts, then the running ones finish (their marker moves are
+	// detached from ctx and bounded, advanceAfterEffect).
+	defer e.inflight.Wait()
 	defer e.stopAll()
 
 	var types []string
@@ -451,7 +462,7 @@ func (e *Engine) slotLocked(r Reactor, key string) *slot {
 func (e *Engine) fire(r Reactor, key string) {
 	e.mu.Lock()
 	ctx := e.ctx
-	if ctx == nil || ctx.Err() != nil || !e.enabled {
+	if ctx == nil || ctx.Err() != nil || !e.enabled || e.stopped {
 		e.mu.Unlock()
 		return
 	}
@@ -466,7 +477,9 @@ func (e *Engine) fire(r Reactor, key string) {
 		s.timer.Stop()
 		s.timer, s.gen = nil, 0
 	}
+	e.inflight.Add(1)
 	e.mu.Unlock()
+	defer e.inflight.Done()
 
 	rctx, cancel := context.WithTimeout(ctx, reconcileTimeout)
 	out, through := reconcileOnce(rctx, e.data, r, key)
@@ -554,10 +567,12 @@ func consumeOwed(ctx context.Context, data Data, reactor contracts.Reactor, key 
 	return err
 }
 
-// stopAll stops every pending timer once Run returns.
+// stopAll stops every pending timer once Run returns, and refuses new
+// reconciles.
 func (e *Engine) stopAll() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.stopped = true
 	for name, t := range e.sweepTimers {
 		t.Stop()
 		delete(e.sweepTimers, name)

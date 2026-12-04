@@ -770,3 +770,46 @@ func TestRetryBudgetConsumesFromTheCurrentMarker(t *testing.T) {
 		t.Fatalf("marker %d, want 3", got)
 	}
 }
+
+// Shutdown waits for a running reconcile: Run returns only once it has
+// finished, so the marker move after an effect isn't cut off and the next
+// boot doesn't deliver the effect again. No reconcile starts after Run has
+// begun to stop.
+func TestRunWaitsForRunningReconcile(t *testing.T) {
+	d := newFakeData()
+	d.cursors["k:s"] = 0
+	started, release := make(chan struct{}), make(chan struct{})
+	r := &fakeReactor{}
+	r.reconcile = func(key string, owed Owed) Outcome {
+		close(started)
+		<-release
+		return Consumed{Through: owed.Through()}
+	}
+	e := New(d, r)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); e.Run(ctx) }()
+	eventually(t, time.Second, func() bool { return d.streamCount() == 1 })
+
+	d.appendEvent("s", true)
+	<-started
+	cancel()
+	select {
+	case <-done:
+		t.Fatal("Run returned while a reconcile was still running")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Run didn't return once the reconcile finished")
+	}
+	if got := d.cursor("k:s"); got != 1 {
+		t.Fatalf("marker = %d after shutdown, want 1 (the reconcile's move kept)", got)
+	}
+	e.fire(r, "k:s")
+	if n := len(r.calls()); n != 1 {
+		t.Fatalf("%d reconciles, want none started after Run stopped", n)
+	}
+}

@@ -591,8 +591,15 @@ func main() {
 	// folder-change notices, task synthesis: follows the log from
 	// its head, sweeps every reader's marker at boot and on reconnect, and
 	// stays off (loudly) against a Data Service without markers.
+	// Waited for at shutdown (within reactionsWait): a running reconcile
+	// finishes its marker move, so the next boot doesn't wake a leader again
+	// for a signal it was already given.
 	reactions := reaction.New(data, job.Reactors(jobs, resolveFastModel)...)
-	go reactions.Run(ctx)
+	reactionsDone := make(chan struct{})
+	go func() {
+		defer close(reactionsDone)
+		reactions.Run(ctx)
+	}()
 
 	// A device whose grant drops below chat, or that is unpaired, loses its
 	// sign-ins.
@@ -644,8 +651,18 @@ func main() {
 		case <-time.After(meshFlushWait):
 			log.Printf("router: mesh shutdown didn't finish within %s", meshFlushWait)
 		}
+		select {
+		case <-reactionsDone:
+		case <-time.After(reactionsWait):
+			log.Printf("router: reactions didn't finish within %s; a reconcile cut off here may deliver again at the next boot", reactionsWait)
+		}
 	}
 }
+
+// reactionsWait bounds how long shutdown waits for running reconciles. By
+// then every child is stopped, so what's left is mostly the marker move
+// after an effect (advanceAfterEffect: a few seconds at worst).
+const reactionsWait = 5 * time.Second
 
 // meshFlushWait bounds how long shutdown waits for the mesh manager.
 const meshFlushWait = 4 * time.Second
