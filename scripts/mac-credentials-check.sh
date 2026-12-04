@@ -22,7 +22,13 @@ skip() { say "  SKIP  $*"; }
 
 work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/mads-credcheck.XXXXXX")"
 kc="$work/check.keychain-db"
-cleanup() { security delete-keychain "$kc" 2>/dev/null; rm -rf "$work"; }
+orig_list=""
+cleanup() {
+    # Put the user keychain search list back as it was, then drop ours.
+    [ -z "$orig_list" ] || eval "security list-keychains -d user -s $orig_list" 2>/dev/null
+    security delete-keychain "$kc" 2>/dev/null
+    rm -rf "$work"
+}
 trap cleanup EXIT
 
 say "1. The Developer ID certificate (MAC_CERT_P12_BASE64, MAC_CERT_PASSWORD)"
@@ -45,6 +51,10 @@ else
         bad "the certificate didn't import: a wrong MAC_CERT_PASSWORD, or not a .p12 ($out)"
     else
         security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pw" "$kc" >/dev/null 2>&1
+        # codesign finds identities only in keychains on the search list, as
+        # mac-keychain.sh arranges for the build; keep the others searchable.
+        orig_list="$(security list-keychains -d user | tr '\n' ' ')"
+        eval "security list-keychains -d user -s \"$kc\" $orig_list"
         ids="$(security find-identity -v -p codesigning "$kc")"
         identity="$(printf '%s\n' "$ids" | sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' | head -n 1)"
         if [ -z "$identity" ]; then
@@ -59,6 +69,7 @@ else
 fi
 
 say "2. Signing with it (hardened runtime, Apple's timestamp server)"
+signed=0
 if [ -z "$identity" ]; then
     skip "no usable identity"
 else
@@ -70,6 +81,7 @@ else
     elif ! out="$(codesign --verify --strict --verbose=2 "$work/mads-credcheck" 2>&1)"; then
         bad "the signature doesn't verify: $out"
     else
+        signed=1
         ok "signed and verified a test binary"
     fi
 fi
@@ -114,7 +126,7 @@ if [ "$route" = appleid ] && [ -n "$cert_team" ] && [ "$APPLE_TEAM_ID" != "$cert
 fi
 
 say "4. Together: notarize the test binary signed in step 2"
-if [ -z "$identity" ] || [ -z "$route" ] || [ ! -f "$work/mads-credcheck" ]; then
+if [ "$signed" -ne 1 ] || [ -z "$route" ]; then
     skip "needs steps 1-3 to pass"
 else
     ditto -c -k --keepParent "$work/mads-credcheck" "$work/credcheck.zip"
