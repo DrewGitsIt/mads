@@ -108,6 +108,10 @@ const (
 	retryMax     = 10 * time.Minute
 	// reconcileTimeout bounds one reconcile, as a job's run is bounded.
 	reconcileTimeout = 2 * time.Minute
+	// advanceTimeout/advanceAttempts bound the marker move after an
+	// effect, which runs detached from the reconcile's context.
+	advanceTimeout  = 5 * time.Second
+	advanceAttempts = 3
 	// keysTimeout bounds a live trigger's key lookup.
 	keysTimeout = 30 * time.Second
 	// eventsPage is the Data Service's one-shot batch cap: a full page
@@ -120,6 +124,10 @@ const (
 	connectInitialBackoff = 1 * time.Second
 	connectMaxBackoff     = 30 * time.Second
 )
+
+// advanceRetryWait is the pause between marker-move attempts (a var so
+// tests needn't wait it out).
+var advanceRetryWait = 250 * time.Millisecond
 
 // timer is the part of *time.Timer the Engine uses.
 type timer interface{ Stop() bool }
@@ -455,14 +463,41 @@ func ReconcileOnce(ctx context.Context, data Data, r Reactor, key string) (out O
 	if !ok || c.Moved || c.Through <= cur.ThroughSeq {
 		return out
 	}
-	_, err = data.AdvanceReactorCursor(ctx, r.Name(), key, cur.ThroughSeq, c.Through)
+	err = advanceAfterEffect(ctx, data, r.Name(), key, cur.ThroughSeq, c.Through)
 	switch {
 	case errors.Is(err, dataclient.ErrCursorMoved), errors.Is(err, dataclient.ErrNotFound):
 		// Another reconcile moved it first, or the key is gone.
 	case err != nil:
+		log.Printf("reactions: %s %s: MARKER NOT MOVED after the effect (%d -> %d): %v; "+
+			"the retry may repeat the effect", r.Name(), key, cur.ThroughSeq, c.Through, err)
 		return Retry{Err: fmt.Errorf("move marker: %w", err)}
 	}
 	return Consumed{Through: c.Through, Moved: true}
+}
+
+// advanceAfterEffect moves key's marker from expect to to once its effect
+// has happened. The effect can't be undone, so the move isn't left to the
+// reconcile's context: it runs detached from ctx's cancel and deadline
+// (a shutdown or the 2-minute bound mid-delivery), each attempt with its
+// own short timeout, retried a few times over a Data Service blip. A
+// failure here would make the next reconcile repeat the effect.
+// dataclient.ErrCursorMoved and ErrNotFound are returned at once (another
+// run won, or the key is gone).
+func advanceAfterEffect(ctx context.Context, data Data, reactor contracts.Reactor, key string, expect, to int64) error {
+	detached := context.WithoutCancel(ctx)
+	var err error
+	for attempt := range advanceAttempts {
+		if attempt > 0 {
+			time.Sleep(advanceRetryWait)
+		}
+		actx, cancel := context.WithTimeout(detached, advanceTimeout)
+		_, err = data.AdvanceReactorCursor(actx, reactor, key, expect, to)
+		cancel()
+		if err == nil || errors.Is(err, dataclient.ErrCursorMoved) || errors.Is(err, dataclient.ErrNotFound) {
+			return err
+		}
+	}
+	return err
 }
 
 // readOwed reads subject's events of types past since, paging past the

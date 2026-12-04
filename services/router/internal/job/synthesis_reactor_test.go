@@ -168,7 +168,9 @@ func TestSynthesisOffWithoutEndpoint(t *testing.T) {
 	sess := mustCreateSession(t, data, contracts.Session{Name: "config blip"})
 	before := reactorMarker(t, data, contracts.ReactorSynthesis, sess.ID)
 	endTurns(t, data, sess.ID, substantiveDelta)
-	failing := func(context.Context) (fastmodel.DynamicConfig, error) { return fastmodel.DynamicConfig{}, errors.New("data service down") }
+	failing := func(context.Context) (fastmodel.DynamicConfig, error) {
+		return fastmodel.DynamicConfig{}, errors.New("data service down")
+	}
 	runner := job.New(data, fastmodel.NewWithBackend(&scriptedBackend{}, fastmodel.Config{}), registryclient.New(""))
 	if out, ok := reconcileSynthesisWith(t, data, runner, failing, sess.ID).(reaction.Retry); !ok {
 		t.Fatalf("outcome on a failed config read = %#v, want Retry", out)

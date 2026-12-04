@@ -231,3 +231,58 @@ func TestSignalPushFailedRetries(t *testing.T) {
 		t.Fatalf("after the retry, held for the leader = %v, want 1", c)
 	}
 }
+
+// flakyAdvance is the Data Service with a marker move that fails: the
+// first failures calls return an error, and with cancelFirst the
+// reconcile's own context is cancelled as the move starts (a shutdown,
+// or the reconcile's deadline, landing just after the delivery).
+type flakyAdvance struct {
+	*dataclient.Client
+	failures    int
+	cancelFirst context.CancelFunc
+	calls       atomic.Int32
+}
+
+func (d *flakyAdvance) AdvanceReactorCursor(ctx context.Context, reactor contracts.Reactor, key string, expect, to int64) (contracts.ReactorCursor, error) {
+	n := int(d.calls.Add(1))
+	if n == 1 && d.cancelFirst != nil {
+		d.cancelFirst()
+	}
+	if n <= d.failures {
+		return contracts.ReactorCursor{}, &url.Error{Op: "Post", URL: "http://data", Err: context.DeadlineExceeded}
+	}
+	return d.Client.AdvanceReactorCursor(ctx, reactor, key, expect, to)
+}
+
+// A delivered signal's marker move survives a cancelled reconcile and a
+// Data Service blip: the next reconcile, once Data has recovered, finds
+// nothing owed and doesn't wake the leader again.
+func TestSignalMarkerMoveSurvivesCancelAndBlips(t *testing.T) {
+	for name, setup := range map[string]func(d *flakyAdvance, cancel context.CancelFunc){
+		"cancelled": func(d *flakyAdvance, cancel context.CancelFunc) { d.cancelFirst = cancel },
+		"blip":      func(d *flakyAdvance, _ context.CancelFunc) { d.failures = 1 },
+		"two blips": func(d *flakyAdvance, _ context.CancelFunc) { d.failures = 2 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSignalFixture(t)
+			seq := f.appendEvent(t, contracts.SessionCrashed, map[string]string{"reason": "exit status 1"})
+
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			flaky := &flakyAdvance{Client: f.data}
+			setup(flaky, cancel)
+			reaction.ReconcileOnce(ctx, flaky, job.NewSignalReactor(f.runner), f.link.ID)
+			if len(f.waker.wokenIDs()) != 1 {
+				t.Fatalf("woken %v, want the leader once", f.waker.wokenIDs())
+			}
+
+			f.reconcile(t) // Data recovered: the next trigger or sweep
+			if f.server.count() != 1 || len(f.waker.wokenIDs()) != 1 {
+				t.Fatalf("after recovery: %d deliveries, %d wakes; want 1 each", f.server.count(), len(f.waker.wokenIDs()))
+			}
+			if got := f.marker(t); got != seq {
+				t.Fatalf("marker = %d, want %d", got, seq)
+			}
+		})
+	}
+}

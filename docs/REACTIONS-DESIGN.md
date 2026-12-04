@@ -362,6 +362,13 @@ Points the design left open, as built:
   consumes rather than retries (logged), so a retry can't duplicate them;
   a failure before any landed is a Retry. The crash gap stays the only
   known duplicate.
+- **The marker move after an effect** (the Engine's compare-and-set for a
+  `Consumed` the reactor didn't move itself) runs detached from the
+  reconcile's cancel and deadline, 5 s per attempt, up to 3 attempts over
+  a Data Service blip, so a shutdown or blip just after a delivery doesn't
+  make the next reconcile repeat it (re-wake, duplicate proposals).
+  `ErrCursorMoved` still means another run won. If all attempts fail it
+  is logged loudly (`MARKER NOT MOVED`) and the outcome is a Retry.
 - **No synthesis cap.** Decision 5 caps digests only. The synthesis prompt
   is already bounded by `BuildSynthesisPrompt`'s own size cap, so a long
   outage can't make one call unbounded.
