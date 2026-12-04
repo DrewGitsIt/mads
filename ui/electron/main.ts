@@ -35,6 +35,7 @@ import {
 } from "./appUpdate";
 import { planRelaunch, startRelaunch, type RelaunchPlan } from "./relaunch";
 import { bootstrapServices, errorPageHtml, madsHome, RESTART_HREF, startingPageHtml, stopUp, stoppedPageHtml } from "./services";
+import { wantsSingleInstanceLock } from "./singleInstance";
 import { UpSupervisor } from "./upSupervisor";
 
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
@@ -57,6 +58,20 @@ const ICON_PNG = join(__dirname, "..", "assets", "icon", "mads.png");
 // never the user's real one).
 app.setPath("userData", process.env.MADS_USER_DATA_DIR || join(app.getPath("appData"), "mads-ui"));
 app.setName("mads");
+
+// One app per data directory (singleInstance.ts says which runs lock). A second
+// launch hands over to the first, which comes forward; this one exits before it
+// starts any services. A Relaunch (relaunch.ts) starts the new app only after
+// the old pid is gone, so its lock is free by then.
+const holdsLock = !wantsSingleInstanceLock({ packaged: app.isPackaged, userDataOverride: process.env.MADS_USER_DATA_DIR }) || app.requestSingleInstanceLock();
+if (!holdsLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    console.log("mads: another launch asked for this window; bringing it forward");
+    focusExistingWindow();
+  });
+}
 
 // Trimmed replacement for Electron's stock File/Edit/View/Window/Help menu,
 // which is out of theme and mostly dead weight for this app. We still need a
@@ -588,7 +603,20 @@ function createWindow(): void {
 
 let started = false;
 
+/** Brings the running app's window forward (a second launch), reopening one on macOS if none is left. */
+function focusExistingWindow(): void {
+  const win = BrowserWindow.getAllWindows()[0];
+  if (!win) {
+    if (started) createWindow();
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
 app.whenReady().then(async () => {
+  if (!holdsLock) return;
   if (process.execPath.includes("/Electron.app/")) app.dock?.setIcon(ICON_PNG);
   stopServicesOnQuit();
   // Before anything reads ROUTER_BASE_URL. On failure the error window is
