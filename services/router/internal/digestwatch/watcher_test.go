@@ -209,7 +209,7 @@ func startRouterWaking(t *testing.T, data *dataclient.Client, logs *logTail, res
 	titles, reactions := logs.count("digestwatch: subscribed to session.turn_ended"), logs.count("reactions: subscribed")
 	r.done.Add(2)
 	go func() { defer r.done.Done(); digestwatch.NewWatcher(data, jobs).Run(ctx) }()
-	go func() { defer r.done.Done(); reaction.New(data, job.Reactors(jobs)...).Run(ctx) }()
+	go func() { defer r.done.Done(); reaction.New(data, job.Reactors(jobs, endpointFastModel)...).Run(ctx) }()
 	eventually(t, 5*time.Second, func() bool {
 		return logs.count("digestwatch: subscribed to session.turn_ended") > titles &&
 			(logs.count("reactions: subscribed") > reactions || logs.count("reactions: OFF") > 0)
@@ -217,6 +217,12 @@ func startRouterWaking(t *testing.T, data *dataclient.Client, logs *logTail, res
 	time.Sleep(100 * time.Millisecond) // let the boot sweep finish
 	t.Cleanup(r.stop)
 	return r
+}
+
+// endpointFastModel resolves the Fast Model to an endpoint, so synthesis
+// runs (the stub backend answers it).
+func endpointFastModel(context.Context) (fastmodel.DynamicConfig, error) {
+	return fastmodel.DynamicConfig{BaseURL: "http://fast-model.test"}, nil
 }
 
 func (r *router) stop() {

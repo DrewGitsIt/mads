@@ -591,7 +591,7 @@ func main() {
 	// folder-change notices, task synthesis: follows the log from
 	// its head, sweeps every reader's marker at boot and on reconnect, and
 	// stays off (loudly) against a Data Service without markers.
-	reactions := reaction.New(data, job.Reactors(jobs)...)
+	reactions := reaction.New(data, job.Reactors(jobs, resolveFastModel)...)
 	go reactions.Run(ctx)
 
 	// A device whose grant drops below chat, or that is unpaired, loses its

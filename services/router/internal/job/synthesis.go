@@ -81,6 +81,11 @@ func turnDelta(env contracts.Envelope) string {
 // auto_approve (a config-level power-user preference) applies each
 // proposal immediately after creation.
 //
+// Synthesis runs only with a Fast Model endpoint configured (a resolved
+// BaseURL), as before the Engine: provider mode (`claude -p` and the like)
+// serves titles and digests but would spend tokens on every substantive
+// turn, so without an endpoint the owed turns are consumed with no call.
+//
 // Failures follow decision 4: no Fast Model backend configured, or output
 // that never parsed, consumes the owed turns with nothing proposed (it
 // used to stay dormant and replay everything on the first boot that had a
@@ -90,13 +95,32 @@ func turnDelta(env contracts.Envelope) string {
 // gap. A failed write after some proposals landed consumes rather than
 // retries, so a retry can't duplicate those.
 type SynthesisReactor struct {
-	jobs *Runner
+	jobs    *Runner
+	resolve FastModelResolver
 }
 
+// FastModelResolver resolves the Fast Model's current configuration, as
+// main.go's resolveFastModel does for fastmodel.NewDynamic.
+type FastModelResolver func(ctx context.Context) (fastmodel.DynamicConfig, error)
+
 // NewSynthesisReactor builds the synthesis reaction over jobs' Deps (the
-// Data Service, the Fast Model).
-func NewSynthesisReactor(jobs *Runner) *SynthesisReactor {
-	return &SynthesisReactor{jobs: jobs}
+// Data Service, the Fast Model). resolve gates it on a configured
+// endpoint; nil reads as no endpoint (synthesis off).
+func NewSynthesisReactor(jobs *Runner, resolve FastModelResolver) *SynthesisReactor {
+	return &SynthesisReactor{jobs: jobs, resolve: resolve}
+}
+
+// endpointConfigured reports whether the Fast Model resolves to an
+// endpoint (a BaseURL): the only mode synthesis runs in.
+func (r *SynthesisReactor) endpointConfigured(ctx context.Context) (bool, error) {
+	if r.resolve == nil {
+		return false, nil
+	}
+	cfg, err := r.resolve(ctx)
+	if err != nil {
+		return false, err
+	}
+	return cfg.BaseURL != "", nil
 }
 
 func (r *SynthesisReactor) Name() contracts.Reactor { return contracts.ReactorSynthesis }
@@ -155,6 +179,12 @@ func (r *SynthesisReactor) reconcile(ctx context.Context, deps Deps, sessionID s
 	}
 	if len(turns) == 0 {
 		return consume
+	}
+	switch on, err := r.endpointConfigured(ctx); {
+	case err != nil:
+		return reaction.Retry{Err: fmt.Errorf("synthesis: resolve the fast model: %w", err)}
+	case !on:
+		return consume // no endpoint: synthesis is off, the turns are not saved for later
 	}
 	if _, err := deps.Data.Session(ctx, sessionID); err != nil {
 		if errors.Is(err, dataclient.ErrNotFound) {

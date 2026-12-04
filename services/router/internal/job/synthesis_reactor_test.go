@@ -3,6 +3,7 @@ package job_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -26,9 +27,25 @@ func synthesizeTurns(t *testing.T, data *dataclient.Client, runner *job.Runner, 
 
 func reconcileSynthesis(t *testing.T, data *dataclient.Client, runner *job.Runner, sessionID string) reaction.Outcome {
 	t.Helper()
+	return reconcileSynthesisWith(t, data, runner, endpointFastModel, sessionID)
+}
+
+func reconcileSynthesisWith(t *testing.T, data *dataclient.Client, runner *job.Runner, resolve job.FastModelResolver, sessionID string) reaction.Outcome {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	return reaction.ReconcileOnce(ctx, data, job.NewSynthesisReactor(runner), sessionID)
+	return reaction.ReconcileOnce(ctx, data, job.NewSynthesisReactor(runner, resolve), sessionID)
+}
+
+// endpointFastModel resolves the Fast Model to an endpoint: synthesis on.
+func endpointFastModel(context.Context) (fastmodel.DynamicConfig, error) {
+	return fastmodel.DynamicConfig{BaseURL: "http://fast-model.test"}, nil
+}
+
+// providerFastModel resolves the Fast Model to a provider (`claude -p`):
+// no endpoint, so synthesis is off.
+func providerFastModel(context.Context) (fastmodel.DynamicConfig, error) {
+	return fastmodel.DynamicConfig{Model: "haiku"}, nil
 }
 
 func mustJSON(t *testing.T, v any) json.RawMessage {
@@ -54,7 +71,7 @@ const substantiveDelta = "user: add a rate limiter\ntool: edit login.go\n"
 // Only a substantive turn triggers a synthesis; an ordinary one is
 // consumed by the next reconcile without a Fast Model call of its own.
 func TestSynthesisKeysOnlySubstantiveTurns(t *testing.T) {
-	r := job.NewSynthesisReactor(nil)
+	r := job.NewSynthesisReactor(nil, nil)
 	for _, tc := range []struct {
 		delta string
 		want  int
@@ -115,6 +132,49 @@ func TestSynthesisUnconfiguredConsumes(t *testing.T) {
 	reconcileSynthesis(t, data, job.New(data, fastmodel.NewWithBackend(backend, fastmodel.Config{}), registryclient.New("")), sess.ID)
 	if backend.calls != 0 || proposalCount(t, data, sess.ID) != 0 {
 		t.Fatalf("a later backend synthesized consumed turns: calls %d, proposals %d", backend.calls, proposalCount(t, data, sess.ID))
+	}
+}
+
+// Synthesis stays off without a Fast Model endpoint, as before the Engine:
+// in provider mode (or with none), owed substantive turns are consumed
+// with no model call, and an endpoint configured later doesn't synthesize
+// them. A failed config read is a Retry.
+func TestSynthesisOffWithoutEndpoint(t *testing.T) {
+	for name, resolve := range map[string]job.FastModelResolver{"provider mode": providerFastModel, "no resolver": nil} {
+		t.Run(name, func(t *testing.T) {
+			data := dataclient.New(datatest.Start(t), "router")
+			sess := mustCreateSession(t, data, contracts.Session{Name: "no endpoint"})
+			backend := &scriptedBackend{reply: `{"create_tasks":[{"title":"x"}]}`}
+			runner := job.New(data, fastmodel.NewWithBackend(backend, fastmodel.Config{}), registryclient.New(""))
+			seq := endTurns(t, data, sess.ID, substantiveDelta)[0]
+
+			if out, ok := reconcileSynthesisWith(t, data, runner, resolve, sess.ID).(reaction.Consumed); !ok {
+				t.Fatalf("outcome = %#v, want Consumed", out)
+			}
+			if backend.calls != 0 || proposalCount(t, data, sess.ID) != 0 {
+				t.Fatalf("without an endpoint: calls %d, proposals %d; want 0 and 0", backend.calls, proposalCount(t, data, sess.ID))
+			}
+			if got := reactorMarker(t, data, contracts.ReactorSynthesis, sess.ID); got != seq {
+				t.Fatalf("marker = %d, want %d (consumed)", got, seq)
+			}
+			reconcileSynthesis(t, data, runner, sess.ID) // an endpoint configured later
+			if backend.calls != 0 {
+				t.Fatalf("an endpoint configured later synthesized consumed turns: %d call(s)", backend.calls)
+			}
+		})
+	}
+
+	data := dataclient.New(datatest.Start(t), "router")
+	sess := mustCreateSession(t, data, contracts.Session{Name: "config blip"})
+	before := reactorMarker(t, data, contracts.ReactorSynthesis, sess.ID)
+	endTurns(t, data, sess.ID, substantiveDelta)
+	failing := func(context.Context) (fastmodel.DynamicConfig, error) { return fastmodel.DynamicConfig{}, errors.New("data service down") }
+	runner := job.New(data, fastmodel.NewWithBackend(&scriptedBackend{}, fastmodel.Config{}), registryclient.New(""))
+	if out, ok := reconcileSynthesisWith(t, data, runner, failing, sess.ID).(reaction.Retry); !ok {
+		t.Fatalf("outcome on a failed config read = %#v, want Retry", out)
+	}
+	if got := reactorMarker(t, data, contracts.ReactorSynthesis, sess.ID); got != before {
+		t.Fatalf("marker moved to %d on a failed config read", got)
 	}
 }
 

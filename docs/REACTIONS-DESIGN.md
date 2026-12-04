@@ -349,9 +349,15 @@ Points the design left open, as built:
   doesn't repeat them. A merge with no files is not a notice.
 - **Synthesis keys** only on substantive turns, so an ordinary turn neither
   triggers a reconcile nor restarts a pending debounce; it is consumed by
-  the next one. "No backend" needs no separate check any more: the dynamic
-  Fast Model reports it as `ErrBackendUnconfigured`, which the shared
-  classifier (`fastModelRetry`, also the digest's) treats as permanent.
+  the next one. **Synthesis runs only with a Fast Model endpoint** (a
+  resolved `BaseURL`), as `synthwatch` did: "no endpoint" is not "no
+  backend", since provider mode runs `claude -p` (or similar) for titles
+  and digests, and synthesis would spend tokens on every substantive turn.
+  Without an endpoint the owed turns are consumed with no call, so an
+  endpoint configured later doesn't synthesize them; a failed config read
+  is a Retry. With an endpoint that the dynamic Fast Model still reports as
+  `ErrBackendUnconfigured`, the shared classifier (`fastModelRetry`, also
+  the digest's) treats it as permanent.
 - **A proposal write that fails** after some proposals of the batch landed
   consumes rather than retries (logged), so a retry can't duplicate them;
   a failure before any landed is a Retry. The crash gap stays the only
