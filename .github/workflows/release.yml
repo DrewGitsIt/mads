@@ -96,8 +96,10 @@ jobs:
           - runner: macos-latest
             arch: arm64
     runs-on: ${{ matrix.runner }}
-    # A runner that is never acquired, or a stuck notarization, must not hang a release.
-    timeout-minutes: 90
+    # A runner that is never acquired, or a stuck notarization, must not hang a
+    # release. Apple held a new team's submissions 20+ minutes (2026-12-04), and
+    # a job waits on it twice (bin/* and the app, overlapping), so leave room.
+    timeout-minutes: 150
     environment: ${{ github.event_name == 'push' && 'release' || '' }}
     steps:
       - uses: actions/checkout@v4
