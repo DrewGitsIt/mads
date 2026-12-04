@@ -1,0 +1,263 @@
+# Router reactions — design (agreed 2026-12-04)
+
+Scope: the four Router watchers that turn events into effects — link digests,
+link signals, folder-change notices, task synthesis. The event log, the Data
+Service's `/events` semantics and every other consumer stay as they are.
+
+## Problem
+
+Each watcher reacts to an event *having happened*, and every Router start
+reads the whole log again (`consumeForever` starts at `since = 0`,
+`services/router/internal/digestwatch/watcher.go`,
+`services/router/internal/synthwatch/watcher.go`). So every effect fires
+again on every boot, whatever has happened since.
+
+Measured on the live database (Router starts on 2026-12-03 20:48 and 20:51
+UTC):
+
+| Per Router start | Count | Effect |
+|---|---|---|
+| `session.turn_ended` replayed | 3,657 | every turn ever, oldest first |
+| session title jobs | 3,657 | cheap no-ops, but 3,657 of them |
+| digest jobs | 112 | one per session, covering its **whole** history ("Over 218 prior turns…") |
+| digest rows written | 15 | one per reading link, including ones Drew had **discarded** |
+| signal jobs | 2 | the 2026-11-25 crash of "Mads mobile app", replayed |
+| leader wakes | 1 | `ses_71729a99` woken for a full turn: 12-01 ×2, 12-03 ×2, 12-04 ×1 |
+
+Two user-facing failures follow:
+
+- **Zombie digests.** Discard marks a row. The replay writes a new row from
+  the same turns, so a discarded digest comes back after the next restart.
+  Drew discarded 9 on 12-03 17:49; the 20:51 start rewrote them as 586, 592
+  and 598. Nothing could de-duplicate them: `from_turn` and `to_turn` are 0
+  on every row.
+- **Wakes for things that are no longer true.** A crash nine days old, whose
+  session has restarted many times since, wakes its leader on every Router
+  start, and that wake also flushes the stale mailbox into the leader's
+  context.
+
+## The rule (agreed with Drew)
+
+> A digest or signal is owed once. Once it is delivered or discarded, it is
+> no longer relevant. The event that caused it is still valid, but it must
+> never cause it again.
+
+## Pattern: level-triggered reactions
+
+Today the reactions are **edge-triggered**: "an event arrived, so act". The
+fix makes them **level-triggered**: an event is only a hint to check
+whether anything is owed. What happens is decided from current state.
+
+```
+OLD   event ─────────────────────────────► effect
+      (replay = the effect again; discard and recovery are ignored)
+
+NEW   event ──► hint ──► reconcile(reactor, key)
+      boot ────────────► │  owed = events past this reader's marker
+      reconnect ───────► │         that are still true
+                         ├─ nothing owed ──► move the marker, do nothing
+                         └─ owed ──────────► create the effect and move the marker,
+                                             in one step
+```
+
+Mads already works this way elsewhere: `gitstate` (an event means
+"recompute"), the pipeline engine ("the stream is an optimization —
+rescans and the poll fallback keep the run correct"), `FollowGrants`
+(starts at the head), the UI event bus (snapshot plus live updates since
+2026-11-21), and the stranded-delegates boot sweep. These four watchers are
+the holdouts.
+
+## Decisions (agreed 2026-12-03)
+
+1. **One design for all four reactions.** A shared reconcile helper, not
+   four bespoke fixes.
+2. **Per-reader markers, moved at creation (option A).** Each reader has a
+   "handled through" event seq. The marker moves when a digest or signal is
+   *created*, not when it is delivered or discarded. Delivering or
+   discarding just removes the row, so any digest can be discarded in any
+   order and is never proposed again. The held-updates UI and discard API
+   are unchanged.
+3. **A crash that has recovered is owed nothing.** A crash is owed only if
+   the session hasn't started since.
+4. **The handler classifies failures.**
+   - *Permanent* (no Fast Model configured, unusable output, a rejected reply): the
+     owed events are consumed. The marker moves, nothing is delivered, and the
+     work is never expected again. This replaces today's truncated-verbatim
+     fallback for an unconfigured backend. Short turns that never needed the
+     model are still delivered verbatim.
+   - *Temporary* (a 429 `provider.RateLimitError`, a network error, a 5xx, a
+     timeout, a Data Service error): the marker stays where it is, and the
+     events stay owed for a later retry.
+5. **Digest size cap (agreed 2026-12-04).** A digest covers at most the 20
+   most recent owed turns; older owed turns are consumed. This bounds catch-up
+   after a long temporary outage.
+6. **Combined signal notices (agreed 2026-12-04).** All owed signals for one
+   link in one reconcile go out as one notice: at most one wake.
+
+## Design
+
+### Markers
+
+New table (migration 0039):
+
+```sql
+CREATE TABLE reactor_cursors (
+  reactor     TEXT NOT NULL,   -- digest | signal | folder_notice | synthesis
+  key         TEXT NOT NULL,   -- link id (digest, signal) or session id
+  through_seq INTEGER NOT NULL,
+  updated_at  TEXT NOT NULL,
+  PRIMARY KEY (reactor, key)
+);
+```
+
+- **Seeding.** The migration inserts a marker at `MAX(events.seq)` for every
+  existing link (`digest`, `signal`) and session (`folder_notice`,
+  `synthesis`). Nothing in history is owed after the upgrade. Existing held
+  and mailbox rows are left alone.
+- **New links and sessions** get their markers at the head in the same
+  transaction that creates them. This matches today's behaviour: a new link
+  only hears about future turns.
+- **Moving a marker** is compare-and-set: `advance(reactor, key, expect, to)`
+  fails if the marker isn't at `expect`. For digests, the row insert and the
+  marker move are one Data Service call
+  (`POST /links/{id}/digests` with `expect_through` and `through`), so a
+  digest is never written without its marker moving, and vice versa.
+- **Source anchors.** `link_digests` gains `from_seq` and `to_seq`: the
+  `turn_ended` events a digest covers. The existing `from_turn` and
+  `to_turn` stay as display turn numbers.
+- **A missing marker** shouldn't happen. If it does, it is created at the head
+  and logged, rather than treated as 0.
+
+### The reconcile helper (`services/router/internal/reaction`)
+
+One small package that the four reactions plug into:
+
+```go
+type Reactor interface {
+    Name() string                                  // "digest", "signal", ...
+    Types() []contracts.EventType                  // its trigger events
+    Keys(ctx, env) []string                        // which readers an event concerns
+    Reconcile(ctx, key string, owed []contracts.Envelope) Outcome
+}
+// Outcome: Consumed{through} | Retry{after}
+```
+
+- **Triggers.**
+  - *Live:* subscribe from the head (`EventsHead`, as `FollowGrants` does);
+    each event schedules `reconcile(reactor, key)` after the reactor's
+    debounce (digests `DigestDebounceMS`, synthesis
+    `SynthesisDebounceMS`, signals and notices immediately).
+  - *Boot:* subscribe first, then sweep every key, so nothing falls between
+    the sweep and the stream.
+  - *Reconnect:* the same sweep.
+  - *Retry:* a timer after a `Retry` outcome, honouring `RetryAfter`;
+    otherwise 30 s doubling to 10 min. The next live trigger also retries.
+- **Owed events** are read from the log: `Events(since = marker, subject,
+  types)`, paged at the 500-row batch limit.
+- **One run per key.** At most one reconcile runs per (reactor, key). A
+  trigger that arrives mid-run sets a rerun flag. The compare-and-set is the
+  backstop if two Routers ever overlap.
+- A sweep where nothing is owed costs one indexed read per key (dozens of
+  links), not 3,657 jobs.
+
+### Digests (key: link)
+
+- **Readers:** read links that aren't self-links. `manual_only` links have
+  nothing pushed, but their marker still moves, so switching cadence later
+  doesn't dump history on them.
+- **Owed:** the subject's `session.turn_ended` events past the marker.
+  `digest_only` turns (a monitor's own forced turns) are consumed silently,
+  as they are excluded today.
+- **Batching:** links on the same subject with the same marker share one
+  Fast Model call. In practice that's all of them.
+- **Result:**
+  - *awake per_turn leader:* write the row and move the marker, then inject;
+    if the inject fails, the row stays as a held update instead of being lost;
+  - *sleeping per_turn leader:* a held row, as today;
+  - *on_signal:* a mailbox row, as today.
+- **Failures** follow decision 4.
+
+### Signals (key: link)
+
+Owed: the subject's signal events past the marker that are **still true**:
+
+| Signal | Still true when |
+|---|---|
+| `session.crashed` | the subject hasn't started since (no `session.provisioning` `agent_starting` after it) |
+| `session.permission_requested` | no `session.permission_resolved` with the same `request_id` after it |
+| `task.status_changed` → done, blocked, wont_do or needs_review | the task still exists and its status is still that |
+
+- Signals that are no longer true are consumed silently.
+- All owed signals for one link in one reconcile go out as **one** notice:
+  at most one wake, which wakes if any of the signals wakes. Today there is
+  one wake per signal.
+- The marker moves once the notice is delivered or held.
+- If both the wake and the hold fail (`pushFailed`), it's a `Retry`.
+- Implicit hand-raiser links behave as today: task terminals only.
+
+### Folder-change notices (key: session)
+
+- **Owed:** `merge.completed` with `waited_out` (and not `land`), past the
+  marker, whose session is **live and hasn't restarted since the merge**.
+  The agent that was working when the merge landed is the only one the
+  notice is for.
+- **Otherwise** the notice is consumed. Today a notice for a session that
+  isn't running is already dropped; a replay just sends it to a later run
+  instead.
+
+### Synthesis (key: session)
+
+- **Owed:** substantive `turn_ended` events past the marker.
+- **No backend configured** is permanent: the events are consumed, which
+  replaces today's "stay dormant, and replay everything on the first boot
+  that has a backend".
+- **Write order:** the proposals are written before the marker moves. A
+  Router crash between the two can produce one duplicate proposal batch.
+  That is accepted, and noted as the one known at-least-once gap.
+
+### Not changing
+
+- `/events` semantics (`since = 0` still means "from the start"), the UI
+  bus, `gitstate`, `FollowGrants`, mesh, the pipeline engine.
+- The session title job. It is already level-triggered (a no-op once a
+  session is named); it simply stops being fed 3,657 replayed events when
+  the turn watcher subscribes from the head.
+- The held-updates UI, Discard and Restore, and mailbox caps.
+
+### Version skew
+
+- **New Router, old Data Service** (no `reactor_cursors`): the reactions stay
+  off and the Router logs it loudly, matching the event bus's "skew fails
+  loudly" decision. It never falls back to replaying.
+- **Old Router, new Data Service:** behaves as today.
+
+## Cost per Router start
+
+| | Now | After |
+|---|---|---|
+| events re-read | 3,657 turn_ended + every signal | 0 (sweep: one read per key) |
+| title jobs | 3,657 | 0 |
+| Fast Model calls | up to 112 | 0, unless a turn was really missed |
+| digest rows | ~15 (zombies) | 0 |
+| leader wakes | 1+ (stale crash) | 0 |
+
+## Tests
+
+- A Router restart on a seeded log produces zero digest, signal, notice,
+  synthesis and title jobs.
+- A digest discarded, then a Router restart: it is not proposed again. The
+  same holds for discarding several digests in any order, and for Restore
+  followed by a restart.
+- The 2026-11-25 shape: a crash followed by a session start is not owed.
+  A crash with no start since is owed exactly once.
+- A permission request that has been resolved is not owed. A task that is
+  no longer blocked is not owed.
+- Failures: unconfigured, unusable or rejected output moves the marker with
+  nothing delivered. A 429 leaves the marker in place and retries after
+  `RetryAfter`. A network error retries.
+- A turn that ends while the Router is down is digested once on boot.
+- Two reconciles racing on one link produce exactly one row.
+- Migration seeding: after upgrade, no history is owed, and existing held
+  rows are untouched.
+- Skew: a new Router against an old Data Service logs, and runs no
+  reactions.
