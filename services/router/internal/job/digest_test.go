@@ -581,6 +581,63 @@ func TestDigestTemporaryFailuresRetry(t *testing.T) {
 	}
 }
 
+// statusEndpoint is an OpenAI-compatible endpoint that answers every call
+// with status (and a Retry-After for a 429).
+func statusEndpoint(t *testing.T, status int) *fastmodel.Runner {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if status == http.StatusTooManyRequests {
+			w.Header().Set("Retry-After", "7")
+		}
+		http.Error(w, "nope", status)
+	}))
+	t.Cleanup(srv.Close)
+	return fastmodel.New(nil, fastmodel.Config{BaseURL: srv.URL})
+}
+
+// An endpoint's 4xx other than 429 (a bad key, a prompt past the context
+// length) is permanent: the owed turns are consumed at once, nothing
+// delivered. A 429 and a 5xx from the same endpoint stay owed.
+func TestDigestEndpointStatusClassified(t *testing.T) {
+	for _, tc := range []struct {
+		status  int
+		consume bool
+		after   time.Duration
+	}{
+		{http.StatusUnauthorized, true, 0},
+		{http.StatusBadRequest, true, 0},
+		{http.StatusNotFound, true, 0},
+		{http.StatusTooManyRequests, false, 7 * time.Second},
+		{http.StatusBadGateway, false, 0},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			data := dataclient.New(datatest.Start(t), "router")
+			enableLinkedSessions(t, data)
+			watched := mustCreateSession(t, data, contracts.Session{Name: "watched"})
+			monitor := mustCreateSession(t, data, contracts.Session{Name: "monitor"})
+			link := mustCreateLink(t, data, contracts.LinkRequest{
+				GrantingSessionID: monitor.ID, SubjectSessionID: watched.ID,
+				Grants: []contracts.Grant{contracts.GrantRead}, Cadence: contracts.CadenceOnSignal,
+			})
+			runner := job.New(data, statusEndpoint(t, tc.status), registryclient.New(""))
+			before := marker(t, data, link.ID)
+
+			out := digestTurnsEnded(t, data, runner, watched.ID, longDelta)[link.ID]
+			got := marker(t, data, link.ID)
+			if tc.consume {
+				if _, ok := out.(reaction.Consumed); !ok || got == before {
+					t.Fatalf("outcome = %#v, marker %d -> %d; want Consumed past the turn", out, before, got)
+				}
+			} else if retry, ok := out.(reaction.Retry); !ok || retry.After != tc.after || got != before {
+				t.Fatalf("outcome = %#v, marker %d -> %d; want Retry after %s, marker put", out, before, got, tc.after)
+			}
+			if n := heldCount(t, data, monitor.ID); n != 0 {
+				t.Fatalf("held %d digests on a failed call, want none", n)
+			}
+		})
+	}
+}
+
 // barrierBackend holds every call until n have arrived, so two reconciles
 // are sure to overlap.
 type barrierBackend struct {

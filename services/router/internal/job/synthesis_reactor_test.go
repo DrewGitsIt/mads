@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -177,6 +178,25 @@ func TestSynthesisOffWithoutEndpoint(t *testing.T) {
 	}
 	if got := reactorMarker(t, data, contracts.ReactorSynthesis, sess.ID); got != before {
 		t.Fatalf("marker moved to %d on a failed config read", got)
+	}
+}
+
+// An endpoint's 401 is permanent: the owed turns are consumed at once and
+// nothing is proposed.
+func TestSynthesisEndpoint4xxConsumes(t *testing.T) {
+	data := dataclient.New(datatest.Start(t), "router")
+	sess := mustCreateSession(t, data, contracts.Session{Name: "bad key"})
+	runner := job.New(data, statusEndpoint(t, http.StatusUnauthorized), registryclient.New(""))
+
+	out := synthesizeTurns(t, data, runner, sess.ID, substantiveDelta)
+	if _, ok := out.(reaction.Consumed); !ok {
+		t.Fatalf("outcome = %#v, want Consumed", out)
+	}
+	if got := reactorMarker(t, data, contracts.ReactorSynthesis, sess.ID); got == 0 {
+		t.Fatal("marker didn't move on a 401")
+	}
+	if n := proposalCount(t, data, sess.ID); n != 0 {
+		t.Fatalf("proposals = %d, want none", n)
 	}
 }
 
