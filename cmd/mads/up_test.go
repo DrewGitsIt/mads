@@ -509,3 +509,38 @@ func TestChildEnvDropsTheShellsIdentity(t *testing.T) {
 		t.Fatalf("childEnv = %v, want %v", got, want)
 	}
 }
+
+// An install an updater from before the Update Service made (v0.1.0-rc.3
+// and older copy only the programs they knew) has no bin/update. mads up
+// still starts it, without updates, instead of refusing the install and
+// making the switch roll back (found updating Drew's workstation rc.3 to
+// rc.8, 2026-12-03).
+func TestUpStartsAnInstallWithoutTheUpdateService(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds seven programs")
+	}
+	home := t.TempDir()
+	buildInstall(t, home, "v9.9.9-test")
+	instDir, err := installdir.New(home).CurrentDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	instDir, _ = filepath.EvalSymlinks(instDir)
+	if err := os.Remove(filepath.Join(instDir, "bin", "update")); err != nil {
+		t.Fatal(err)
+	}
+	routerAddr := freeAddr(t)
+	env := []string{"MADS_DATA_ADDR=" + freeAddr(t), "MADS_ROUTER_ADDR=" + routerAddr, "MADS_UPDATE_ADDR=" + freeAddr(t), "MADS_APP_LOG_DIR=" + t.TempDir()}
+	p := startUp(t, home, env, "--exit-on-stdin-close")
+	if got, want := p.waitReady(t), "mads up: ready http://"+routerAddr; got != want {
+		t.Fatalf("ready line %q, want %q", got, want)
+	}
+	if pid := pidOf(instDir, "update"); pid != 0 {
+		t.Fatalf("an update service is running (pid %d) from an install without one", pid)
+	}
+	for _, name := range []string{"data", "router", "mesh"} {
+		if pidOf(instDir, name) == 0 {
+			t.Errorf("%s isn't running: %v", name, runningFrom(instDir))
+		}
+	}
+}

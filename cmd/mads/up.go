@@ -117,7 +117,11 @@ func parseUpArgs(args []string) (opts upOptions, help bool, err error) {
 
 // checkInstallComplete: dir holds every program and the UI mads up runs.
 func checkInstallComplete(dir string) error {
-	for _, f := range []string{"bin/data", "bin/router", "bin/session", "bin/pipeline", "bin/mesh", "bin/update", "ui/index.html"} {
+	// bin/update is not required: an updater from before the Update Service
+	// (v0.1.0-rc.3 and older) installs only the programs it knew, and mads up
+	// must still start such an install (it runs without updates; see
+	// startServices).
+	for _, f := range []string{"bin/data", "bin/router", "bin/session", "bin/pipeline", "bin/mesh", "ui/index.html"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			return fmt.Errorf("up: the install at %s is incomplete: %s is missing", dir, f)
 		}
@@ -244,6 +248,9 @@ type upRun struct {
 	warnings   chan []string
 
 	updateFails int // consecutive quick deaths of the Update Service (its restart backoff)
+	// noUpdateService: the install has no bin/update, so nothing starts or
+	// restarts it.
+	noUpdateService bool
 }
 
 func (u *upRun) logf(format string, a ...any) {
@@ -442,7 +449,11 @@ func (u *upRun) startServices(ctx context.Context) error {
 	// Router only when a request arrives. Start it first so its boot overlaps
 	// Data's, and wait for it last (below).
 	var upd *upService
-	if !updateUp {
+	if !updateUp && !u.hasUpdateService() {
+		u.logf("this install has no Update Service (bin/update; it was installed by an updater from before v0.1.0-rc.4): mads runs, but can't check for or install updates until a complete install replaces it")
+		u.noUpdateService = true
+	}
+	if !updateUp && !u.noUpdateService {
 		var err error
 		if upd, err = u.startUpdate(); err != nil {
 			// Not fatal (see supervise): the retry timer picks it up.
@@ -508,6 +519,12 @@ func (u *upRun) startServices(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// hasUpdateService: this install has the Update Service's binary.
+func (u *upRun) hasUpdateService() bool {
+	_, err := os.Stat(filepath.Join(u.installDir, "bin", "update"))
+	return err == nil
 }
 
 // startUpdate starts the Update Service from this install.
