@@ -305,8 +305,8 @@ export async function pollRetro(
 /**
  * POST /sessions/{id}/messages — drives a real chat turn against a running
  * (fake-provider) session, mirroring what Composer.tsx sends. Used to
- * trigger the real digest pipeline (session.turn_ended -> digestwatch ->
- * job.GenerateDigest), not a shortcut around it (linked-sessions.spec.ts,
+ * trigger the real digest pipeline (session.turn_ended -> the reactions
+ * Engine's digest reactor, docs/REACTIONS-DESIGN.md), not a shortcut around it (linked-sessions.spec.ts,
  * ui/src/features/sessions/HANDOFF.md decision D7).
  */
 export async function sendChatMessage(
@@ -339,8 +339,7 @@ export async function injectLinkMessage(
 /**
  * Polls GET /sessions/{id}/transcript for a message whose text contains
  * substring — decouples "wait for the async digest pipeline
- * (session.turn_ended -> digestwatch -> job.GenerateDigest -> FastModel ->
- * deliverDigest)" from the UI assertion that the digest card renders,
+ * (session.turn_ended -> digest reactor -> FastModel -> deliverDigest)" from the UI assertion that the digest card renders,
  * mirroring pollRetro's approach to the retro pipeline.
  */
 export async function pollTranscriptContains(
