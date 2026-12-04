@@ -57,7 +57,7 @@ function servicesStep(state: UpdateBannerState): UpdateStep | null {
     case "pending":
       return state.supervised
         ? step(capitalize(restartsWhenIdleText(state.working)), "warn", ["restart_now", "later"])
-        : step("Restart mads to finish. Its services weren't started by mads up.", "warn", ["later"]);
+        : step("Can't switch here: these services weren't started by mads up. Quit, then open the installed mads app to finish.", "warn", ["later"]);
     case "restarting":
       return step("Restarting…", "info");
     case "switched":

@@ -81,7 +81,7 @@ export function describeUpdate({ status, check, checking, restarting, sawSupervi
   if (pending && !status.supervisor.present) {
     return view({
       tone: "warn",
-      text: `${target} is ready. Restart mads to finish (the app's services weren't started by mads up).`,
+      text: `${target} is ready, but ${UNSUPERVISED}`,
       actions: ["later"],
     });
   }
@@ -110,6 +110,11 @@ export function describeUpdate({ status, check, checking, restarting, sawSupervi
       progress: { done: stage.done, total: stage.total },
       actions: [],
     });
+  }
+  if (stage.phase === "staged" && !status.supervisor.present) {
+    // Nothing here would carry out a switch (a source checkout's app.sh):
+    // say so instead of offering a restart that does nothing.
+    return view({ tone: "warn", text: `${showVersion(stage.version)} is ready, but ${UNSUPERVISED}`, actions: [] });
   }
   if (stage.phase === "staged") {
     return view({
@@ -144,6 +149,10 @@ export function describeUpdate({ status, check, checking, restarting, sawSupervi
   if (latest.detail) return view({ tone: "warn", text: latest.detail, actions: [] });
   return view({ tone: "ok", text: "You’re on the latest release.", actions: [] });
 }
+
+/** Why a device without `mads up` can't switch, and what to do (one sentence's end). */
+export const UNSUPERVISED =
+  "this mads can't switch to it: its services weren't started by `mads up` (a source checkout's scripts/app.sh starts them directly). Quit, then open the installed mads app to finish.";
 
 /** Whether the About card should keep polling /update/status (every 2s). */
 export function needsPolling(status: UpdateStatus | null, restarting: boolean): boolean {

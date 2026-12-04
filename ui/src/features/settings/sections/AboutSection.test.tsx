@@ -119,7 +119,7 @@ describe("AboutSection", () => {
   });
 
   it("staged: Restart when idle requests it, shows who is working, and Later withdraws", async () => {
-    const staged: UpdateStatus = { ...fixtureUpdateStatus, stage: { phase: "staged", version: "v0.5.0", done: 0, total: 0 } };
+    const staged: UpdateStatus = { ...fixtureUpdateStatus, stage: { phase: "staged", version: "v0.5.0", done: 0, total: 0 }, supervisor: { present: true, switch: null } };
     const fetchMock = stubRouter({ check: newer, status: staged });
     render(<AboutSection config={makeConfig()} />);
     await waitFor(() => expect(screen.getByText("v0.5.0 is ready.")).toBeTruthy());

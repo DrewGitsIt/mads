@@ -98,6 +98,18 @@ func TestAdminDeviceUpdatesAHostOverTheMesh(t *testing.T) {
 		}
 	}
 
+	// No `mads up` on the host (a source checkout's app.sh): refused before
+	// anything is downloaded, since nothing would carry out the switch.
+	if code, body := remote("POST", "/update/remote", map[string]string{"version": "v1.1.0"}); code != http.StatusConflict || !strings.Contains(string(body), "not_supervised") {
+		t.Fatalf("unsupervised host = %d %s", code, body)
+	}
+	if _, err := os.Stat(filepath.Join(us.Home, "versions", "v1.1.0")); err == nil {
+		t.Fatal("an unsupervised host staged the release")
+	}
+	if err := upctl.WriteState(us.Home, upctl.State{PID: os.Getpid(), Version: "v1.0.0", StartedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+
 	// A version the host's own check doesn't offer: 409, nothing staged.
 	if code, body := remote("POST", "/update/remote", map[string]string{"version": "v9.9.9"}); code != http.StatusConflict || !strings.Contains(string(body), "not_offered") {
 		t.Fatalf("wrong version = %d %s", code, body)

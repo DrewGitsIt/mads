@@ -130,6 +130,8 @@ func writeRemoteUpdateError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "not_offered", "error": offered.Error()})
 	case errors.Is(err, hostupdate.ErrDevBuild):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "dev_build", "error": err.Error()})
+	case errors.Is(err, hostupdate.ErrNotSupervised):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "not_supervised", "error": err.Error()})
 	case errors.Is(err, hostupdate.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "update_not_found", "error": err.Error()})
 	case errors.Is(err, hostupdate.ErrClosed):

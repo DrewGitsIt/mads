@@ -68,7 +68,7 @@ describe("describeUpdate", () => {
   });
 
   it("staged: ready, with Restart when idle and Restart now", () => {
-    const v = view({ check: checkNewer, status: status({ stage: { phase: "staged", version: "v0.5.0", done: 0, total: 0 } }) });
+    const v = view({ check: checkNewer, status: status({ stage: { phase: "staged", version: "v0.5.0", done: 0, total: 0 }, supervisor: { present: true, switch: null } }) });
     expect(v).toMatchObject({ text: "v0.5.0 is ready.", notes: "Faster startup.", actions: ["restart_when_idle", "restart_now"] });
   });
 
@@ -97,11 +97,19 @@ describe("describeUpdate", () => {
     expect(view({ status: requested("now") })).toMatchObject({ text: "Restarting to v0.5.0…", actions: [] });
   });
 
-  it("no mads up: tells the user to restart by hand", () => {
+  it("no mads up: says it can't switch here and how to finish", () => {
     const v = view({ status: requested("when_idle", false) });
-    expect(v.text).toMatch(/restart mads to finish/i);
-    expect(v.text).toMatch(/weren't started by mads up/);
+    expect(v.text).toMatch(/can't switch/);
+    expect(v.text).toMatch(/weren't started by `mads up`/);
+    expect(v.text).toMatch(/open the installed mads app/);
     expect(v.actions).toEqual(["later"]);
+  });
+
+  it("staged with no mads up: no restart buttons that would do nothing", () => {
+    const s = status({ stage: { phase: "staged", version: "v0.5.0", done: 0, total: 0 }, supervisor: { present: false, switch: null } });
+    const v = view({ status: s });
+    expect(v.text).toMatch(/^v0\.5\.0 is ready, but this mads can't switch to it/);
+    expect(v.actions).toEqual([]);
   });
 
   it("no mads up right after one carried a switch out is a handoff, not a failure", () => {

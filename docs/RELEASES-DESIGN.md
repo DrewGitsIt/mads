@@ -1054,6 +1054,13 @@ Open:
 - **Shell.** The app notices when `mads up` dies, and shows a "services
   stopped" page with *Start mads again*. A dead child quits on one signal.
   A packaged app takes a single-instance lock (`3db66240`, `b1902b50`).
+- **No switch without `mads up`.** A device whose services a source
+  checkout's `scripts/app.sh` started has nothing to carry out a switch.
+  Its request used to be written and never acted on, so the Spark sat at
+  "v0.1.0-rc.16 is ready" while it still ran rc.14-7. Now a remote request
+  to such a host is refused before anything downloads (`not_supervised`,
+  409, after the dev-build refusal). Locally, a staged release offers no
+  Restart buttons, and both places say to open the installed app.
 
 #### As built (R2c, 2026-12-04)
 
