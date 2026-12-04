@@ -88,6 +88,15 @@ the holdouts.
    - *Temporary* (a 429 `provider.RateLimitError`, a network error, a 5xx, a
      timeout, a Data Service error): the marker stays where it is, and the
      events stay owed for a later retry.
+   - *A Fast Model 4xx other than 429* (agreed 2026-12-04), e.g. a 401 bad
+     key or a 400 for a prompt past the context length, is permanent: the
+     same call fails the same way every time.
+   - *Retry budget* (agreed 2026-12-04): once a (reactor, key) has had at
+     least 6 consecutive temporary failures and at least 15 minutes have
+     passed since the first of them, its next temporary failure consumes
+     the owed events (the marker moves to the last owed seq, nothing is
+     delivered), logged loudly. Any success or consume resets the count.
+     The same for every reaction.
 5. **Digest size cap (agreed 2026-12-04).** A digest covers at most the 20
    most recent owed turns; older owed turns are consumed. This bounds catch-up
    after a long temporary outage.
@@ -152,6 +161,7 @@ type Reactor interface {
   - *Reconnect:* the same sweep.
   - *Retry:* a timer after a `Retry` outcome, honouring `RetryAfter`;
     otherwise 30 s doubling to 10 min. The next live trigger also retries.
+    The retry budget (decision 4) bounds how long events stay owed.
 - **Owed events** are read from the log: `Events(since = marker, subject,
   types)`, paged at the 500-row batch limit.
 - **One run per key.** At most one reconcile runs per (reactor, key). A
@@ -253,8 +263,10 @@ Owed: the subject's signal events past the marker that are **still true**:
 - A permission request that has been resolved is not owed. A task that is
   no longer blocked is not owed.
 - Failures: unconfigured, unusable or rejected output moves the marker with
-  nothing delivered. A 429 leaves the marker in place and retries after
-  `RetryAfter`. A network error retries.
+  nothing delivered, and so does an endpoint's 4xx other than 429. A 429
+  leaves the marker in place and retries after `RetryAfter`. A network
+  error retries. The retry budget consumes only with both its count and
+  its span, once, at the last owed seq; a success resets it.
 - A turn that ends while the Router is down is digested once on boot.
 - Two reconciles racing on one link produce exactly one row.
 - Migration seeding: after upgrade, no history is owed, and existing held
@@ -298,8 +310,9 @@ Points the design left open, as built:
   the leader's next start (logged). The removal runs detached from the
   reconcile's cancel and deadline (5 s of its own), so a shutdown just
   after the inject doesn't leave the row to be replayed.
-- **Unclassified Fast Model errors** (e.g. a non-429 4xx from an endpoint)
-  are temporary: retried, at most every 10 minutes.
+- **Unclassified Fast Model errors** are temporary: retried, at most
+  every 10 minutes, within the retry budget (increment 4 made a non-429
+  4xx from an endpoint permanent).
 - **No job events for digests.** A reconcile runs synchronously in the
   Engine (bounded at 2 minutes, a panic is a Retry), not as a spawned job,
   so there are no `job.queued` / `job.completed` events of kind `digest`.
@@ -391,3 +404,40 @@ Points the design left open, as built:
   and the owed events), next to one visit per link for digests and
   signals. That is hundreds of indexed reads at boot, run four at a time,
   and no effects.
+
+## As built (increment 4: the retry budget, 2026-12-04)
+
+- **Typed endpoint status.** `fastmodel`'s OpenAI-compatible backend
+  returns a `*fastmodel.StatusError{BaseURL, Status, Body}` for a non-200,
+  non-429 reply (a 429 is still a `provider.RateLimitError`). Its message
+  reads exactly as the old `fmt.Errorf` did, so other callers and logs are
+  unchanged. `fastModelRetry` (digests and synthesis) treats a
+  `StatusError` with a 4xx other than 429 as permanent; a 5xx stays
+  temporary. 408 is a 4xx and so permanent too, as agreed.
+- **Provider mode** (`claude -p` and the other CLIs' one-shots) has no
+  typed status: a failure there is an exit error with the CLI's text,
+  which differs per provider. Only its rate limit is typed (already a
+  `RateLimitError`); everything else stays temporary and is bounded by the
+  retry budget rather than classified by parsing text.
+- **The budget lives in the Engine's slot** for (reactor, key): the count
+  of consecutive `Retry` outcomes and when the first came, read from the
+  Engine's clock (`SetClock`, for tests). A Router restart resets it, so
+  an outage spanning restarts retries for at least another 15 minutes
+  after each one; accepted. A slot is dropped once nothing is pending for
+  it, which is after a success or a consume, so it never outlives its
+  failures.
+- **What counts.** Every `Retry` counts, whatever the cause and whatever
+  triggered the reconcile (a backoff timer, a live trigger retrying early,
+  a sweep), a 429's included. A `Retry` before the owed events were read
+  (the Data Service failing the subject, marker or events read) counts but
+  can't consume: there is no known last owed seq. The next failure that
+  did read them consumes.
+- **The consume** reads the marker and moves it from where it is now to
+  the last owed seq, compare-and-set, with the same detached retries as a
+  marker move after an effect. So a reactor that moved the marker past
+  part of its work before its `Retry` (folder notices) has only the rest
+  consumed. A marker already there, moved by another run, or a key that is
+  gone is nothing to do. If the move fails the outcome stays a `Retry`
+  (logged) and the next failure tries again. The log line names reactor,
+  key, failure count, first-failure time, the seq consumed through and
+  the last error, and says `RETRY BUDGET SPENT`.
