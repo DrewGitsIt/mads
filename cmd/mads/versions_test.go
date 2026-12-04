@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/drewkidwell/mads/pkg/installdir"
+	"github.com/drewkidwell/mads/pkg/upctl"
 )
 
 // distDir builds a stamped dist/ (bin/<every program>, ui/) from a tiny Go
@@ -101,6 +102,64 @@ func TestVersionsUsageErrors(t *testing.T) {
 	for _, args := range [][]string{{}, {"bogus"}, {"install"}, {"switch"}, {"gc", "--keep", "-1"}, {"gc", "x"}} {
 		if _, err := runVersions(t, args...); err == nil {
 			t.Errorf("%v: want an error", args)
+		}
+	}
+}
+
+func TestPlanApply(t *testing.T) {
+	home := t.TempDir()
+	fakeInstall(t, home, "v1", false, true)
+	fakeInstall(t, home, "v2", false, true)
+	fakeInstall(t, home, "v3-dirty", true, true)
+	fakeInstall(t, home, "v4", false, false)
+	st := installdir.New(home)
+	live := &upctl.State{Install: filepath.Join(home, "versions", "v1")}
+	cases := []struct {
+		name  string
+		live  *upctl.State
+		ver   string
+		want  applyAction
+		whyIn string
+	}{
+		{"no mads up, clean", nil, "v2", applySwitch, ""},
+		{"no mads up, dirty", nil, "v3-dirty", applySwitch, ""},
+		{"live, clean", live, "v2", applyRequest, ""},
+		{"live, dirty", live, "v3-dirty", applyDirty, "dirty"},
+		{"live, already running", live, "v1", applyRunning, ""},
+		{"live, incomplete", live, "v4", applyRefused, ""},
+		{"live, missing", live, "v9", applyRefused, "not installed"},
+	}
+	for _, c := range cases {
+		got, why := planApply(st, c.live, c.ver)
+		if got != c.want || !strings.Contains(why, c.whyIn) {
+			t.Errorf("%s: got %v %q, want %v %q", c.name, got, why, c.want, c.whyIn)
+		}
+	}
+}
+
+func TestVersionsApplyOutput(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MADS_HOME", home)
+	fakeInstall(t, home, "v1", false, true)
+	st := installdir.New(home)
+	if err := st.Switch("v1"); err != nil {
+		t.Fatal(err)
+	}
+	// No mads up: switches current, says to restart.
+	dist := distDir(t, "v2.0.0", "x")
+	out, err := runVersions(t, "install", dist, "--apply")
+	if err != nil || !strings.Contains(out, "current is now v2.0.0") || !strings.Contains(out, "restart mads") {
+		t.Fatalf("no mads up: %q %v", out, err)
+	}
+	if cur, _ := st.Current(); cur.Name != "v2.0.0" {
+		t.Errorf("current = %s", cur.Name)
+	}
+	if r, _ := upctl.ReadRequest(home); r != nil {
+		t.Errorf("request written without a mads up: %+v", r)
+	}
+	for _, bad := range [][]string{{"--apply", "--switch"}, {"--now"}} {
+		if _, err := runVersions(t, append([]string{"install", dist}, bad...)...); err == nil {
+			t.Errorf("%v accepted", bad)
 		}
 	}
 }

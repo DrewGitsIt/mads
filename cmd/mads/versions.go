@@ -1,27 +1,39 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
+	"time"
 
+	"github.com/drewkidwell/mads/pkg/buildinfo"
 	"github.com/drewkidwell/mads/pkg/installdir"
+	"github.com/drewkidwell/mads/pkg/localauth"
+	"github.com/drewkidwell/mads/pkg/upctl"
 )
 
 const versionsUsage = `usage:
   mads versions list [--json]
   mads versions current
-  mads versions install DIR [--switch] [--force]
+  mads versions install DIR [--switch | --apply [--now]] [--force]
   mads versions switch NAME
   mads versions gc [--keep N]
 
 Manages $MADS_HOME/versions/<name>/ and the current/previous pointers
 (docs/RELEASES-DESIGN.md). DIR holds bin/<program> and ui/; whatever it
 lacks is taken from the current install.
+
+install --switch moves current at once. install --apply does what a release
+update does: with a live mads up it asks that mads up to switch when nothing
+is working (--now: without waiting); with none running it switches current,
+so the next start uses it.
 `
 
 // cmdVersions is `mads versions`: the versioned install layout under
@@ -144,10 +156,18 @@ func versionsInstall(st *installdir.Store, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("versions install", flag.ContinueOnError)
 	fs.SetOutput(out)
 	sw := fs.Bool("switch", false, "make it current once installed")
+	apply := fs.Bool("apply", false, "switch through a running mads up (when idle), or switch current if none runs")
+	now := fs.Bool("now", false, "with --apply, don't wait for agents and pipelines to finish")
 	force := fs.Bool("force", false, "reinstall a clean version that is already installed")
 	flags, pos := splitArgs(args)
 	if err := fs.Parse(flags); err != nil {
 		return err
+	}
+	if *apply && *sw {
+		return fmt.Errorf("versions install: --apply and --switch are alternatives")
+	}
+	if *now && !*apply {
+		return fmt.Errorf("versions install: --now goes with --apply")
 	}
 	if len(pos) != 1 {
 		return fmt.Errorf("versions install: want exactly one DIR (holding bin/ and optionally ui/)")
@@ -161,9 +181,88 @@ func versionsInstall(st *installdir.Store, args []string, out io.Writer) error {
 	} else {
 		_, _ = fmt.Fprintf(out, "installed %s\n", res.Name)
 	}
+	if *apply {
+		return versionsApply(st, res.Name, *now, out)
+	}
 	if *sw {
 		return versionsSwitch(st, res.Name, out)
 	}
+	return nil
+}
+
+// applyAction is what `install --apply` does with an installed version.
+type applyAction int
+
+const (
+	applySwitch  applyAction = iota // no live mads up: move current
+	applyRequest                    // a live mads up: ask it to switch
+	applyRunning                    // a live mads up already runs it
+	applyDirty                      // a live mads up never switches to a dirty build
+	applyRefused                    // a live mads up would refuse it (why says why)
+)
+
+// planApply decides what to do with the installed version name, given the
+// live mads up running from this home (nil for none).
+// It reuses validateRequest, so what is refused here is what mads up would
+// refuse once it read the request.
+func planApply(store *installdir.Store, live *upctl.State, name string) (applyAction, string) {
+	if live == nil {
+		return applySwitch, ""
+	}
+	running := filepath.Base(live.Install)
+	err := validateRequest(store, upctl.Request{Name: name, Mode: upctl.ModeWhenIdle}, running, "")
+	switch {
+	case err == nil:
+		return applyRequest, ""
+	case name == running:
+		return applyRunning, ""
+	}
+	if info, ierr := installdir.ReadInfo(store.Dir(name)); ierr == nil && (info.Dirty || buildinfo.IsDirty(info.Version)) {
+		return applyDirty, err.Error()
+	}
+	return applyRefused, err.Error()
+}
+
+func versionsApply(st *installdir.Store, name string, now bool, out io.Writer) error {
+	live, _ := upctl.ReadState(st.Home)
+	if !otherSupervisor(live) { // not running, or a crashed one's leftover
+		live = nil
+	}
+	action, why := planApply(st, live, name)
+	switch action {
+	case applySwitch:
+		if err := st.Switch(name); err != nil {
+			return fmt.Errorf("versions install: %w", err)
+		}
+		_, _ = fmt.Fprintf(out, "current is now %s; no mads up is running from %s, so restart mads to use it.\n", name, st.Home)
+		return nil
+	case applyRunning:
+		_, _ = fmt.Fprintf(out, "mads up already runs %s; nothing to switch\n", name)
+		return nil
+	case applyDirty:
+		_, _ = fmt.Fprintf(out, "installed %s, but it is a dirty build and mads up never switches to one by itself.\n", name)
+		_, _ = fmt.Fprintf(out, "To use it: `mads versions switch %s`, then restart mads.\n", name)
+		return nil
+	case applyRefused:
+		return fmt.Errorf("versions install: installed %s, but mads up would not switch to it: %s", name, why)
+	}
+	mode := upctl.ModeWhenIdle
+	if now {
+		mode = upctl.ModeNow
+	}
+	if err := upctl.WriteRequest(st.Home, upctl.Request{Name: name, Mode: mode, RequestedAt: time.Now().UTC()}); err != nil {
+		return fmt.Errorf("versions install: %w", err)
+	}
+	if now {
+		_, _ = fmt.Fprintf(out, "installed %s; mads up is switching to it now\n", name)
+		return nil
+	}
+	busy := "busy state unknown"
+	tok, _ := localauth.ClientToken(st.Home)
+	if b, _, detail := busyCheck(context.Background(), http.DefaultClient, live.RouterAddr, tok); detail == "" {
+		busy = busyText(b)
+	}
+	_, _ = fmt.Fprintf(out, "installed %s; mads up will switch to it when idle (%s now), or run `mads versions install DIR --apply --now`\n", name, busy)
 	return nil
 }
 
