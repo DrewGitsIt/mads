@@ -87,19 +87,25 @@ func (s stubResolver) SessionAddr(sessionID string) (string, bool) {
 }
 
 // stubBackend is a Fast Model backend that counts its digest calls
-// (turndigest wraps the turns in <transcript>; title jobs don't).
+// (turndigest wraps the turns in <transcript>; title jobs don't) and its
+// synthesis calls, which it answers with one create_task proposal.
 type stubBackend struct {
 	reply string
 
-	mu    sync.Mutex
-	calls int
+	mu         sync.Mutex
+	calls      int
+	synthCalls int
 }
 
 func (b *stubBackend) Complete(ctx context.Context, system, prompt, model string) (string, provider.Usage, error) {
-	if strings.HasPrefix(prompt, "<transcript>") {
-		b.mu.Lock()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch {
+	case strings.HasPrefix(prompt, "<transcript>"):
 		b.calls++
-		b.mu.Unlock()
+	case strings.Contains(system, "background task synthesizer"):
+		b.synthCalls++
+		return `{"create_tasks":[{"title":"Add rate limiting"}]}`, provider.Usage{}, nil
 	}
 	return b.reply, provider.Usage{}, nil
 }
@@ -108,6 +114,12 @@ func (b *stubBackend) count() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.calls
+}
+
+func (b *stubBackend) synthCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.synthCalls
 }
 
 func setDigestDebounce(t *testing.T, data *dataclient.Client, ms int) {
@@ -168,8 +180,8 @@ func captureLog(t *testing.T) *logTail {
 	return l
 }
 
-// router is the turn-ended half of a Router as main.go wires it: the title
-// Watcher and the reactions Engine with the digest reactor.
+// router is the event-driven half of a Router as main.go wires it: the
+// title Watcher and the reactions Engine with every reactor.
 type router struct {
 	backend *stubBackend
 	cancel  context.CancelFunc
@@ -180,15 +192,24 @@ type router struct {
 // Engine has swept), so a turn appended next is a live one.
 func startRouter(t *testing.T, data *dataclient.Client, logs *logTail, resolver stubResolver, reply string) *router {
 	t.Helper()
+	return startRouterWaking(t, data, logs, resolver, nil, reply)
+}
+
+// startRouterWaking is startRouter with a waker for dormant sessions.
+func startRouterWaking(t *testing.T, data *dataclient.Client, logs *logTail, resolver stubResolver, waker job.SessionWaker, reply string) *router {
+	t.Helper()
 	r := &router{backend: &stubBackend{reply: reply}}
 	jobs := job.New(data, fastmodel.NewWithBackend(r.backend, fastmodel.Config{}), registryclient.New(""))
 	jobs.SetResolver(resolver)
+	if waker != nil {
+		jobs.SetWaker(waker)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
 	titles, reactions := logs.count("digestwatch: subscribed to session.turn_ended"), logs.count("reactions: subscribed")
 	r.done.Add(2)
 	go func() { defer r.done.Done(); digestwatch.NewWatcher(data, jobs).Run(ctx) }()
-	go func() { defer r.done.Done(); reaction.New(data, job.NewDigestReactor(jobs)).Run(ctx) }()
+	go func() { defer r.done.Done(); reaction.New(data, job.Reactors(jobs)...).Run(ctx) }()
 	eventually(t, 5*time.Second, func() bool {
 		return logs.count("digestwatch: subscribed to session.turn_ended") > titles &&
 			(logs.count("reactions: subscribed") > reactions || logs.count("reactions: OFF") > 0)
