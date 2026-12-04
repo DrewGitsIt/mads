@@ -104,6 +104,28 @@ func TestSignalCrashOwedOnlyUntilTheSessionStarts(t *testing.T) {
 	}
 }
 
+// A permission request from a run that has since been replaced (the
+// session started again) is owed nothing: no answer will ever come for it.
+// One asked after that start is still owed.
+func TestSignalPermissionBeforeAStartNotOwed(t *testing.T) {
+	f := newSignalFixture(t)
+	f.appendEvent(t, contracts.SessionPermissionRequested, map[string]string{"request_id": "req_old", "tool": "Bash"})
+	startAgent(t, f.data, f.watched.ID)
+	f.reconcile(t)
+	if f.server.count() != 0 || len(f.waker.wokenIDs()) != 0 {
+		t.Fatalf("a permission from a replaced run: %d deliveries, woken %v; want nothing", f.server.count(), f.waker.wokenIDs())
+	}
+
+	seq := f.appendEvent(t, contracts.SessionPermissionRequested, map[string]string{"request_id": "req_new", "tool": "Write"})
+	f.reconcile(t)
+	if f.server.count() != 1 || !strings.HasPrefix(f.server.requests()[0].Text, "Waiting on permission to use Write.") {
+		t.Fatalf("a permission asked after the start: %d deliveries; want 1 for Write", f.server.count())
+	}
+	if got := f.marker(t); got != seq {
+		t.Fatalf("marker = %d, want %d", got, seq)
+	}
+}
+
 // A permission request that has been resolved is owed nothing; one still
 // waiting is.
 func TestSignalResolvedPermissionNotOwed(t *testing.T) {

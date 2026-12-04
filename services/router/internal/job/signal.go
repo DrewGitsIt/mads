@@ -282,7 +282,8 @@ func (r *SignalReactor) reconcile(ctx context.Context, deps Deps, key string, ow
 // stillTrue keeps the signals that are still true now, in order, and
 // returns the terminal tasks they name (for the notice). A task with
 // several owed terminals keeps only its latest still-true one. Costs at
-// most one events read for crashes, one for permissions, and one task
+// most one events read for starts (crashes and permissions), one for
+// permission answers, and one task
 // read per distinct task, each only when such a signal is owed.
 func stillTrue(ctx context.Context, deps Deps, subject string, sigs []Signal) ([]Signal, map[string]contracts.Task, error) {
 	var firstCrash, firstPermission int64
@@ -302,10 +303,13 @@ func stillTrue(ctx context.Context, deps Deps, subject string, sigs []Signal) ([
 		}
 	}
 
+	// A start since a crash means it recovered; a start since a permission
+	// request means the request died with the run that asked it (a new
+	// run never answers an old run's prompt), so it is resolved too.
 	var lastStart int64
-	if firstCrash > 0 {
+	if since := minPositive(firstCrash, firstPermission); since > 0 {
 		var err error
-		if lastStart, err = lastAgentStart(ctx, deps.Data, subject, firstCrash); err != nil {
+		if lastStart, err = lastAgentStart(ctx, deps.Data, subject, since); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -343,8 +347,8 @@ func stillTrue(ctx context.Context, deps Deps, subject string, sigs []Signal) ([
 				continue // started since: recovered
 			}
 		case SignalPermission:
-			if resolved[s.RequestID] {
-				continue
+			if resolved[s.RequestID] || s.Seq < lastStart {
+				continue // answered, or its run is gone
 			}
 		case SignalTaskTerminal:
 			task, ok := tasks[s.TaskID]
@@ -355,6 +359,17 @@ func stillTrue(ctx context.Context, deps Deps, subject string, sigs []Signal) ([
 		out = append(out, s)
 	}
 	return out, tasks, nil
+}
+
+// minPositive is the smaller of a and b that is above 0, or 0.
+func minPositive(a, b int64) int64 {
+	switch {
+	case a <= 0:
+		return b
+	case b <= 0:
+		return a
+	}
+	return min(a, b)
 }
 
 // lastAgentStart is the seq of sessionID's latest start past since — a

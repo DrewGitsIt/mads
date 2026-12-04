@@ -326,10 +326,12 @@ Points the design left open, as built:
   share one helper for it.
 - **Still-true checks cost**, per reconcile and only when that kind of
   signal is owed: one paged read of the subject's `session.provisioning`
-  past the earliest owed crash; one paged read of
+  past the earliest owed crash or permission request; one paged read of
   `session.permission_resolved` past the earliest owed request; one task
-  read per distinct task with an owed terminal. A permission event without
-  a `request_id` (older rows) counts as unresolved.
+  read per distinct task with an owed terminal. A permission request is
+  resolved by its `session.permission_resolved`, or by a later start (the
+  run that asked is gone, so no answer will come). A permission event
+  without a `request_id` (older rows) counts as unresolved until a start.
 - **A task with several owed terminals** is told once, for its latest one,
   and only if the task's status still matches it (blocked, unblocked,
   blocked again is one notice).
