@@ -84,6 +84,11 @@ func errorField(raw []byte, field string) string {
 // match ErrConflict.
 var ErrLeaseLost = errors.New("lease lost")
 
+// ErrCursorMoved maps a 409 with code "cursor_moved": a reactor marker
+// wasn't where the caller expected (docs/REACTIONS-DESIGN.md), so nothing
+// was written. Errors carrying it also match ErrConflict.
+var ErrCursorMoved = errors.New("reactor cursor moved")
+
 // leaseHeader carries a task's lease token (docs/PIPELINE-LEASES-DESIGN.md
 // A2) on every request about that task.
 const leaseHeader = "X-Mads-Lease"
@@ -339,6 +344,9 @@ func (c *Client) doIf(ctx context.Context, method, path, ifMatch string, in, out
 		}
 		if json.Unmarshal(raw, &body) == nil && body.Code == "lease_lost" {
 			return fmt.Errorf("%s %s: %w (%w)", method, path, ErrLeaseLost, ErrConflict)
+		}
+		if body.Code == "cursor_moved" {
+			return fmt.Errorf("%s %s: %w (%w): %s", method, path, ErrCursorMoved, ErrConflict, errorField(raw, "error"))
 		}
 		return &ConflictError{Method: method, Path: path, Code: body.Code, Msg: errorField(raw, "error"), raw: strings.TrimSpace(string(raw))}
 	case resp.StatusCode == http.StatusUnprocessableEntity:
@@ -1411,9 +1419,45 @@ func (c *Client) LinksForSessions(ctx context.Context, sessionIDs []string) ([]c
 
 // AppendLinkDigest queues one compressed digest on an on_signal link's
 // mailbox (docs/LINKED-SESSIONS-DESIGN.md decision 4). Capped server-side;
-// oldest entries drop first.
+// oldest entries drop first. With d.ExpectThrough and d.Through it also
+// moves the link's digest marker in the same transaction; ErrCursorMoved
+// (nothing written) if the marker has moved.
 func (c *Client) AppendLinkDigest(ctx context.Context, id string, d contracts.LinkDigest) error {
-	return c.do(ctx, http.MethodPost, "/links/"+url.PathEscape(id)+"/digests", d, nil)
+	_, err := c.AppendLinkDigestRow(ctx, id, d)
+	return err
+}
+
+// AppendLinkDigestRow is AppendLinkDigest returning the stored row's id.
+func (c *Client) AppendLinkDigestRow(ctx context.Context, id string, d contracts.LinkDigest) (int64, error) {
+	var out contracts.LinkDigest
+	err := c.do(ctx, http.MethodPost, "/links/"+url.PathEscape(id)+"/digests", d, &out)
+	return out.ID, err
+}
+
+// --- Reactor markers (docs/REACTIONS-DESIGN.md) ---
+
+// ReactorCursor reads reactor's marker for key (a link id for digest and
+// signal, a session id otherwise). ErrNotFound if the link or session is
+// gone. A missing marker comes back created at the head.
+func (c *Client) ReactorCursor(ctx context.Context, reactor contracts.Reactor, key string) (contracts.ReactorCursor, error) {
+	var out contracts.ReactorCursor
+	err := c.do(ctx, http.MethodGet, reactorCursorPath(reactor, key), nil, &out)
+	return out, err
+}
+
+// AdvanceReactorCursor moves reactor's marker for key from expect to to,
+// compare-and-set: ErrCursorMoved if it isn't at expect. For owed events
+// consumed with nothing to write; a digest row moves its marker through
+// AppendLinkDigest.
+func (c *Client) AdvanceReactorCursor(ctx context.Context, reactor contracts.Reactor, key string, expect, to int64) (contracts.ReactorCursor, error) {
+	var out contracts.ReactorCursor
+	err := c.do(ctx, http.MethodPost, reactorCursorPath(reactor, key)+"/advance",
+		contracts.ReactorCursorAdvance{Expect: expect, To: to}, &out)
+	return out, err
+}
+
+func reactorCursorPath(reactor contracts.Reactor, key string) string {
+	return "/reactor-cursors/" + url.PathEscape(string(reactor)) + "/" + url.PathEscape(key)
 }
 
 // DrainLinkDigests atomically returns and clears a link's mailbox, oldest

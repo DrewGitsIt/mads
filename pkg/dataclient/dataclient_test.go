@@ -577,3 +577,51 @@ func TestClientLinksForSessions(t *testing.T) {
 		t.Errorf("LinksForSessions(nil) = %#v, %v; want empty, no request", none, err)
 	}
 }
+
+// Reactor markers round-trip against a real Data Service: read, advance,
+// a stale advance or digest append is ErrCursorMoved (and ErrConflict),
+// and a digest append with a marker move returns its row id.
+func TestReactorCursorRoundTrip(t *testing.T) {
+	base := datatest.Start(t)
+	ctx := context.Background()
+	c := dataclient.New(base, "router")
+
+	leader := contracts.Session{Name: "leader"}
+	subject := contracts.Session{Name: "subject"}
+	for _, s := range []*contracts.Session{&leader, &subject} {
+		if err := c.CreateSession(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link, err := c.CreateLink(ctx, contracts.LinkRequest{GrantingSessionID: leader.ID, SubjectSessionID: subject.ID, Preset: contracts.PresetMonitor})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cur, err := c.ReactorCursor(ctx, contracts.ReactorDigest, link.ID)
+	if err != nil || cur.ThroughSeq == 0 || cur.Reactor != contracts.ReactorDigest {
+		t.Fatalf("read: %+v %v", cur, err)
+	}
+	at := cur.ThroughSeq
+	ptr := func(v int64) *int64 { return &v }
+
+	id, err := c.AppendLinkDigestRow(ctx, link.ID, contracts.LinkDigest{Text: "d", FromSeq: at + 1, ToSeq: at + 2, ExpectThrough: ptr(at), Through: ptr(at + 2)})
+	if err != nil || id == 0 {
+		t.Fatalf("append: %d %v", id, err)
+	}
+	err = c.AppendLinkDigest(ctx, link.ID, contracts.LinkDigest{Text: "dup", ExpectThrough: ptr(at), Through: ptr(at + 2)})
+	if !errors.Is(err, dataclient.ErrCursorMoved) || !errors.Is(err, dataclient.ErrConflict) {
+		t.Fatalf("stale append: %v", err)
+	}
+
+	cur, err = c.AdvanceReactorCursor(ctx, contracts.ReactorDigest, link.ID, at+2, at+5)
+	if err != nil || cur.ThroughSeq != at+5 {
+		t.Fatalf("advance: %+v %v", cur, err)
+	}
+	if _, err := c.AdvanceReactorCursor(ctx, contracts.ReactorDigest, link.ID, at+2, at+6); !errors.Is(err, dataclient.ErrCursorMoved) {
+		t.Fatalf("stale advance: %v", err)
+	}
+	if _, err := c.ReactorCursor(ctx, contracts.ReactorSynthesis, "ses_missing"); !errors.Is(err, dataclient.ErrNotFound) {
+		t.Fatalf("unknown session: %v", err)
+	}
+}
