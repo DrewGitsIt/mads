@@ -180,6 +180,17 @@ describe("useUpdateBanner", () => {
     expect(result.current.state).toMatchObject({ kind: "pending", version: "v2" });
   });
 
+  it("a supervisor that is missing right after one carried a switch out reads as restarting, not as a failure", async () => {
+    const { result } = await boot();
+    const by = { device: "FP-MAC", name: "Drews-MacBook-Air" };
+    const req = { name: "v2", mode: "when_idle" as const, requested_at: "", by };
+    act(() => setUpdateStatus({ ...structuredClone(fixtureUpdateStatus), pending_request: req, supervisor: { present: true, switch: { phase: "waiting_idle", to: "v2", at: "", by, busy: { turns: 0, pipeline_tasks: 0 } } } }));
+    expect(result.current.state).toMatchObject({ kind: "pending", supervised: true });
+    // The new mads up hasn't written its state yet.
+    act(() => setUpdateStatus({ ...structuredClone(fixtureUpdateStatus), pending_request: req, supervisor: { present: false, switch: null } }));
+    expect(result.current.state).toEqual({ kind: "restarting", version: "v2", by: "Drews-MacBook-Air" });
+  });
+
   it("a switch fast enough that no poll failed is noticed from the next status", async () => {
     const { result } = await boot();
     // No stream drop, no focus: only a status read from the new services.

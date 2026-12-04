@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
-import { getAppBridge, type AppInfo } from "../../platform/appBridge";
+import { getAppBridge, inAppShell, type AppInfo } from "../../platform/appBridge";
 import { router } from "../../router/client";
 import type { UpdateStatus } from "../../router/types";
 import { setUpdateStatus } from "../settings/state/updateStore";
@@ -149,7 +149,15 @@ export function useAppUpdate(status: UpdateStatus | null): UseAppUpdate {
     void loadRequiredShellApi();
   }, [servicesVersion]);
 
-  const state = deriveAppUpdate({ app, shell: snap.shell, requiredShellApi: snap.requiredShellApi, local: snap.local });
+  const latest = status?.check;
+  const state = deriveAppUpdate({
+    app,
+    shell: snap.shell,
+    requiredShellApi: snap.requiredShellApi,
+    local: snap.local,
+    legacyShell: snap.shell === null && inAppShell(),
+    appRelease: latest?.app_update_available && latest.app_release_url ? { url: latest.app_release_url } : null,
+  });
   const view = describeAppUpdate(state);
 
   const stateRef = useRef(state);
@@ -174,6 +182,7 @@ export function useAppUpdate(status: UpdateStatus | null): UseAppUpdate {
         case "download_app":
           void downloadApp();
           break;
+        case "get_app":
         case "release_page": {
           const url = describeAppUpdate(stateRef.current)?.releaseUrl ?? app?.release_url ?? RELEASES_URL;
           window.open(url, "_blank", "noreferrer");

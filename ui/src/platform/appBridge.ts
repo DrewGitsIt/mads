@@ -41,3 +41,12 @@ export interface AppBridge {
 export function getAppBridge(): AppBridge | undefined {
   return typeof window !== "undefined" ? window.mads?.app : undefined;
 }
+
+/**
+ * Whether this window runs inside an app shell at all. A shell from before
+ * the update bridge has `window.mads` but no `app` on it: it can't say what
+ * it is or install anything, so the app update becomes a link to the release.
+ */
+export function inAppShell(): boolean {
+  return typeof window !== "undefined" && window.mads !== undefined;
+}

@@ -3,13 +3,16 @@ import { restartsWhenIdleText, showVersion, workingCount } from "../settings/sta
 import { describeAppUpdate, type AppUpdateAction, type AppUpdateState } from "./appUpdateView";
 
 /**
- * What the app-wide update banner is told, as a small pure type. Today it is
- * derived from GET /update/status plus what this window observed
- * (fromUpdateStatus). `by` is the paired device that asked for the update,
- * from the status's request and switch state (`mads up` carries who asked
- * from the request through the switch), so a remote update reads the same as
- * a local one with one more line. It is the same record decision 26's
- * update.* events are written from.
+ * What the app-wide update banner is told about the services, as a small
+ * pure type. Today it is derived from GET /update/status plus what this
+ * window observed (fromUpdateStatus). `by` is the paired device that asked
+ * for the update, from the status's request and switch state (`mads up`
+ * carries who asked from the request through the switch), so a remote update
+ * reads the same as a local one with one more line. It is the same record
+ * decision 26's update.* events are written from.
+ *
+ * The app's own update (appUpdateView.ts) is the banner's second step, told
+ * separately: one banner, two steps (describeUpdateBanner).
  */
 export type UpdateBannerState =
   | { kind: "none" }
@@ -18,108 +21,117 @@ export type UpdateBannerState =
   /** `reloadKey` is set once the window failed to reload itself: the user finishes it with that key. */
   | { kind: "switched"; version: string; by?: string; reloadKey?: string }
   | { kind: "rolled_back"; version: string; reason?: string; by?: string }
-  | { kind: "confirmed"; version: string }
-  /** The Electron app's own update (appUpdateView.ts): ready, installing, relaunch, failed, or needed. */
-  | { kind: "app"; app: AppUpdateState };
+  | { kind: "confirmed"; version: string };
 
 export type UpdateBannerAction = "restart_now" | "later" | AppUpdateAction;
 
-export interface UpdateBannerView {
-  tone: "warn" | "bad" | "info" | "ok";
-  title: string;
-  description?: string;
+type Tone = "warn" | "bad" | "info" | "ok";
+
+/** One half of the update: the services, or the app. `tone` says how it is going. */
+export interface UpdateStep {
+  name: "Services" | "App";
+  text: string;
+  tone: Tone;
   actions: UpdateBannerAction[];
+}
+
+export interface UpdateBannerView {
+  tone: Tone;
+  title: string;
+  /** Who asked, when a paired device did. */
+  description?: string;
+  steps: UpdateStep[];
   dismissible: boolean;
 }
 
-const stagedBy = (by?: string) => (by ? `Staged by ${by}.` : undefined);
+const startedFrom = (by?: string) => (by ? `Started from ${by}.` : undefined);
+const capitalize = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
-/** The banner's copy and buttons for a state; null for none. Every state is a test row. */
-export function describeUpdateBanner(state: UpdateBannerState): UpdateBannerView | null {
+/** The services' step, or null when there is no update to speak of. */
+function servicesStep(state: UpdateBannerState): UpdateStep | null {
+  const step = (text: string, tone: Tone, actions: UpdateBannerAction[] = []): UpdateStep => ({ name: "Services", text, tone, actions });
   switch (state.kind) {
     case "none":
       return null;
-    case "pending": {
-      const v = showVersion(state.version);
-      if (!state.supervised) {
-        return {
-          tone: "warn",
-          title: `mads ${v} ready`,
-          description: [`Restart mads to finish (its services weren't started by mads up).`, stagedBy(state.by)].filter(Boolean).join(" "),
-          actions: ["later"],
-          dismissible: true,
-        };
-      }
-      return {
-        tone: "warn",
-        title: `mads ${v} ready — ${restartsWhenIdleText(state.working)}`,
-        description: stagedBy(state.by),
-        actions: ["restart_now", "later"],
-        dismissible: true,
-      };
-    }
+    case "pending":
+      return state.supervised
+        ? step(capitalize(restartsWhenIdleText(state.working)), "warn", ["restart_now", "later"])
+        : step("Restart mads to finish. Its services weren't started by mads up.", "warn", ["later"]);
     case "restarting":
-      return {
-        tone: "info",
-        title: state.version ? `Updating mads to ${showVersion(state.version)}…` : "Updating mads…",
-        description: stagedBy(state.by),
-        actions: [],
-        dismissible: false,
-      };
-    case "switched": {
-      const done = state.version ? `Updated to ${showVersion(state.version)}` : "Updated";
-      if (state.reloadKey) {
-        return {
-          tone: "warn",
-          title: `${done} — press ${state.reloadKey} to finish`,
-          description: ["This window couldn't reload itself.", stagedBy(state.by)].filter(Boolean).join(" "),
-          actions: [],
-          dismissible: false,
-        };
-      }
-      return {
-        tone: "ok",
-        title: `${done} — reloading`,
-        description: stagedBy(state.by),
-        actions: [],
-        dismissible: false,
-      };
-    }
+      return step("Restarting…", "info");
+    case "switched":
+      return state.reloadKey
+        ? step(`Updated. Press ${state.reloadKey} to reload this window.`, "warn")
+        : step("Updated. Reloading this window…", "ok");
     case "rolled_back":
-      return {
-        tone: "bad",
-        title: `Update to ${showVersion(state.version)} failed and was rolled back${state.reason ? `: ${state.reason}` : ""}`,
-        description: stagedBy(state.by),
-        actions: [],
-        dismissible: true,
-      };
+      return step(`Didn't start, so mads went back to the old version${state.reason ? `: ${state.reason}` : ""}.`, "bad");
     case "confirmed":
-      return { tone: "ok", title: `Updated to ${showVersion(state.version)}`, actions: [], dismissible: false };
-    case "app": {
-      const v = describeAppUpdate(state.app);
-      if (!v || !v.banner) return null;
-      return {
-        tone: v.tone,
-        title: v.title,
-        description: v.description,
-        actions: v.actions,
-        // An app the services can't work without stays until it is dealt with.
-        dismissible: state.app.kind !== "needs_newer" && state.app.kind !== "installing" && state.app.kind !== "relaunching",
-      };
-    }
+      return step("Updated.", "ok");
   }
 }
 
+/** The app's step: what is left for this shell to do, in a line. */
+function appStep(app: AppUpdateState, servicesInPlay: boolean): UpdateStep | null {
+  const v = describeAppUpdate(app);
+  if (!v) return null;
+  // The quieter states (an AppImage already downloaded, a link to a newer app) are worth a line only beside an update under way.
+  const quiet = app.kind === "ready" && app.mode === "auto";
+  if (!v.banner && !(servicesInPlay && (quiet || app.kind === "legacy"))) return null;
+  const step = (text: string, tone: Tone): UpdateStep => ({ name: "App", text, tone, actions: v.actions });
+  switch (app.kind) {
+    case "ready":
+      return app.mode === "auto" ? step("Downloaded. It installs once mads has updated.", "info") : step(`${showVersion(app.version)} is ready to install. ${v.description ?? ""}`.trim(), "warn");
+    case "installing":
+      return step("Installing…", "info");
+    case "relaunch":
+      return step(`${app.version ? `${showVersion(app.version)} is installed. ` : ""}Relaunch to finish.`, "warn");
+    case "relaunching":
+      return step("Relaunching…", "info");
+    case "failed":
+      return step(`Didn't install: ${app.message}`, "bad");
+    case "legacy":
+      return step(app.needed ? "This app is too old for this version. It can't update itself." : "A newer app is out. This one can't update itself.", "warn");
+    case "needs_newer":
+      return step(v.description ?? "This version of mads needs a newer app.", "warn");
+    default:
+      return step(v.title, v.tone);
+  }
+}
+
+const RANK: Record<Tone, number> = { ok: 0, info: 1, warn: 2, bad: 3 };
+
 /**
- * What the banner shows: a services switch (pending, restarting, switched,
- * rolled back, confirmed) outranks the app's own update, which shows once
- * the services are settled, and always when the services can't work without it.
+ * The banner's copy for a state: one banner for the whole update, with the
+ * services step and (when the shell has one to take) the app step. Every
+ * state is a test row.
  */
-export function withAppUpdate(state: UpdateBannerState, app: AppUpdateState): UpdateBannerState {
-  if (app.kind === "none") return state;
-  if (app.kind === "needs_newer" && state.kind !== "restarting" && state.kind !== "switched") return { kind: "app", app };
-  if (state.kind === "none" || state.kind === "confirmed") return describeAppUpdate(app)?.banner ? { kind: "app", app } : state;
-  return state;
+export function describeUpdateBanner(state: UpdateBannerState, app: AppUpdateState = { kind: "none" }): UpdateBannerView | null {
+  const services = servicesStep(state);
+  const appPart = appStep(app, services !== null && state.kind !== "confirmed");
+  const steps = [services, appPart].filter((s): s is UpdateStep => s !== null);
+  if (steps.length === 0) return null;
+  const tone = steps.reduce<Tone>((worst, s) => (RANK[s.tone] > RANK[worst] ? s.tone : worst), "ok");
+  const by = state.kind === "none" || state.kind === "confirmed" ? undefined : state.by;
+  const dismissible =
+    state.kind !== "restarting" &&
+    state.kind !== "switched" &&
+    state.kind !== "confirmed" &&
+    app.kind !== "needs_newer" &&
+    app.kind !== "installing" &&
+    app.kind !== "relaunching" &&
+    !(app.kind === "legacy" && app.needed);
+  return { tone, title: title(state, app, tone), description: startedFrom(by), steps, dismissible };
+}
+
+function title(state: UpdateBannerState, app: AppUpdateState, tone: Tone): string {
+  if (state.kind === "none") {
+    // The app alone: a services update isn't part of the story.
+    if (app.kind === "needs_newer" || (app.kind === "legacy" && app.needed)) return "This version of mads needs a newer app";
+    return "Updating the mads app";
+  }
+  const v = "version" in state && state.version ? ` to ${showVersion(state.version)}` : "";
+  if (state.kind === "rolled_back") return `The update${v} didn't work`;
+  return tone === "ok" ? `Updated${v}` : `Updating mads${v}`;
 }
 
 /**
@@ -127,6 +139,9 @@ export function withAppUpdate(state: UpdateBannerState, app: AppUpdateState): Up
  * seeing the Router stop answering mid-switch; `sawInFlight` is whether this
  * window has seen a switch pending or under way (a rollback from long ago, or
  * from before the window opened, is the About card's to show, not a banner).
+ * `sawSupervised` is whether it saw one that `mads up` was carrying out:
+ * the supervisor is then only between one version and the next if it is
+ * missing now, which is a restart, not a failure to start one.
  */
 /** The name of the paired device that asked for the update the status shows, if one did. */
 export function askedBy(status: UpdateStatus | null): string | undefined {
@@ -135,7 +150,7 @@ export function askedBy(status: UpdateStatus | null): string | undefined {
 
 export function fromUpdateStatus(
   status: UpdateStatus | null,
-  ctx: { restarting: boolean; sawInFlight: boolean },
+  ctx: { restarting: boolean; sawInFlight: boolean; sawSupervised?: boolean },
 ): UpdateBannerState {
   if (!status || !status.supervisor) return ctx.restarting ? { kind: "restarting", version: "" } : { kind: "none" };
   const sw = status.supervisor.switch;
@@ -145,6 +160,9 @@ export function fromUpdateStatus(
   if (ctx.restarting || sw?.phase === "switching" || (pending && pending.mode === "now" && status.supervisor.present)) {
     return { kind: "restarting", version, by };
   }
+  // A switch `mads up` was carrying out, with no `mads up` to be seen: it is between
+  // versions (the new one hasn't written its state yet), not a mads that was never supervised.
+  if (pending && !status.supervisor.present && ctx.sawSupervised) return { kind: "restarting", version, by };
   if (pending) {
     return {
       kind: "pending",

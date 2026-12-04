@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType }
 import { useMeshLive } from "./router/mesh";
 import { Banner } from "./components/Banner/Banner";
 import { UpdateBanner } from "./features/update/UpdateBanner";
+import { switchInFlight } from "./features/update/updateBanner";
+import { useUpdateStatusSnapshot } from "./features/settings/state/updateStore";
 import { ErrorBoundary } from "./components/ErrorBoundary/ErrorBoundary";
 import { ToastViewport } from "./components/Toast/Toast";
 import { IconRail, type IconRailItem } from "./components/IconRail/IconRail";
@@ -175,6 +177,8 @@ export function App() {
   // A staged update (or a pending switch) puts a dot on Settings. One local
   // status read on load, then whatever Settings learns; no network check.
   const updateHint = useUpdateIndicator();
+  // The services restarting for an update drop the event stream by design: the update banner says so, once.
+  const updating = switchInFlight(useUpdateStatusSnapshot());
   const railItems = useMemo(
     () => (updateHint ? RAIL_ITEMS.map((i) => (i.id === "settings" ? { ...i, badge: updateHint } : i)) : RAIL_ITEMS),
     [updateHint],
@@ -232,7 +236,7 @@ export function App() {
       <div className={styles.main}>
         <UpdateBanner />
         <Banner
-          active={busHealth.state === "failing"}
+          active={busHealth.state === "failing" && !updating}
           tone="warn"
           title="Live updates paused"
           description="Can't reach the event stream, so session status, task counts and pipeline state may be out of date. Reconnecting automatically."

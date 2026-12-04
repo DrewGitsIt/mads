@@ -25,7 +25,8 @@ test("a changed Router version after the event stream returns reloads the window
   version = "v2.0.0-e2e";
   dropEvents = false;
 
-  await expect(page.getByText("Updated to v2.0.0-e2e — reloading")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Updated to v2.0.0-e2e", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Updated. Reloading this window…")).toBeVisible();
   // ... then it reloads on its own and confirms.
   await page.waitForEvent("load", { timeout: 15_000 });
   await expect(page.getByText("Updated to v2.0.0-e2e", { exact: true })).toBeVisible();
@@ -39,6 +40,6 @@ test("a failed lazy chunk reloads the window", async ({ page, routerURL }) => {
   await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible();
   const loaded = page.waitForEvent("load", { timeout: 15_000 });
   await page.evaluate(() => window.dispatchEvent(new Event("vite:preloadError", { cancelable: true })));
-  await expect(page.getByText("Updated — reloading")).toBeVisible();
+  await expect(page.getByText("Updated. Reloading this window…")).toBeVisible();
   await loaded;
 });

@@ -14,6 +14,8 @@ export interface UseUpdateCheck {
   checking: boolean;
   /** The Router stopped answering during a switch; it is restarting. */
   restarting: boolean;
+  /** A switch `mads up` was carrying out was seen: its supervisor missing later is a handoff, not a failure. */
+  sawSupervised: boolean;
   /** A download or switch request is in flight. */
   acting: boolean;
   error: string | null;
@@ -98,6 +100,8 @@ export function useUpdateCheck(opts: { checkOnOpen?: boolean } = {}): UseUpdateC
 
   // Poll only while something is in progress.
   const polling = needsPolling(status, restarting);
+  const sawSupervised = useRef(false);
+  if (status?.supervisor?.present && (status.pending_request || status.supervisor.switch?.phase === "switching" || status.supervisor.switch?.phase === "waiting_idle")) sawSupervised.current = true;
   const wasSwitching = useRef(false);
   wasSwitching.current = Boolean(status?.pending_request) || status?.supervisor.switch?.phase === "switching";
   useEffect(() => {
@@ -133,5 +137,5 @@ export function useUpdateCheck(opts: { checkOnOpen?: boolean } = {}): UseUpdateC
   const restart = useCallback((mode: UpdateMode) => act(() => router.applyUpdate(mode)), [act]);
   const later = useCallback(() => act(() => router.cancelUpdate()), [act]);
 
-  return { currentVersion, status, result, checking, restarting, acting, error, check, download, restart, later };
+  return { currentVersion, status, result, checking, restarting, sawSupervised: sawSupervised.current, acting, error, check, download, restart, later };
 }

@@ -26,6 +26,8 @@ export interface UpdateViewInput {
   checking: boolean;
   /** The Router stopped answering while a switch was under way: it is restarting. */
   restarting: boolean;
+  /** This view saw `mads up` carry a switch out: its absence now is a handoff between versions, not a mads never started by it. */
+  sawSupervised?: boolean;
 }
 
 /** v-prefix a bare version for display ("0.5.0" and "v0.5.0" both read "v0.5.0"). */
@@ -50,7 +52,7 @@ export function restartsWhenIdleText(working: number): string {
  * right now (restarting, a switch, a download) outranks what is merely
  * available, which outranks the last check's verdict.
  */
-export function describeUpdate({ status, check, checking, restarting }: UpdateViewInput): UpdateView {
+export function describeUpdate({ status, check, checking, restarting, sawSupervised }: UpdateViewInput): UpdateView {
   const latest = check ?? status?.check ?? null;
   const app = latest?.app_update_available && latest.app_release_url ? { url: latest.app_release_url } : undefined;
   const view = (v: Omit<UpdateView, "appNotice">): UpdateView => (app ? { ...v, appNotice: app } : v);
@@ -70,6 +72,9 @@ export function describeUpdate({ status, check, checking, restarting }: UpdateVi
   const target = showVersion(pending?.name ?? sw?.to ?? status.stage.version);
 
   if (sw?.phase === "switching") {
+    return view({ tone: "muted", text: `Restarting to ${target}…`, actions: [] });
+  }
+  if (pending && !status.supervisor.present && sawSupervised) {
     return view({ tone: "muted", text: `Restarting to ${target}…`, actions: [] });
   }
   if (pending && !status.supervisor.present) {

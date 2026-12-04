@@ -9,18 +9,11 @@ import type { UseConfig } from "../state/useConfig";
 import { useUpdateCheck } from "../state/useUpdateCheck";
 import { describeUpdate } from "../state/updateView";
 import { useAppUpdate } from "../../update/useAppUpdate";
-import { appUpdateText, type AppUpdateAction } from "../../update/appUpdateView";
+import { APP_ACTION_LABELS, appUpdateText } from "../../update/appUpdateView";
 import input from "../settingInput.module.css";
 import styles from "./AboutSection.module.css";
 
 export const DEFAULT_MANIFEST_URL = "https://github.com/DrewGitsIt/mads/releases/latest/download/manifest.json";
-
-const APP_ACTION_LABELS: Record<AppUpdateAction, string> = {
-  install_app: "Install app update",
-  relaunch: "Relaunch",
-  download_app: "Download app update",
-  release_page: "Open release page",
-};
 
 export interface AboutSectionProps {
   config: UseConfig;
@@ -34,8 +27,8 @@ export interface AboutSectionProps {
  */
 export function AboutSection({ config }: AboutSectionProps) {
   const update = useUpdateCheck();
-  const { currentVersion, status, result, checking, restarting, acting, error } = update;
-  const view = describeUpdate({ status, check: result, checking, restarting });
+  const { currentVersion, status, result, checking, restarting, sawSupervised, acting, error } = update;
+  const view = describeUpdate({ status, check: result, checking, restarting, sawSupervised });
   const has = (a: (typeof view.actions)[number]) => view.actions.includes(a);
   const app = useAppUpdate(status);
 

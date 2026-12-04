@@ -7,7 +7,8 @@ import { UPDATE_POLL_MS } from "../settings/state/useUpdateCheck";
 import { getAppBridge } from "../../platform/appBridge";
 import { isEditingText, RELOAD_STUCK_MS, reloadKeyHint, reloadReason, reloadWaitMs, servicesChanged, type ReloadReason } from "./reloadPolicy";
 import { useAppUpdate } from "./useAppUpdate";
-import { askedBy, fromUpdateStatus, switchInFlight, withAppUpdate, type UpdateBannerAction, type UpdateBannerState } from "./updateBanner";
+import type { AppUpdateState } from "./appUpdateView";
+import { askedBy, fromUpdateStatus, switchInFlight, type UpdateBannerAction, type UpdateBannerState } from "./updateBanner";
 
 /** Set just before an update reload, read once after it: the "Updated to vX" confirmation. */
 export const UPDATED_FLAG_KEY = "mads.updatedTo";
@@ -48,7 +49,10 @@ function reloadWindow(): void {
 }
 
 export interface UseUpdateBanner {
+  /** The services' half. */
   state: UpdateBannerState;
+  /** The app's half; both show in the one banner. */
+  app: AppUpdateState;
   act: (a: UpdateBannerAction) => void;
 }
 
@@ -77,12 +81,14 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
   const [reloadStuck, setReloadStuck] = useState(false);
   const [confirmed, setConfirmed] = useState<string | null>(null);
   const sawInFlight = useRef(false);
+  const sawSupervised = useRef(false);
   const restartingRef = useRef(false);
   const switchedRef = useRef<Switched | null>(null);
   const lastKeyAt = useRef<number | null>(null);
   const lastCheckAt = useRef(0);
 
   if (switchInFlight(status)) sawInFlight.current = true;
+  if (switchInFlight(status) && status?.supervisor?.present) sawSupervised.current = true;
   if (restarting) sawInFlight.current = true;
 
   const markSwitched = useCallback((version: string, reason: ReloadReason) => {
@@ -265,9 +271,8 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
       ...(reloadStuck ? { reloadKey: reloadKeyHint(window.navigator.platform) } : {}),
     };
   else {
-    state = fromUpdateStatus(status, { restarting, sawInFlight: sawInFlight.current });
+    state = fromUpdateStatus(status, { restarting, sawInFlight: sawInFlight.current, sawSupervised: sawSupervised.current });
     if (state.kind === "none" && confirmed) state = { kind: "confirmed", version: confirmed };
-    state = withAppUpdate(state, appUpdate.state);
   }
-  return { state, act };
+  return { state, app: appUpdate.state, act };
 }

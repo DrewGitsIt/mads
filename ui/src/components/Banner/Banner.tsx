@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../Button/Button";
 import styles from "./Banner.module.css";
 
@@ -28,6 +28,10 @@ export interface BannerProps {
    * "compact": inline, stacked for a narrow column (the sessions rail).
    */
   variant?: "bar" | "inline" | "compact";
+  /** Larger text, for a banner that says more than a sentence (the update's two steps). */
+  large?: boolean;
+  /** More under the title and description: a list of steps. */
+  children?: ReactNode;
   className?: string;
 }
 
@@ -52,6 +56,8 @@ export function Banner({
   onDismiss,
   resolvedTitle,
   variant = "bar",
+  large,
+  children,
   className,
 }: BannerProps) {
   const [dismissed, setDismissed] = useState(false);
@@ -80,7 +86,7 @@ export function Banner({
 
   if (!showing && !resolved) return null;
 
-  const cls = [styles.banner, styles[variant], styles[resolved ? "ok" : tone], className]
+  const cls = [styles.banner, styles[variant], styles[resolved ? "ok" : tone], large && styles.large, className]
     .filter(Boolean)
     .join(" ");
   if (resolved) {
@@ -103,6 +109,7 @@ export function Banner({
       <div className={styles.message}>
         <span className={styles.title}>{title}</span>
         {description && <span className={styles.description}>{description}</span>}
+        {children}
       </div>
       {(action || secondaryAction) && (
         <div className={styles.action}>

@@ -34,6 +34,10 @@ export interface AppUpdateInput {
   /** GET /version's shell_api: the lowest shell these services work with. 0 when unknown. */
   requiredShellApi: number;
   local: AppLocal;
+  /** An app shell too old to have the update bridge: it can't install, only be replaced by hand. */
+  legacyShell?: boolean;
+  /** The release's app page, when the last check says a newer app exists. */
+  appRelease?: { url: string } | null;
 }
 
 /** How a package gets installed: by itself, or when the person clicks. */
@@ -52,6 +56,8 @@ export type AppUpdateState =
   | { kind: "relaunch"; version: string }
   | { kind: "relaunching" }
   | { kind: "failed"; version: string; message: string; releaseUrl: string }
+  /** A shell that can't update itself (no bridge): the way out is the release page. `needed` when the services can't work without it. */
+  | { kind: "legacy"; needed: boolean; releaseUrl: string }
   /** The services want a newer app than this one (decision 22). */
   | { kind: "needs_newer"; step: NeededStep; version: string; mode: InstallMode; platform: string; releaseUrl: string; detail?: string };
 
@@ -62,6 +68,10 @@ export function installMode(kind: string): InstallMode {
 
 export function deriveAppUpdate(i: AppUpdateInput): AppUpdateState {
   const { app, shell, local } = i;
+  if (!shell && i.legacyShell) {
+    const needed = i.requiredShellApi > 0;
+    return needed || i.appRelease ? { kind: "legacy", needed, releaseUrl: i.appRelease?.url || RELEASES_URL } : { kind: "none" };
+  }
   // In a browser tab there is no shell to update from here.
   if (!shell || shell.kind === "none") return { kind: "none" };
   if (local.relaunching) return { kind: "relaunching" };
@@ -88,7 +98,16 @@ export function deriveAppUpdate(i: AppUpdateInput): AppUpdateState {
   return { kind: "none" };
 }
 
-export type AppUpdateAction = "install_app" | "relaunch" | "download_app" | "release_page";
+export type AppUpdateAction = "install_app" | "relaunch" | "download_app" | "release_page" | "get_app";
+
+/** The button for each action, for the banner and the About card alike. */
+export const APP_ACTION_LABELS: Record<AppUpdateAction, string> = {
+  install_app: "Install app update",
+  relaunch: "Relaunch",
+  download_app: "Download app update",
+  release_page: "Open release page",
+  get_app: "Download the new app",
+};
 
 export interface AppUpdateView {
   tone: "ok" | "warn" | "bad" | "info";
@@ -118,6 +137,15 @@ export function describeAppUpdate(state: AppUpdateState): AppUpdateView | null {
         description: state.platform === "deb" ? "Installing asks for your administrator password." : "Installing may ask for your administrator password.",
         actions: ["install_app"],
         banner: true,
+      };
+    case "legacy":
+      return {
+        tone: "warn",
+        title: state.needed ? "This version of mads needs a newer app" : "A newer mads app is available",
+        description: "This app can't update itself. Download the new one and install it over this one.",
+        actions: ["get_app"],
+        banner: state.needed,
+        releaseUrl: state.releaseUrl,
       };
     case "installing":
       return { tone: "info", title: "Installing the app update…", actions: [], banner: true };

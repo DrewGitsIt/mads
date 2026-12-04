@@ -104,6 +104,11 @@ describe("describeUpdate", () => {
     expect(v.actions).toEqual(["later"]);
   });
 
+  it("no mads up right after one carried a switch out is a handoff, not a failure", () => {
+    const v = view({ status: requested("when_idle", false), sawSupervised: true });
+    expect(v).toMatchObject({ tone: "muted", text: "Restarting to v0.5.0…", actions: [] });
+  });
+
   it("switching, and the Router restarting", () => {
     const s = status({ supervisor: { present: true, switch: { phase: "switching", to: "v0.5.0", at: "" } } });
     expect(view({ status: s })).toMatchObject({ text: "Restarting to v0.5.0…", actions: [] });

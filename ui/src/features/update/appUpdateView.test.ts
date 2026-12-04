@@ -74,6 +74,15 @@ describe("deriveAppUpdate", () => {
     // Installed on disk: relaunch, not "needs newer".
     expect(derive({ ...staged, action: "relaunch" }, deb).kind).toBe("relaunch");
   });
+  it("a shell with no update bridge can only be replaced by hand: a link, never an error", () => {
+    const d = (required: number, release: { url: string } | null) =>
+      deriveAppUpdate({ app: null, shell: null, requiredShellApi: required, local: NO_LOCAL, legacyShell: true, appRelease: release });
+    expect(d(0, null)).toEqual({ kind: "none" });
+    expect(d(0, { url: "https://r" })).toEqual({ kind: "legacy", needed: false, releaseUrl: "https://r" });
+    expect(d(2, null)).toEqual({ kind: "legacy", needed: true, releaseUrl: RELEASES_URL });
+    // A browser tab (not a shell at all) hears nothing.
+    expect(deriveAppUpdate({ app: null, shell: null, requiredShellApi: 2, local: NO_LOCAL, appRelease: { url: "u" } })).toEqual({ kind: "none" });
+  });
   it("installMode", () => {
     expect([installMode("appimage"), installMode("deb"), installMode("mac")]).toEqual(["auto", "button", "button"]);
   });
@@ -94,6 +103,8 @@ describe("describeAppUpdate", () => {
     ["needs newer, install (appimage)", { kind: "needs_newer", step: "install", version: "v0.2.0", mode: "auto", platform: "appimage", releaseUrl: "u" }, { tone: "warn", title: "This version of mads needs a newer app", description: "The app update is downloaded; installing it now.", actions: ["install_app"], banner: true }],
     ["needs newer, after a failed install", { kind: "needs_newer", step: "install", version: "v0.2.0", mode: "button", platform: "deb", releaseUrl: "u", detail: "cancelled" }, { tone: "warn", title: "This version of mads needs a newer app", description: "cancelled Install the app update to continue.", actions: ["install_app"], banner: true }],
     ["needs newer, download", { kind: "needs_newer", step: "download", version: "", mode: "button", platform: "deb", releaseUrl: "u" }, { tone: "warn", title: "This version of mads needs a newer app", description: "Download the app update to continue.", actions: ["download_app"], banner: true }],
+    ["legacy shell, a newer app exists", { kind: "legacy", needed: false, releaseUrl: "u" }, { tone: "warn", title: "A newer mads app is available", description: "This app can't update itself. Download the new one and install it over this one.", actions: ["get_app"], banner: false, releaseUrl: "u" }],
+    ["legacy shell, the services need it", { kind: "legacy", needed: true, releaseUrl: "u" }, { tone: "warn", title: "This version of mads needs a newer app", description: "This app can't update itself. Download the new one and install it over this one.", actions: ["get_app"], banner: true, releaseUrl: "u" }],
     ["needs newer, manual", { kind: "needs_newer", step: "manual", version: "", mode: "button", platform: "mac", releaseUrl: "u" }, { tone: "warn", title: "This version of mads needs a newer app", description: "Get the newer app from the release page.", actions: ["release_page"], banner: true, releaseUrl: "u" }],
   ];
   it.each(rows)("%s", (_n, state, want) => {

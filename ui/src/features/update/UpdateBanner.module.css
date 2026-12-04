@@ -1,0 +1,53 @@
+/* The update banner's steps: services first, then the app. */
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  color: var(--text);
+}
+
+.glyph {
+  width: 1.4em;
+  height: 1.4em;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text2);
+  font-size: var(--fs-sm);
+  font-weight: 650;
+}
+.step[data-tone="ok"] .glyph {
+  color: var(--ok-fg);
+}
+.step[data-tone="warn"] .glyph {
+  color: var(--warn-fg);
+}
+.step[data-tone="bad"] .glyph {
+  color: var(--bad-fg);
+}
+
+.stepText {
+  min-width: 0;
+  flex: 1 1 18rem;
+}
+.stepText b {
+  margin-right: var(--space-1);
+  font-weight: 650;
+}
+
+.stepActions {
+  display: flex;
+  gap: var(--space-1);
+}
