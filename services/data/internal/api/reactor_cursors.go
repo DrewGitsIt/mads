@@ -14,6 +14,18 @@ import (
 func reactorCursorRoutes(mux *http.ServeMux, log *store.Log) {
 	cursors := store.NewReactorCursors(log)
 
+	// Every marker one reactor keeps: the keys a Router sweep visits. Also
+	// the Router's version probe — a Data Service without this route (404)
+	// predates the markers, and the Router runs no reactions against it.
+	mux.HandleFunc("GET /reactor-cursors/{reactor}", func(w http.ResponseWriter, r *http.Request) {
+		list, err := cursors.List(r.Context(), contracts.Reactor(r.PathValue("reactor")))
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, list)
+	})
+
 	mux.HandleFunc("GET /reactor-cursors/{reactor}/{key}", func(w http.ResponseWriter, r *http.Request) {
 		cur, err := cursors.Get(r.Context(), contracts.Reactor(r.PathValue("reactor")), r.PathValue("key"))
 		if err != nil {

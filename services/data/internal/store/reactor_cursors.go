@@ -195,3 +195,29 @@ var (
 	linkReactors    = []contracts.Reactor{contracts.ReactorDigest, contracts.ReactorSignal}
 	sessionReactors = []contracts.Reactor{contracts.ReactorFolderNotice, contracts.ReactorSynthesis}
 )
+
+// List returns every marker reactor keeps, ordered by key: the keys a
+// reconcile sweep visits (every link for digest and signal, every session
+// otherwise, since creation seeds them).
+func (c *ReactorCursors) List(ctx context.Context, reactor contracts.Reactor) ([]contracts.ReactorCursor, error) {
+	if verr := validateReactor(reactor); verr != nil {
+		return nil, verr
+	}
+	rows, err := c.log.db.QueryContext(ctx,
+		`SELECT key, through_seq, updated_at FROM reactor_cursors WHERE reactor = ? ORDER BY key`, string(reactor))
+	if err != nil {
+		return nil, err
+	}
+	out := []contracts.ReactorCursor{}
+	for rows.Next() {
+		cur := contracts.ReactorCursor{Reactor: reactor}
+		var updatedAt string
+		if err := rows.Scan(&cur.Key, &cur.ThroughSeq, &updatedAt); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		cur.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedAt)
+		out = append(out, cur)
+	}
+	return out, errors.Join(rows.Err(), rows.Close())
+}

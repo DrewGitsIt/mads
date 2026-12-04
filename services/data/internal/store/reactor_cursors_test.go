@@ -287,3 +287,37 @@ func TestAppendDigestMovesMarkerAtomically(t *testing.T) {
 		t.Fatalf("%d rows after refused appends, want just the plain one", n)
 	}
 }
+
+// List is every marker one reactor keeps — the keys a sweep visits —
+// ordered by key; an unknown reactor is a validation error.
+func TestReactorCursorsList(t *testing.T) {
+	links, sessions, l := newLinkStore(t)
+	ctx := context.Background()
+	c := NewReactorCursors(l)
+	if got, err := c.List(ctx, contracts.ReactorDigest); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("empty List = %#v, %v; want an empty list", got, err)
+	}
+	a := mkSession(t, sessions, contracts.Session{Name: "a"})
+	b := mkSession(t, sessions, contracts.Session{Name: "b"})
+	ab := contracts.Link{GrantingSessionID: a.ID, SubjectSessionID: b.ID, Grants: []contracts.Grant{contracts.GrantRead}}
+	if err := links.Create(ctx, &ab, "user"); err != nil {
+		t.Fatal(err)
+	}
+	at := mustCursor(t, c, contracts.ReactorDigest, ab.ID)
+	if _, err := c.Advance(ctx, contracts.ReactorDigest, ab.ID, at, at+3); err != nil {
+		t.Fatal(err)
+	}
+
+	digests, err := c.List(ctx, contracts.ReactorDigest)
+	if err != nil || len(digests) != 1 || digests[0].Key != ab.ID || digests[0].ThroughSeq != at+3 || digests[0].Reactor != contracts.ReactorDigest {
+		t.Fatalf("digest List = %+v, %v", digests, err)
+	}
+	synth, err := c.List(ctx, contracts.ReactorSynthesis)
+	if err != nil || len(synth) != 2 || synth[0].Key > synth[1].Key {
+		t.Fatalf("synthesis List = %+v, %v; want both sessions, by key", synth, err)
+	}
+	var verr *contracts.ValidationError
+	if _, err := c.List(ctx, "bogus"); !errors.As(err, &verr) {
+		t.Fatalf("unknown reactor: %v", err)
+	}
+}

@@ -625,3 +625,55 @@ func TestReactorCursorRoundTrip(t *testing.T) {
 		t.Fatalf("unknown session: %v", err)
 	}
 }
+
+// ReactorCursors lists a reactor's markers; against a Data Service without
+// the route it is ErrReactorsUnsupported, while a deleted link's marker read
+// stays a plain ErrNotFound. DeleteLinkDigest removes one row by id.
+func TestReactorCursorsListSkewAndDigestDelete(t *testing.T) {
+	base := datatest.Start(t)
+	ctx := context.Background()
+	c := dataclient.New(base, "router")
+
+	leader := contracts.Session{Name: "leader"}
+	subject := contracts.Session{Name: "subject"}
+	for _, s := range []*contracts.Session{&leader, &subject} {
+		if err := c.CreateSession(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link, err := c.CreateLink(ctx, contracts.LinkRequest{GrantingSessionID: leader.ID, SubjectSessionID: subject.ID, Preset: contracts.PresetMonitor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := c.ReactorCursors(ctx, contracts.ReactorDigest)
+	if err != nil || len(list) != 1 || list[0].Key != link.ID {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+
+	id, err := c.AppendLinkDigestRow(ctx, link.ID, contracts.LinkDigest{Text: "d", Deferred: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := c.DeleteLinkDigest(ctx, id); err != nil || !ok {
+		t.Fatalf("delete: %v %v", ok, err)
+	}
+	if ok, err := c.DeleteLinkDigest(ctx, id); err != nil || ok {
+		t.Fatalf("delete again: %v %v", ok, err)
+	}
+
+	if err := c.DeleteLink(ctx, link.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ReactorCursor(ctx, contracts.ReactorDigest, link.ID); !errors.Is(err, dataclient.ErrNotFound) || errors.Is(err, dataclient.ErrReactorsUnsupported) {
+		t.Fatalf("deleted link: %v, want plain ErrNotFound", err)
+	}
+
+	// An older Data Service: no /reactor-cursors routes at all.
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer old.Close()
+	if _, err := dataclient.New(old.URL, "router").ReactorCursors(ctx, contracts.ReactorDigest); !errors.Is(err, dataclient.ErrReactorsUnsupported) || !errors.Is(err, dataclient.ErrNotFound) {
+		t.Fatalf("old data service: %v, want ErrReactorsUnsupported", err)
+	}
+}

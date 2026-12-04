@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/services/data/internal/store"
@@ -255,6 +256,27 @@ func linkRoutes(mux *http.ServeMux, log *store.Log) {
 	}
 	mux.HandleFunc("POST /link-digests/discard", setDiscarded(true))
 	mux.HandleFunc("POST /link-digests/restore", setDiscarded(false))
+
+	// One mailbox row removed by id: the digest reaction's cleanup once the
+	// inject of a row it wrote first has landed (docs/REACTIONS-DESIGN.md).
+	// Router-internal plumbing; an id already gone changes 0.
+	mux.HandleFunc("DELETE /link-digests/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid digest id"})
+			return
+		}
+		ok, err := links.DeleteDigest(r.Context(), id)
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		n := 0
+		if ok {
+			n = 1
+		}
+		writeJSON(w, http.StatusOK, contracts.LinkDigestsChanged{Changed: n})
+	})
 
 	// Both hand-raiser routes are meant to be called by the Router's
 	// Supervisor only (docs/LINKED-SESSIONS-DESIGN.md decision 6) — there's

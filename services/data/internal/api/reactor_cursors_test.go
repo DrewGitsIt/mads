@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/drewkidwell/mads/pkg/contracts"
@@ -84,5 +85,44 @@ func TestLinkDigestAppendWithMarker(t *testing.T) {
 	doJSON(t, srv, "GET", "/reactor-cursors/digest/"+link.ID, nil, &cur)
 	if cur.ThroughSeq != at+4 {
 		t.Fatalf("marker %d, want %d", cur.ThroughSeq, at+4)
+	}
+}
+
+// GET /reactor-cursors/{reactor} lists one reactor's markers (the Router's
+// sweep keys and version probe); DELETE /link-digests/{id} removes one row.
+func TestReactorCursorListAndDigestDelete(t *testing.T) {
+	srv, _ := newTestServer(t)
+	leader := mkSessionAPI(t, srv, "leader")
+	subject := mkSessionAPI(t, srv, "subject")
+	var link contracts.Link
+	if resp := doJSON(t, srv, "POST", "/links", contracts.LinkRequest{
+		GrantingSessionID: leader.ID, SubjectSessionID: subject.ID, Preset: contracts.PresetMonitor,
+	}, &link); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create link: %d", resp.StatusCode)
+	}
+
+	var list []contracts.ReactorCursor
+	if resp := doJSON(t, srv, "GET", "/reactor-cursors/digest", nil, &list); resp.StatusCode != http.StatusOK || len(list) != 1 || list[0].Key != link.ID {
+		t.Fatalf("list: %d %+v", resp.StatusCode, list)
+	}
+	if resp := doJSON(t, srv, "GET", "/reactor-cursors/bogus", nil, nil); resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("unknown reactor list: %d", resp.StatusCode)
+	}
+
+	var row contracts.LinkDigest
+	if resp := doJSON(t, srv, "POST", "/links/"+link.ID+"/digests", contracts.LinkDigest{Text: "d", Deferred: true}, &row); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("append: %d", resp.StatusCode)
+	}
+	path := "/link-digests/" + strconv.FormatInt(row.ID, 10)
+	var changed contracts.LinkDigestsChanged
+	if resp := doJSON(t, srv, "DELETE", path, nil, &changed); resp.StatusCode != http.StatusOK || changed.Changed != 1 {
+		t.Fatalf("delete: %d %+v", resp.StatusCode, changed)
+	}
+	changed = contracts.LinkDigestsChanged{}
+	if resp := doJSON(t, srv, "DELETE", path, nil, &changed); resp.StatusCode != http.StatusOK || changed.Changed != 0 {
+		t.Fatalf("delete again: %d %+v", resp.StatusCode, changed)
+	}
+	if resp := doJSON(t, srv, "DELETE", "/link-digests/nope", nil, nil); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad id: %d", resp.StatusCode)
 	}
 }

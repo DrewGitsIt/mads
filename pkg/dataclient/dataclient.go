@@ -89,6 +89,13 @@ var ErrLeaseLost = errors.New("lease lost")
 // was written. Errors carrying it also match ErrConflict.
 var ErrCursorMoved = errors.New("reactor cursor moved")
 
+// ErrReactorsUnsupported says the Data Service predates the reactor markers
+// (docs/REACTIONS-DESIGN.md, "Version skew"): it has no
+// GET /reactor-cursors/{reactor} route at all. Errors carrying it also
+// match ErrNotFound; a deleted link or session is a plain ErrNotFound from
+// the per-key routes, never this.
+var ErrReactorsUnsupported = errors.New("data service has no reactor markers")
+
 // leaseHeader carries a task's lease token (docs/PIPELINE-LEASES-DESIGN.md
 // A2) on every request about that task.
 const leaseHeader = "X-Mads-Lease"
@@ -1456,6 +1463,18 @@ func (c *Client) AdvanceReactorCursor(ctx context.Context, reactor contracts.Rea
 	return out, err
 }
 
+// ReactorCursors lists every marker reactor keeps (the keys a reconcile
+// sweep visits). It is also the version probe: a Data Service without the
+// route answers ErrReactorsUnsupported (which also matches ErrNotFound).
+func (c *Client) ReactorCursors(ctx context.Context, reactor contracts.Reactor) ([]contracts.ReactorCursor, error) {
+	var out []contracts.ReactorCursor
+	err := c.do(ctx, http.MethodGet, "/reactor-cursors/"+url.PathEscape(string(reactor)), nil, &out)
+	if errors.Is(err, ErrNotFound) {
+		return nil, fmt.Errorf("%w: %w", ErrReactorsUnsupported, err)
+	}
+	return out, err
+}
+
 func reactorCursorPath(reactor contracts.Reactor, key string) string {
 	return "/reactor-cursors/" + url.PathEscape(string(reactor)) + "/" + url.PathEscape(key)
 }
@@ -1494,6 +1513,15 @@ func (c *Client) DiscardLinkDigests(ctx context.Context, ids []int64) (int, erro
 // RestoreLinkDigests: see DiscardLinkDigests.
 func (c *Client) RestoreLinkDigests(ctx context.Context, ids []int64) (int, error) {
 	return c.setLinkDigestsDiscarded(ctx, "/link-digests/restore", ids)
+}
+
+// DeleteLinkDigest removes one mailbox row by id: the digest reaction's
+// cleanup once the inject of a row it wrote first has landed. Reports
+// whether a row went (false when a drain took it first).
+func (c *Client) DeleteLinkDigest(ctx context.Context, id int64) (bool, error) {
+	var out contracts.LinkDigestsChanged
+	err := c.do(ctx, http.MethodDelete, "/link-digests/"+strconv.FormatInt(id, 10), nil, &out)
+	return out.Changed > 0, err
 }
 
 func (c *Client) setLinkDigestsDiscarded(ctx context.Context, path string, ids []int64) (int, error) {

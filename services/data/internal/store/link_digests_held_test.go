@@ -195,3 +195,51 @@ func TestDiscardedOutsideCapAndPurged(t *testing.T) {
 		t.Errorf("discarded = %+v; the expired row should be purged, the fresh one kept", list.Discarded)
 	}
 }
+
+// DeleteDigest removes one row by id, held or discarded, firing the
+// recipient's waiting-count session.updated; an id that is already gone
+// is a quiet false.
+func TestDeleteDigestByID(t *testing.T) {
+	links, link := mkMailboxLink(t)
+	ctx := context.Background()
+	ids := held(t, links, link, 3, nil)
+	before, _ := links.log.Query(ctx, Filter{SessionID: link.GrantingSessionID})
+	since := before[len(before)-1].Seq
+
+	if ok, err := links.DeleteDigest(ctx, ids[1]); err != nil || !ok {
+		t.Fatalf("DeleteDigest = %v, %v; want true", ok, err)
+	}
+	if ok, err := links.DeleteDigest(ctx, ids[1]); err != nil || ok {
+		t.Fatalf("second DeleteDigest = %v, %v; want a quiet false", ok, err)
+	}
+	if _, err := links.DiscardDigests(ctx, ids[2:], "user"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := links.DeleteDigest(ctx, ids[2]); err != nil || !ok {
+		t.Fatalf("DeleteDigest(discarded) = %v, %v; want true", ok, err)
+	}
+	list, _ := links.HeldUpdates(ctx, link.GrantingSessionID)
+	if len(list.Held) != 1 || list.Held[0].ID != ids[0] || len(list.Discarded) != 0 {
+		t.Fatalf("after delete: %+v, want only %d", list, ids[0])
+	}
+	evs, _ := links.log.Query(ctx, Filter{Since: since, SessionID: link.GrantingSessionID, Types: []string{"session.updated"}})
+	if len(evs) != 3 { // delete, discard, delete
+		t.Fatalf("session.updated events = %d, want 3", len(evs))
+	}
+
+	// An on_signal backlog row goes too, with no waiting-count event.
+	if err := links.AppendDigest(ctx, link.ID, &contracts.LinkDigest{Text: "backlog"}); err != nil {
+		t.Fatal(err)
+	}
+	head, _ := links.log.Head(ctx)
+	var backlog int64
+	if err := links.log.db.QueryRow(`SELECT id FROM link_digests WHERE deferred = 0`).Scan(&backlog); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := links.DeleteDigest(ctx, backlog); err != nil || !ok {
+		t.Fatalf("DeleteDigest(backlog) = %v, %v", ok, err)
+	}
+	if after, _ := links.log.Head(ctx); after != head {
+		t.Fatalf("a backlog delete appended %d event(s)", after-head)
+	}
+}

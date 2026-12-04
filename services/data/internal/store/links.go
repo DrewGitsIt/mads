@@ -1311,6 +1311,41 @@ func (l *Links) setDiscarded(ctx context.Context, ids []int64, discard bool, act
 	return changed, nil
 }
 
+// DeleteDigest removes one mailbox entry by id, whatever its state: the
+// digest reaction writes a held row before injecting it into an awake
+// leader, and removes it once the inject has landed
+// (docs/REACTIONS-DESIGN.md, "Digests"). Returns whether a row went; an id
+// already drained (a send took it first) is not an error. A deferred row's
+// removal fires the recipient's waiting-count session.updated, as a drain
+// does. No audit event: this is delivery plumbing, not a user's discard.
+func (l *Links) DeleteDigest(ctx context.Context, id int64) (bool, error) {
+	deleted := false
+	err := l.log.WithTx(ctx, func(tx *Tx) error {
+		var (
+			granting string
+			deferred int
+		)
+		err := tx.QueryRow(
+			`SELECT k.granting_session_id, d.deferred FROM link_digests d JOIN links k ON k.id = d.link_id
+			 WHERE d.id = ?`, id).Scan(&granting, &deferred)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM link_digests WHERE id = ?`, id); err != nil {
+			return err
+		}
+		deleted = true
+		if deferred != 0 {
+			return appendWaitingChanged(tx, granting)
+		}
+		return nil
+	})
+	return deleted, err
+}
+
 func getLinkInTx(tx *Tx, id string) (*contracts.Link, error) {
 	return scanLink(tx.QueryRow(
 		`SELECT id, granting_session_id, subject_session_id, grants, cadence, implicit, orchestrate_status, orchestrate_error, created_at, updated_at
