@@ -167,15 +167,11 @@ func (r *DigestReactor) reconcile(ctx context.Context, deps Deps, key string, ow
 
 	res, err := r.compress(ctx, deps, link.SubjectSessionID, turns)
 	if err != nil {
-		if fastmodel.IsSkippable(err) {
-			log.Printf("digest: link %s: %v; turns through seq %d consumed, nothing delivered", link.ID, err, through)
-			return consume
+		if retry, temporary := fastModelRetry(fmt.Errorf("digest: compress: %w", err)); temporary {
+			return retry
 		}
-		var rl *provider.RateLimitError
-		if errors.As(err, &rl) {
-			return reaction.Retry{After: rl.RetryAfter, Err: err}
-		}
-		return reaction.Retry{Err: fmt.Errorf("digest: compress: %w", err)}
+		log.Printf("digest: link %s: %v; turns through seq %d consumed, nothing delivered", link.ID, err, through)
+		return consume
 	}
 	if res.Rejected || res.Text == "" {
 		// No backend (turndigest's degraded fallback is empty at a zero
@@ -254,6 +250,24 @@ func written(link contracts.Link, through int64, err error) reaction.Outcome {
 		return reaction.Retry{Err: fmt.Errorf("digest: write row for link %s: %w", link.ID, err)}
 	}
 	return reaction.Consumed{Through: through, Moved: true}
+}
+
+// fastModelRetry classifies a Fast Model failure for a reaction
+// (docs/REACTIONS-DESIGN.md decision 4). Permanent — no backend configured,
+// or output that never parsed (fastmodel.IsSkippable) — is temporary=false:
+// the caller consumes the owed events with nothing delivered. Anything else
+// is temporary and retried: a 429 after its RetryAfter, and every other
+// error (the network, a 5xx, a timeout, the Data Service behind the
+// backend's config, an unclassified 4xx) on the Engine's backoff.
+func fastModelRetry(err error) (retry reaction.Retry, temporary bool) {
+	if fastmodel.IsSkippable(err) {
+		return reaction.Retry{}, false
+	}
+	var rl *provider.RateLimitError
+	if errors.As(err, &rl) {
+		return reaction.Retry{After: rl.RetryAfter, Err: err}, true
+	}
+	return reaction.Retry{Err: err}, true
 }
 
 // digestTurn is one owed turn to digest: its turn_ended seq and delta.
