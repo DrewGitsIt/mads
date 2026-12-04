@@ -1,6 +1,7 @@
-# Release pipeline (docs/RELEASES-DESIGN.md, R2a and R2b): a v* tag builds
+# Release pipeline (docs/RELEASES-DESIGN.md, R2a to R2c): a v* tag builds
 # the services tarballs, packages the Linux app around each (natively, one
-# runner per arch), writes the manifest over all of them unsigned, then a job
+# runner per arch), packages and signs the macOS app and darwin tarballs the
+# same way, writes the manifest over all of them unsigned, then a job
 # in the protected `release` environment signs it, attests provenance and
 # opens a draft GitHub Release. Run by hand (workflow_dispatch) it is a dry
 # run: it signs with a throwaway key, skips the attestation and publishes
@@ -76,10 +77,75 @@ jobs:
           path: ${{ runner.temp }}/app/
           if-no-files-found: error
 
+  # The macOS app, native per arch like Linux. This job also signs (and
+  # notarizes) the darwin services binaries and repacks the darwin tarballs,
+  # so the tarballs in the manifest are the signed ones.
+  #
+  # On a tag push it runs in the protected `release` environment, which is
+  # where the Apple secrets live: the approval comes before the mac build,
+  # which is the price of signing on the machine that builds. A manual run
+  # uses no environment and is handed no secret, so it is ad-hoc signed.
+  app-mac:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: amd64
+          - runner: macos-latest
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    # A runner that is never acquired, or a stuck notarization, must not hang a release.
+    timeout-minutes: 90
+    environment: ${{ github.event_name == 'push' && 'release' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: services
+      # No secret reaches an install or build step except the two below.
+      - run: npm --prefix ui ci
+      - name: Signing keychain
+        env:
+          # Only a tag push may sign; a manual run builds ad hoc even if
+          # someone adds these as repository secrets.
+          MAC_CERT_P12_BASE64: ${{ github.event_name == 'push' && secrets.MAC_CERT_P12_BASE64 || '' }}
+          MAC_CERT_PASSWORD: ${{ github.event_name == 'push' && secrets.MAC_CERT_PASSWORD || '' }}
+          APPLE_API_KEY_P8: ${{ github.event_name == 'push' && secrets.APPLE_API_KEY_P8 || '' }}
+          APPLE_API_KEY_ID: ${{ github.event_name == 'push' && secrets.APPLE_API_KEY_ID || '' }}
+        run: sh scripts/mac-keychain.sh setup
+      - name: Package the app
+        env:
+          APPLE_API_KEY_ID: ${{ github.event_name == 'push' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ github.event_name == 'push' && secrets.APPLE_API_ISSUER || '' }}
+          APPLE_ID: ${{ github.event_name == 'push' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ github.event_name == 'push' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ github.event_name == 'push' && secrets.APPLE_TEAM_ID || '' }}
+        run: |
+          set -eu
+          tarball="$(ls services/mads-services_*_darwin_${{ matrix.arch }}.tar.gz)"
+          sh scripts/build-app-mac.sh -s "$tarball" -o "$RUNNER_TEMP/app"
+      - name: Remove the signing keychain
+        if: always()
+        run: sh scripts/mac-keychain.sh teardown
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-mac-${{ matrix.arch }}
+          path: ${{ runner.temp }}/app/
+          if-no-files-found: error
+
   # The manifest is written here, after every file it lists exists. It stays
   # unsigned until sign-publish (or the dry run).
   manifest:
-    needs: [build, app-linux]
+    needs: [build, app-linux, app-mac]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -93,6 +159,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: app-linux-*
+          merge-multiple: true
+          path: out
+      # The darwin tarballs from build are unsigned; app-mac's replace them,
+      # so the manifest hashes the signed bytes.
+      - run: rm -f out/mads-services_*_darwin_*.tar.gz
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: app-mac-*
           merge-multiple: true
           path: out
       - name: Manifest over the services tarballs and app packages

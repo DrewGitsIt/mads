@@ -20,7 +20,8 @@
     "test:pty": "vitest run --config vitest.electron.config.ts",
     "test:e2e": "playwright test --config e2e/playwright.config.ts",
     "build:electron": "tsc -p electron/tsconfig.json",
-    "dist:linux": "npm run build:electron && electron-builder --linux --publish never"
+    "dist:linux": "npm run build:electron && electron-builder --linux --publish never",
+    "dist:mac": "npm run build:electron && electron-builder --mac --publish never"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.0.0",

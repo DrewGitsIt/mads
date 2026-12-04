@@ -1,6 +1,6 @@
 # electron-builder config for the mads app (docs/RELEASES-DESIGN.md, R2b).
-# Run through scripts/build-app.sh, which stages the services, sets the
-# version and the arch name below, and calls `npm run dist:linux`.
+# Run through scripts/build-app.sh (Linux) or scripts/build-app-mac.sh (macOS), which stage the services, set the
+# version and the arch name below, and call `npm run dist:linux` or `dist:mac`.
 appId: com.drewgitsit.mads
 productName: mads
 copyright: mads
@@ -49,13 +49,12 @@ extraResources:
   - from: ../dist/app-services
     to: services
 
-# One name scheme for both packages, with the arch spelled the way the
+# One name scheme for every package, with the arch spelled the way the
 # services tarballs spell it (amd64, arm64); electron-builder would call it
-# x64 in the AppImage and amd64 in the deb. scripts/build-app.sh sets
-# MADS_APP_ARCH.
-artifactName: mads-app_${version}_linux_${env.MADS_APP_ARCH}.${ext}
-
+# x64 in the AppImage and amd64 in the deb. scripts/build-app.sh and
+# scripts/build-app-mac.sh set MADS_APP_ARCH.
 linux:
+  artifactName: mads-app_${version}_linux_${env.MADS_APP_ARCH}.${ext}
   target:
     - AppImage
     - deb
@@ -89,3 +88,28 @@ deb:
     - --deb-group=root
     - packaging/deb/mads-install-update=/usr/lib/mads/install-update
     - packaging/deb/com.drewkidwell.mads.install-update.policy=/usr/share/polkit-1/actions/com.drewkidwell.mads.install-update.policy
+
+# macOS (docs/RELEASES-DESIGN.md, R2c). A dmg for the first install and a zip
+# for the app's own update (ui/electron/appUpdate.ts unzips it with ditto).
+# Identity and notarization are not configured here: scripts/build-app-mac.sh
+# adds them on the command line when the release's secrets are present, and
+# otherwise signs ad hoc with the hardened runtime off, so the dry run and
+# forks still produce an app that launches. Notarization is driven by the
+# APPLE_API_KEY* or APPLE_ID* environment variables (@electron/notarize).
+mac:
+  target:
+    - dmg
+    - zip
+  artifactName: mads-app_${version}_darwin_${env.MADS_APP_ARCH}.${ext}
+  category: public.app-category.developer-tools
+  icon: assets/icon/mads.icns
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: packaging/mac/entitlements.mac.plist
+  entitlementsInherit: packaging/mac/entitlements.mac.plist
+  # The Go programs under Resources/services are signed once, by
+  # build-app-mac.sh, before they go into the services tarball; the app
+  # carries those very bytes. Left to electron-builder they would be signed
+  # a second time with the Electron entitlements they don't need.
+  signIgnore:
+    - /Contents/Resources/services/

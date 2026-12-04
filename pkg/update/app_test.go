@@ -29,6 +29,8 @@ func TestPickApp(t *testing.T) {
 		Artifact{Kind: KindApp, OS: "linux", Arch: "amd64", Name: "mads-app_v1.0.0_linux_amd64.AppImage"},
 		Artifact{Kind: KindApp, OS: "linux", Arch: "amd64", Name: "mads-app_v1.0.0_linux_amd64.deb"},
 		Artifact{Kind: KindApp, OS: "linux", Arch: "arm64", Name: "mads-app_v1.0.0_linux_arm64.deb"},
+		Artifact{Kind: KindApp, OS: "darwin", Arch: "arm64", Name: "mads-app_v1.0.0_darwin_arm64.dmg"},
+		Artifact{Kind: KindApp, OS: "darwin", Arch: "arm64", Name: "mads-app_v1.0.0_darwin_arm64.zip"},
 	)
 	for kind, want := range map[string]string{
 		upctl.AppAppImage: "mads-app_v1.0.0_linux_amd64.AppImage",
@@ -39,9 +41,13 @@ func TestPickApp(t *testing.T) {
 			t.Errorf("%s: %q %v, want %q", kind, a.Name, err, want)
 		}
 	}
+	// The mac shell updates from the zip, never the dmg.
+	if a, err := PickApp(m, "darwin", "arm64", upctl.AppMac); err != nil || a.Name != "mads-app_v1.0.0_darwin_arm64.zip" {
+		t.Errorf("mac: %q %v, want the zip", a.Name, err)
+	}
 	for _, c := range []struct{ os, arch, kind string }{
-		{"linux", "amd64", upctl.AppMac}, // no zip yet (R2c)
-		{"darwin", "arm64", upctl.AppMac},
+		{"linux", "amd64", upctl.AppMac},  // a mac package is not for a Linux host
+		{"darwin", "amd64", upctl.AppMac}, // this release has no Intel mac package
 		{"linux", "amd64", upctl.AppNone},
 		{"linux", "amd64", "snap"},
 		{"linux", "riscv64", upctl.AppDeb},
