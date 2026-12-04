@@ -25,11 +25,12 @@ describe("ExperimentalSection", () => {
     setFlags({ multiRepo: false, linkedSessions: false, remoteRegistry: false });
   });
 
-  it("renders exactly the three flagged toggles", () => {
+  it("renders exactly the four flagged toggles", () => {
     render(<ExperimentalSection config={makeConfig()} />);
     expect(screen.getByText("Multi-repo workspaces")).toBeTruthy();
     expect(screen.getByText("Linked sessions")).toBeTruthy();
     expect(screen.getByText("Remote registry")).toBeTruthy();
+    expect(screen.getByText("Developer options")).toBeTruthy();
   });
 
   it("toggling saves only feature_flags and applies FLAGS live on success", async () => {

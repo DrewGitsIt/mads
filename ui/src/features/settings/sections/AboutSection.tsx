@@ -108,7 +108,7 @@ export function AboutSection({ config }: AboutSectionProps) {
           )}
           {error && <StatusLine tone="bad">{error}</StatusLine>}
         </div>
-        <ManifestUrlRow config={config} />
+        {config.draft?.feature_flags.developer && <ManifestUrlRow config={config} />}
       </SettingsCard>
       <SettingsCard>
         <p className={styles.about}>

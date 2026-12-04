@@ -211,6 +211,9 @@ type FeatureFlags struct {
 	MultiRepo      bool `json:"multi_repo"`
 	LinkedSessions bool `json:"linked_sessions"`
 	RemoteRegistry bool `json:"remote_registry"`
+	// Developer shows settings for testing mads itself (the update manifest
+	// URL). The stored UpdateFeedURL is only used while this is on.
+	Developer bool `json:"developer"`
 }
 
 // Config is the single-row global application configuration (MADS-UX §3.7
@@ -360,7 +363,8 @@ type Config struct {
 	// UpdateFeedURL is the update manifest URL (the stored name predates the
 	// signed manifest; docs/RELEASES-DESIGN.md decision 17). Empty means the
 	// default, the latest release's manifest.json; point it at one release's
-	// manifest.json to try a prerelease.
+	// manifest.json to try a prerelease. Used only while feature_flags.developer
+	// is on; otherwise stored but ignored.
 	UpdateFeedURL string `json:"update_feed_url,omitempty"`
 
 	// ActiveProfileID is the currently active profile, empty if none

@@ -22,6 +22,8 @@ function makeConfig(overrides: Partial<UseConfig> = {}): UseConfig {
   };
 }
 
+const devDraft = { ...fixtureConfig, feature_flags: { ...fixtureConfig.feature_flags, developer: true } };
+
 const newer: UpdateCheckResult = {
   current_version: "0.1.0-dev",
   latest_version: "v0.5.0",
@@ -177,7 +179,7 @@ describe("AboutSection", () => {
 
   it("edits the manifest URL, with the default as the placeholder", async () => {
     stubRouter({ check: { current_version: "0.1.0-dev", update_available: false }, status: fixtureUpdateStatus });
-    const config = makeConfig();
+    const config = makeConfig({ draft: devDraft });
     render(<AboutSection config={config} />);
     const field = (await screen.findByLabelText("Update manifest URL")) as HTMLInputElement;
     expect(field.placeholder).toBe("https://github.com/DrewGitsIt/mads/releases/latest/download/manifest.json");
@@ -185,6 +187,16 @@ describe("AboutSection", () => {
     fireEvent.change(field, { target: { value: " https://example.test/rc/manifest.json " } });
     fireEvent.blur(field);
     expect(config.saveFields).toHaveBeenCalledWith({ update_feed_url: "https://example.test/rc/manifest.json" });
+  });
+
+  it("hides the manifest URL unless the developer flag is on", async () => {
+    stubRouter({ check: { current_version: "0.1.0-dev", update_available: false }, status: fixtureUpdateStatus });
+    const { unmount } = render(<AboutSection config={makeConfig()} />);
+    await screen.findByText(/orchestrates multi-agent/i);
+    expect(screen.queryByLabelText("Update manifest URL")).toBeNull();
+    unmount();
+    render(<AboutSection config={makeConfig({ draft: devDraft })} />);
+    expect(await screen.findByLabelText("Update manifest URL")).toBeTruthy();
   });
 
   it("renders About copy", () => {

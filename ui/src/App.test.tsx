@@ -62,7 +62,7 @@ describe("App", () => {
           ...fixtureConfig,
           theme: "light",
           palette: "space",
-          feature_flags: { multi_repo: true, linked_sessions: false, remote_registry: false },
+          feature_flags: { multi_repo: true, linked_sessions: false, remote_registry: false, developer: false },
         },
       }),
     );

@@ -53,7 +53,7 @@ const (
 // the default manifest URL, the built-in release keys, the default HTTP
 // client. Tests set all three so nothing reaches GitHub.
 type UpdateOptions struct {
-	ManifestURL string // used when Config.UpdateFeedURL is empty
+	ManifestURL string // used unless the developer flag is on and Config.UpdateFeedURL is set
 	Keys        []ed25519.PublicKey
 	HTTP        *http.Client
 	// AppInstalled replaces the check of whether a staged app package is
@@ -182,15 +182,18 @@ func (s *Server) store() *installdir.Store {
 	return installdir.New(s.home)
 }
 
-// manifestURL: the Settings value wins, then the injected one, then the
-// default. Read fresh each time so a Settings edit needs no restart.
+// manifestURL: the Settings value wins, but only while the developer feature
+// flag is on (every stable device follows the one releases source; a value
+// stored while testing a prerelease is kept, just not used). Then the injected
+// one (-manifest-url), then the default. Read fresh each time so a Settings
+// edit needs no restart.
 func (s *Server) manifestURL(ctx context.Context) (string, error) {
 	cfg, err := s.data.Config(ctx)
 	if err != nil {
 		return "", err
 	}
 	switch {
-	case cfg.UpdateFeedURL != "":
+	case cfg.FeatureFlags.Developer && cfg.UpdateFeedURL != "":
 		return cfg.UpdateFeedURL, nil
 	case s.opts.ManifestURL != "":
 		return s.opts.ManifestURL, nil

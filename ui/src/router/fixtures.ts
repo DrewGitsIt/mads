@@ -2604,7 +2604,7 @@ export const fixtureConfig: Config = {
   concurrency_limit: 3,
   synthesis_debounce_ms: 2000,
   log_retention_days: 30,
-  feature_flags: { multi_repo: false, linked_sessions: false, remote_registry: false },
+  feature_flags: { multi_repo: false, linked_sessions: false, remote_registry: false, developer: false },
   onboarding_complete: true,
   platform: "linux",
   fallback_dir: "/home/dev/src/mads",

@@ -2091,6 +2091,7 @@ export interface FeatureFlags {
   multi_repo: boolean;
   linked_sessions: boolean;
   remote_registry: boolean;
+  developer: boolean;
 }
 
 export interface Config {
