@@ -127,8 +127,10 @@
 }
 .name {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  /* Tags wrap under the name rather than push the row past its card. */
+  gap: var(--space-1) var(--space-2);
   color: var(--text);
   font: 600 var(--fs-body) var(--sans);
 }
@@ -421,6 +423,10 @@
   color: var(--info-fg);
   background: var(--info-soft);
   border-color: transparent;
+}
+.versionValue,
+.versionNote {
+  display: block;
 }
 .versionValue {
   font: 400 var(--fs-sm) var(--mono);

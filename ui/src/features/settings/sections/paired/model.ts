@@ -583,9 +583,9 @@ export interface VersionNote {
 
 /**
  * The version tag for a row, or null. Only a different version warns
- * (decision 5). A build with uncommitted changes is active work: shown,
- * never compared, never warned about (decision 7). This device's own active
- * work isn't repeated on every row; the bar at the top says it.
+ * (decision 5). A custom build (uncommitted changes, decision 7) is shown,
+ * never compared, never warned about. This device's own custom build isn't
+ * repeated on every row; the bar at the top says it.
  */
 export function versionNote(row: DeviceRow, host: string): VersionNote | null {
   const v = row.mads_version;
@@ -598,41 +598,56 @@ export function versionNote(row: DeviceRow, host: string): VersionNote | null {
       };
     case "peer_active_work":
       return {
-        text: "Active work",
+        text: "Custom build",
         tone: "muted",
-        tip: `${row.name} runs a mads build with uncommitted changes (${v}), so it isn't compared with this ${host}.`,
+        tip: `${row.name} runs a custom mads build (${v}), so it isn't compared with this ${host}.`,
       };
     default:
       return null;
   }
 }
 
-/** The "mads version" line in a device's details, or null before a hello was heard. */
-export function versionDetail(row: DeviceRow, host: string): { value: string; help: string } | null {
-  if (!row.version_compare) return null;
-  const value = row.mads_version || "Unknown";
-  switch (row.version_compare) {
-    case "same":
-      return { value, help: `The same as this ${host}.` };
-    case "different":
-      return { value, help: `Not the same as this ${host}. Both still work together; update one so they match.` };
-    case "peer_active_work":
-      return { value, help: "Built with uncommitted changes, so it isn't compared with other devices." };
-    case "local_active_work":
-      return { value, help: `This ${host} runs a build with uncommitted changes, so it isn't compared.` };
-    default:
-      return {
-        value,
-        help: row.mads_version ? `This ${host}'s version isn't known, so it isn't compared.` : "Too old to report one.",
-      };
-  }
+/**
+ * A build that isn't a clean release: a dev run, a build with uncommitted
+ * changes ("-dirty"), a build from after a tag ("v0.1.0-3-gabc1234") or one
+ * with no stamp. A clean release is "v0.1.0" or "v0.1.0-rc.9".
+ */
+export function isCustomBuild(version: string | undefined): boolean {
+  if (!version) return false;
+  if (version.endsWith("-dirty") || /-\d+-g[0-9a-f]+$/.test(version)) return true;
+  return !/^v?\d+\.\d+\.\d+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$/.test(version);
 }
 
-/** This device's version for the bar at the top, with whether it's active work. */
+/** The version row in a device's details: a label, the version, and a line under it. */
+export interface VersionDetail {
+  label: "Update" | "Custom build" | "mads version";
+  value: string;
+  note?: string;
+}
+
+/**
+ * The version row in a device's details, or null before a hello was heard.
+ * One row, three readings: an update waiting (the version it would go to and
+ * when this device last checked), a custom build (just its version), or the
+ * version itself.
+ */
+export function versionDetail(row: DeviceRow, offer: UpdateOffer | null): VersionDetail | null {
+  if (!row.version_compare) return null;
+  const v = row.mads_version;
+  if (offer) {
+    const when = dateTime(offer.checkedAt);
+    return { label: "Update", value: v ? `${v} → ${offer.target}` : offer.target, ...(when ? { note: `Last checked: ${when}` } : {}) };
+  }
+  if (!v) return { label: "mads version", value: "Unknown", note: "Too old to report one." };
+  if (row.version_compare === "peer_active_work" || isCustomBuild(v)) return { label: "Custom build", value: v };
+  return { label: "mads version", value: v };
+}
+
+/** This device's version for the bar at the top, with whether it's a custom build. */
 export function selfVersion(version: string | undefined): { text: string; activeWork: boolean } | null {
   if (!version) return null;
-  const activeWork = version.endsWith("-dirty");
-  return { text: activeWork ? `mads ${version} · active work` : `mads ${version}`, activeWork };
+  const activeWork = isCustomBuild(version);
+  return { text: activeWork ? `mads ${version} · custom build` : `mads ${version}`, activeWork };
 }
 
 // --- Update available (docs/RELEASES-DESIGN.md R5, decisions 5, 7, 24) ---------------------
@@ -655,32 +670,26 @@ export function updateOffer(version: string | undefined, behind: UpdateBehind | 
   return { target: known.version, checkedAt: known.checked_at };
 }
 
-/** Where the target came from: this device's own last check, on a date. */
-function knownFrom(offer: UpdateOffer, host: string): string {
-  const when = dateTime(offer.checkedAt);
-  return `this ${host} knows of it from its last check${when ? ` on ${when}` : ""}`;
-}
-
 export interface UpdateBadge {
   text: string;
   tone: "info";
   tip: string;
 }
 
+/** "Last checked Dec 1, 08:12", or "" when the date is unknown. */
+function checkedAt(offer: UpdateOffer): string {
+  const when = dateTime(offer.checkedAt);
+  return when ? ` Last checked ${when}.` : "";
+}
+
 /** The badge beside a row's version tag; additional to "Different mads", never instead. */
-export function updateBadge(offer: UpdateOffer | null, deviceName: string, host: string): UpdateBadge | null {
+export function updateBadge(offer: UpdateOffer | null, deviceName: string): UpdateBadge | null {
   if (!offer) return null;
-  const from = knownFrom(offer, host);
   return {
     text: "Update available",
     tone: "info",
-    tip: `${deviceName} runs an older mads than ${offer.target}; ${from}.`,
+    tip: `${deviceName} runs an older mads than ${offer.target}.${checkedAt(offer)}`,
   };
-}
-
-/** The "Update available" line in a device's details (this device's own too). */
-export function updateDetail(offer: UpdateOffer | null, host: string): string | null {
-  return offer ? `Update available: ${offer.target} (${knownFrom(offer, host)})` : null;
 }
 
 /** This device's own note for the bar at the top. */
@@ -688,6 +697,6 @@ export function selfUpdateNote(offer: UpdateOffer | null, host: string): { text:
   if (!offer) return null;
   return {
     text: `Update available: ${offer.target}`,
-    tip: `This ${host} runs an older mads than ${offer.target}; ${knownFrom(offer, host)}. Update it in Settings → About.`,
+    tip: `This ${host} runs an older mads than ${offer.target}.${checkedAt(offer)} Update it in Settings → About.`,
   };
 }

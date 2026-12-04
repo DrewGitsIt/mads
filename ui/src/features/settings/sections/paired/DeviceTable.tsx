@@ -1,4 +1,4 @@
-import { Fragment, type KeyboardEvent, type MouseEvent } from "react";
+import { Fragment, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { Button } from "../../../../components/Button/Button";
 import { Caret } from "../../../../components/Caret/Caret";
 import { KindIcon } from "../../../../components/KindIcon/KindIcon";
@@ -58,6 +58,8 @@ const INTERACTIVE = "button, [role=switch], [role=listbox], [role=option], a, in
  */
 export function DeviceTable({ rows, host, openId, onToggle, onLevel, onCeilings, onShowSessions, onRemove, onRepair, busy, mesh, onPaste, onToast, behind }: DeviceTableProps) {
   const now = new Date();
+  // The row whose Update action the badge was clicked to reach: its details focus it as they open.
+  const [reachUpdate, setReachUpdate] = useState<string | null>(null);
   return (
     <SettingsCard className={styles.wrap}>
       <table className={styles.table}>
@@ -80,7 +82,7 @@ export function DeviceTable({ rows, host, openId, onToggle, onLevel, onCeilings,
             const lets = letsCell(row, host, now);
             const version = versionNote(row, host);
             const offer = updateOffer(row.mads_version, behind);
-            const update = updateBadge(offer, row.name, host);
+            const update = updateBadge(offer, row.name);
             const status = statusCell(row, host, now);
             const why = showSessionsWhy(row, host);
             const viewed = isViewed(row);
@@ -104,7 +106,10 @@ export function DeviceTable({ rows, host, openId, onToggle, onLevel, onCeilings,
                   data-device={row.name}
                   data-problem={(hostsSessions(row) && rowProblem(row)) || undefined}
                   onClick={(e: MouseEvent) => {
-                    if ((e.target as HTMLElement).closest(INTERACTIVE)) return;
+                    const target = e.target as HTMLElement;
+                    if (target.closest(INTERACTIVE)) return;
+                    // The update badge opens the row like any other part of it, then takes you to the Update action.
+                    setReachUpdate(!open && target.closest("[data-update-available]") ? row.id : null);
                     toggle();
                   }}
                   onKeyDown={(e: KeyboardEvent<HTMLTableRowElement>) => {
@@ -122,23 +127,20 @@ export function DeviceTable({ rows, host, openId, onToggle, onLevel, onCeilings,
                     <span className={styles.name}>
                       <KindIcon kind={kind} label={platformLabel(row.remote?.platform)} />
                       <span className={styles.nameText}>{row.name}</span>
+                      {/* Tags are not controls: a click on one is a click on the row. */}
                       {version && (
-                        <span data-tip-anchor="">
-                          <Tooltip tip={version.tip}>
-                            <span className={styles.versionTag} data-tone={version.tone} data-version-tag="">
-                              {version.text}
-                            </span>
-                          </Tooltip>
-                        </span>
+                        <Tooltip tip={version.tip}>
+                          <span className={styles.versionTag} data-tone={version.tone} data-version-tag="">
+                            {version.text}
+                          </span>
+                        </Tooltip>
                       )}
                       {update && (
-                        <span data-tip-anchor="">
-                          <Tooltip tip={update.tip}>
-                            <span className={styles.versionTag} data-tone={update.tone} data-update-available="">
-                              {update.text}
-                            </span>
-                          </Tooltip>
-                        </span>
+                        <Tooltip tip={update.tip}>
+                          <span className={styles.versionTag} data-tone={update.tone} data-update-available="">
+                            {update.text}
+                          </span>
+                        </Tooltip>
                       )}
                     </span>
                   </td>
@@ -206,6 +208,8 @@ export function DeviceTable({ rows, host, openId, onToggle, onLevel, onCeilings,
                         mesh={mesh}
                         host={host}
                         offer={offer}
+                        focusUpdate={reachUpdate === row.id}
+                        onFocusedUpdate={() => setReachUpdate(null)}
                         onPaste={onPaste}
                         onToast={onToast}
                       />

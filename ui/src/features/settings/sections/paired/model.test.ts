@@ -11,7 +11,7 @@ import {
   selfUpdateNote,
   selfVersion,
   updateBadge,
-  updateDetail,
+  isCustomBuild,
   updateOffer,
   versionDetail,
   versionNote,
@@ -190,22 +190,39 @@ describe("mads version (docs/RELEASES-DESIGN.md R1)", () => {
     expect(versionNote(at(undefined, "unknown"), "computer")).toBeNull();
   });
 
-  it("shows a peer's active work without warning, and not this device's on every row", () => {
+  it("shows a peer's custom build without warning, and not this device's on every row", () => {
     const note = versionNote(at("v0.4.0-2-gabc1234-dirty", "peer_active_work"), "computer");
-    expect(note).toMatchObject({ text: "Active work", tone: "muted" });
+    expect(note).toMatchObject({ text: "Custom build", tone: "muted" });
     expect(note?.tip).toContain("v0.4.0-2-gabc1234-dirty");
     expect(versionNote(at("v0.4.0", "local_active_work"), "computer")).toBeNull();
   });
 
-  it("details say how the version compares, and nothing before a hello", () => {
-    expect(versionDetail(at("v0.4.0", "same"), "computer")).toEqual({ value: "v0.4.0", help: "The same as this computer." });
-    expect(versionDetail(at(undefined, "unknown"), "computer")).toEqual({ value: "Unknown", help: "Too old to report one." });
-    expect(versionDetail(at(undefined, undefined), "computer")).toBeNull();
+  it("tells a clean release from a custom build", () => {
+    for (const v of ["v0.1.0", "v0.1.0-rc.9", "0.4.1", "v1.2.3-beta.2.1"]) expect(isCustomBuild(v)).toBe(false);
+    for (const v of ["v0.4.0-2-gabc1234-dirty", "v0.1.0-1-gabc1234", "v0.1.0-dirty", "unstamped", "dev"]) expect(isCustomBuild(v)).toBe(true);
+    expect(isCustomBuild(undefined)).toBe(false);
   });
 
-  it("this device's own version marks active work", () => {
+  it("the details row is the version, labelled for what it is, and nothing before a hello", () => {
+    expect(versionDetail(at("v0.4.0", "same"), null)).toEqual({ label: "mads version", value: "v0.4.0" });
+    expect(versionDetail(at("v0.4.1", "different"), null)).toEqual({ label: "mads version", value: "v0.4.1" });
+    expect(versionDetail(at("v0.4.0", "local_active_work"), null)).toEqual({ label: "mads version", value: "v0.4.0" });
+    expect(versionDetail(at("v0.4.0-2-gabc1234-dirty", "peer_active_work"), null)).toEqual({ label: "Custom build", value: "v0.4.0-2-gabc1234-dirty" });
+    expect(versionDetail(at("v0.4.0-2-gabc1234", "different"), null)).toEqual({ label: "Custom build", value: "v0.4.0-2-gabc1234" });
+    expect(versionDetail(at("unstamped", "different"), null)).toEqual({ label: "Custom build", value: "unstamped" });
+    expect(versionDetail(at(undefined, "unknown"), null)).toEqual({ label: "mads version", value: "Unknown", note: "Too old to report one." });
+    expect(versionDetail(at(undefined, undefined), null)).toBeNull();
+  });
+
+  it("with an update waiting the row is Update: the versions, and when this device last checked", () => {
+    const offer = { target: "v0.4.2", checkedAt: "2026-12-01T08:12:00" };
+    expect(versionDetail(at("v0.4.1", "different"), offer)).toEqual({ label: "Update", value: "v0.4.1 → v0.4.2", note: "Last checked: Dec 1, 08:12" });
+    expect(versionDetail(at("v0.4.1", "different"), { target: "v0.4.2", checkedAt: "" })).toEqual({ label: "Update", value: "v0.4.1 → v0.4.2" });
+  });
+
+  it("this device's own version marks a custom build", () => {
     expect(selfVersion("v0.4.0")).toEqual({ text: "mads v0.4.0", activeWork: false });
-    expect(selfVersion("v0.4.0-1-gabc1234-dirty")).toEqual({ text: "mads v0.4.0-1-gabc1234-dirty · active work", activeWork: true });
+    expect(selfVersion("v0.4.0-1-gabc1234-dirty")).toEqual({ text: "mads v0.4.0-1-gabc1234-dirty · custom build", activeWork: true });
     expect(selfVersion(undefined)).toBeNull();
   });
 });
@@ -242,24 +259,23 @@ describe("update available (docs/RELEASES-DESIGN.md R5)", () => {
     expect(updateOffer("v0.1.0", { newest_known: null, behind: [] })).toBeNull();
   });
 
-  it("words the badge, the details line and this device's note from one source", () => {
+  it("words the badge and this device's note from one source", () => {
     const offer = updateOffer("v0.1.0", behind);
-    expect(updateBadge(offer, "spark", "pop-os")).toEqual({
+    expect(updateBadge(offer, "spark")).toEqual({
       text: "Update available",
       tone: "info",
-      tip: "spark runs an older mads than v0.2.0; this pop-os knows of it from its last check on Dec 1, 08:12.",
+      tip: "spark runs an older mads than v0.2.0. Last checked Dec 1, 08:12.",
     });
-    expect(updateDetail(offer, "pop-os")).toBe("Update available: v0.2.0 (this pop-os knows of it from its last check on Dec 1, 08:12)");
     expect(selfUpdateNote(offer, "pop-os")).toEqual({
       text: "Update available: v0.2.0",
-      tip: "This pop-os runs an older mads than v0.2.0; this pop-os knows of it from its last check on Dec 1, 08:12. Update it in Settings → About.",
+      tip: "This pop-os runs an older mads than v0.2.0. Last checked Dec 1, 08:12. Update it in Settings → About.",
     });
-    expect([updateBadge(null, "x", "y"), updateDetail(null, "y"), selfUpdateNote(null, "y")]).toEqual([null, null, null]);
+    expect([updateBadge(null, "x"), selfUpdateNote(null, "y")]).toEqual([null, null]);
   });
 
   it("stays beside the different-mads warning, never replacing it", () => {
     const r = row({ ...MAC, mads_version: "v0.1.0", version_compare: "different" });
     expect(versionNote(r, "computer")).toMatchObject({ text: "Different mads" });
-    expect(updateBadge(updateOffer(r.mads_version, behind), r.name, "computer")).toMatchObject({ text: "Update available" });
+    expect(updateBadge(updateOffer(r.mads_version, behind), r.name)).toMatchObject({ text: "Update available" });
   });
 });

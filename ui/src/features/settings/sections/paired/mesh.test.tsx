@@ -912,7 +912,9 @@ describe("update available (R5)", () => {
     const asked = calls.find((c) => c.path.startsWith("/update/behind"))!;
     expect(new URLSearchParams(asked.path.split("?")[1]).getAll("v").sort()).toEqual(["v0.1.0", "v0.1.0-dirty"]);
     fireEvent.click(document.querySelector(`tr[data-device="${old.name}"]`)!);
-    expect((await q("[data-update-detail]")).textContent).toMatch(/^Update available: v0\.2\.0 \(this pop-os knows of it from its last check on Dec 1, 08:12\)$/);
+    expect((await q("[data-version-value]")).textContent).toBe("v0.1.0 → v0.2.0");
+    expect(document.querySelector("[data-version-note]")?.textContent).toBe("Last checked: Dec 1, 08:12");
+    expect(document.querySelector("[id$='-version'] [class*=optLabel]")?.textContent).toBe("Update");
   });
 
   it("shows nothing when the Router can't say (no route, no check yet)", async () => {
@@ -965,6 +967,26 @@ describe("updating a device from here (R6)", () => {
     expect((button as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("opens the row from its badge, focuses Update, and asks for nothing", async () => {
+    const calls = mountSection({ ...meshed(), mads_version: "v0.1.0" }, [studio], { "GET /update/behind": behind, "GET /peers/mac-studio/events/head": { seq: 9 }, "GET /peers/mac-studio/events": [] });
+    const badge = await q("[data-update-available]");
+    const row = document.querySelector(`tr[data-device="${studio.name}"]`)!;
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(badge);
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    const button = await q("[data-update-button]");
+    await waitFor(() => expect(document.activeElement).toBe(button));
+    expect(calls.some((c) => c.method === "POST" && c.path.includes("/update/remote"))).toBe(false);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    // The rest of the row still opens it without grabbing focus.
+    fireEvent.click(badge);
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(row);
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    await q("[data-update-button]");
+    expect(document.activeElement).not.toBe(document.querySelector("[data-update-button]"));
+  });
+
   it("says why when the device refuses", async () => {
     mountSection({ ...meshed(), mads_version: "v0.1.0" }, [studio], {
       "GET /update/behind": behind,
@@ -980,7 +1002,7 @@ describe("updating a device from here (R6)", () => {
   it("offers nothing below admin there, or with nothing to update to", async () => {
     mountSection({ ...meshed(), mads_version: "v0.1.0" }, [{ ...studio, remote: { ...studio.remote, level: "control" as const } }], { "GET /update/behind": behind });
     fireEvent.click(await screen.findByText(studio.name));
-    await q("[data-update-detail]");
+    await q("[data-version-value]");
     expect(document.querySelector("[data-update-button]")).toBeNull();
     cleanup();
     mountSection({ ...meshed(), mads_version: "v0.1.0" }, [studio], { "GET /update/behind": { newest_known: null, behind: [] } });

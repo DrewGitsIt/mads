@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "../../../../components/Button/Button";
 import { ConfirmDialog } from "../../../../components/ConfirmDialog/ConfirmDialog";
 import { FingerprintGroups } from "../../../../components/Fingerprint/Fingerprint";
@@ -9,7 +9,7 @@ import { InfoTip } from "../../../../components/Tooltip/Tooltip";
 import { SettingsCard } from "../../SettingsCard";
 import type { DeviceRow, PeerCeilings, SelfMesh } from "../../../../router/devices";
 import { ActivityList } from "./DeviceActivity";
-import { dateTime, hostsSessions, levelOf, updateDetail, versionDetail, type UpdateOffer } from "./model";
+import { dateTime, hostsSessions, levelOf, versionDetail, type UpdateOffer } from "./model";
 import { confirmCopy } from "./remoteUpdate";
 import { TroubleshootConnection } from "./TroubleshootConnection";
 import { useRemoteUpdate } from "./useRemoteUpdate";
@@ -22,9 +22,9 @@ export const TRUST_OPTIONS = [
   { value: "read_only", label: "Read-only" },
 ];
 
-function OptRow({ label, labelId, tag, help, children, stacked }: { label: ReactNode; labelId?: string; tag?: ReactNode; help?: ReactNode; children?: ReactNode; stacked?: boolean }) {
+function OptRow({ id, label, labelId, tag, help, children, stacked }: { id?: string; label: ReactNode; labelId?: string; tag?: ReactNode; help?: ReactNode; children?: ReactNode; stacked?: boolean }) {
   return (
-    <div className={[styles.optRow, stacked && styles.optStacked].filter(Boolean).join(" ")}>
+    <div id={id} className={[styles.optRow, stacked && styles.optStacked].filter(Boolean).join(" ")}>
       <div>
         <div className={styles.optLabelLine}>
           <span className={styles.optLabel} id={labelId}>
@@ -54,6 +54,9 @@ export interface DeviceDetailsProps {
   /** Paste a pairing code… (updates its addresses). */
   onPaste?: () => void;
   onToast?: (t: { tone: "ok" | "info" | "bad"; title: string; description?: string }) => void;
+  /** Opened from the row's "Update available" badge: bring the Update action into view and focus it. */
+  focusUpdate?: boolean;
+  onFocusedUpdate?: () => void;
 }
 
 /**
@@ -61,20 +64,28 @@ export interface DeviceDetailsProps {
  * this one dials), its limits (Advanced options), its fingerprint and
  * pairing date, Remove device…, and its slice of the activity log.
  */
-export function DeviceDetails({ row, rows, onCeilings, onRemove, busy, mesh, host = "device", onPaste, onToast, offer }: DeviceDetailsProps) {
+export function DeviceDetails({ row, rows, onCeilings, onRemove, busy, mesh, host = "device", onPaste, onToast, offer, focusUpdate, onFocusedUpdate }: DeviceDetailsProps) {
   const level = levelOf(row);
   const ceilings = row.grant?.ceilings ?? {};
   const chatOn = level === "chat";
   const controlOn = level === "control" || level === "admin";
   const idp = `adv-${row.id}`;
-  const version = versionDetail(row, host);
-  const updateLine = updateDetail(offer ?? null, host);
+  const version = versionDetail(row, offer ?? null);
   const remote = useRemoteUpdate(row, offer ?? null);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focusUpdate) return;
+    // The button when this device can update it; otherwise the row that says what is waiting.
+    const target = root.current?.querySelector<HTMLElement>("[data-update-button]") ?? root.current?.querySelector<HTMLElement>(`[id="${idp}-version"]`);
+    if (target?.matches("button")) target.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: "nearest" });
+    onFocusedUpdate?.();
+  }, [focusUpdate, idp, onFocusedUpdate]);
   const [confirming, setConfirming] = useState(false);
   const progressing = remote.starting || ["asking", "downloading", "staged", "requested", "waiting", "restarting"].includes(remote.progress.kind);
   const c1 = ceilings.full_trust_chat === "refused" || ceilings.full_trust_chat === "held" ? "refused" : "allowed";
   return (
-    <div className={styles.detail} id={`detail-${row.id}`}>
+    <div className={styles.detail} id={`detail-${row.id}`} ref={root}>
       {/* A device this one dials: Troubleshoot connection (U3). */}
       {row.fingerprint && hostsSessions(row) && row.reachability && (
         <TroubleshootConnection row={row} host={host} mesh={mesh} onPaste={onPaste ?? (() => {})} onToast={onToast ?? (() => {})} />
@@ -125,17 +136,22 @@ export function DeviceDetails({ row, rows, onCeilings, onRemove, busy, mesh, hos
                   disabled={!controlOn || busy}
                 />
               </OptRow>
-              {version && (
-                <OptRow label="mads version" help={version.help}>
-                  <span className={styles.versionValue}>{version.value}</span>
-                </OptRow>
-              )}
-              {(updateLine || remote.line) && (
+              {(version || remote.line || remote.error) && (
                 <OptRow
-                  label="Update"
+                  id={`${idp}-version`}
+                  label={version?.label ?? "Update"}
                   help={
                     <>
-                      {updateLine && <span data-update-detail="">{updateLine}</span>}
+                      {version && (
+                        <span className={styles.versionValue} data-version-value="">
+                          {version.value}
+                        </span>
+                      )}
+                      {version?.note && (
+                        <span className={styles.versionNote} data-version-note="">
+                          {version.note}
+                        </span>
+                      )}
                       {remote.line && (
                         <span className={styles.updateLine} data-update-progress={remote.progress.kind} data-tone={remote.line.tone} role="status">
                           {remote.line.text}
