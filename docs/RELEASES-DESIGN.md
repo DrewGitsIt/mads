@@ -957,6 +957,43 @@ Both ran isolated, like the rc.4 test.
     - There is no single-instance guard: a second AppImage launch runs
       beside the first.
 
+#### On Drew's devices (2026-12-03 to 12-04)
+
+The workstation ran an rc.2 AppImage shell with rc.3 services. The laptop
+is a MacBook on a dev checkout with an admin grant on the workstation.
+
+- **rc.3 to rc.8, local, through the workstation's API.** rc.3's installer
+  copies only the six programs it knew, so rc.8 arrived without
+  `bin/update`, and rc.8's `mads up` would have refused it. It was
+  reinstalled from the verified tarball with rc.8's own installer. Since
+  `d2d0c51c`, `mads up` starts such an install without updates.
+- **rc.8 to rc.9, remote, from the laptop.**
+  - The laptop showed no Update button at first: a dev build never ran the
+    check, so it never knew the newest release.
+  - Drew's model, now built (`f7dc003d`): compare every device with the
+    latest release, checked when Settings opens. A dev build fetches and
+    records it, while still never updating itself (decision 7).
+  - The update then worked. The events `requested`, `staged` and
+    `switched` all name Drews-MacBook-Air.
+- **rc.9 to rc.10, remote.** It worked, with UX fixes (`5a77aaa7`,
+  `814b2f84`, `39ca8f1b`):
+  - release notes wrap;
+  - the badge fits its row and opens it;
+  - one version row: "Update vA → vB / Last checked", or "Custom build";
+  - one two-step banner.
+
+  rc.10 brought a new bug: a shell too old to report its API was read as
+  API 0, so it got an undismissable "needs a newer app". It is fixed in
+  `42fa1218`: such a shell implements API 1.
+- **rc.10 to rc.11, local at the workstation.** It worked, and the laptop
+  then had nothing to offer for it.
+
+Open:
+- The experience is still choppy with an old shell: no reload by itself,
+  and no relaunch.
+- Replacing the rc.2 AppImage on the workstation is the real fix there.
+- macOS packaging waits for R2c.
+
 ### R5: version checks across the mesh
 
 - The viewer already probes each peer's `/mesh/hello`. Add a comparison of
