@@ -229,6 +229,8 @@ func (m *Manager) servePeers(w http.ResponseWriter, r *http.Request) {
 		m.addPeer(w, r)
 	case rest == "candidates" && r.Method == http.MethodGet:
 		writeJSON(w, http.StatusOK, m.Candidates(r.Context()))
+	case rest == "heard" && r.Method == http.MethodPost:
+		m.heard(w, r)
 	case !hasSub && r.Method == http.MethodGet:
 		st, ok := m.Status(name)
 		if !ok {
@@ -250,6 +252,30 @@ func (m *Manager) servePeers(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", r.Method+" "+r.URL.Path)
 	}
+}
+
+// heard is POST /peers/heard, from this host's Mesh Service: a device said
+// hello after a quiet spell, so it may be back; check it now (the doorbell,
+// docs/MESH-MODE-DESIGN.md "Reachability"). Local only: a relayed request
+// never reaches /peers. The worst a bad call can do is one extra check.
+func (m *Manager) heard(w http.ResponseWriter, r *http.Request) {
+	var req contracts.PeerHeard
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil || req.Fingerprint == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "a fingerprint is required")
+		return
+	}
+	m.mu.Lock()
+	var id string
+	for _, st := range m.peers {
+		if st.peer.Fingerprint == req.Fingerprint {
+			id = st.peer.ID
+		}
+	}
+	m.mu.Unlock()
+	if id != "" {
+		m.checkSoon(id)
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // AddPeerRequest is POST /peers: a device by MagicDNS name (the mesh URL is

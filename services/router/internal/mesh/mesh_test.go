@@ -631,6 +631,52 @@ func TestTrafficIsACheck(t *testing.T) {
 	}
 }
 
+// The doorbell: this host's Mesh Service heard a device after a quiet
+// spell, so the Router checks it now, rather than at its next tick.
+func TestHeardChecksADownDeviceNow(t *testing.T) {
+	h := newHarness(t)
+	p := newFakePeer(t, "pop-os")
+	st := h.addPeer(t, p)
+	ctx := context.Background()
+	reach := func() contracts.PeerReachability {
+		s, _ := h.mgr.Status(st.ID)
+		return s.Reachability
+	}
+	heard := func(body string, relayed bool) int {
+		req, _ := http.NewRequest(http.MethodPost, h.srv.URL+"/peers/heard", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if relayed {
+			req.Header.Set(contracts.MeshRelayHeader, "spark")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	timeout := Probe{State: contracts.PeerUnreachable, Reason: "no address answered"}
+	h.mgr.observe(ctx, st.ID, timeout)
+	h.mgr.observe(ctx, st.ID, timeout)
+
+	if code := heard(`{"fingerprint":"`+p.fp+`"}`, true); code != http.StatusForbidden {
+		t.Fatalf("relayed: %d", code)
+	}
+	if code := heard(`{}`, false); code != http.StatusBadRequest {
+		t.Fatalf("no fingerprint: %d", code)
+	}
+	if code := heard(`{"fingerprint":"NOT-A-PEER"}`, false); code != http.StatusNoContent {
+		t.Fatalf("a device this node doesn't view: %d", code)
+	}
+	if reach() != contracts.PeerUnreachable {
+		t.Fatalf("checked without a ring: %s", reach())
+	}
+	if code := heard(`{"fingerprint":"`+p.fp+`"}`, false); code != http.StatusNoContent {
+		t.Fatalf("heard: %d", code)
+	}
+	eventually(t, func() bool { return reach() == contracts.PeerConnected }, "the ring brings it back")
+}
+
 func TestRefusedNeedsEveryPathRefused(t *testing.T) {
 	refusedErr := &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
 	resetErr := &net.OpError{Op: "read", Err: os.NewSyscallError("read", syscall.ECONNRESET)}

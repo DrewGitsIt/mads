@@ -211,6 +211,14 @@ var GrantLevels = []GrantLevel{GrantView, GrantChat, GrantControl, GrantAdmin}
 // Valid reports whether l is a registered (storable) level.
 func (l GrantLevel) Valid() bool { return slices.Contains(GrantLevels, l) }
 
+// PeerHeard is the body of the Router's local POST /peers/heard: this
+// host's Mesh Service heard a hello from the paired device with this key
+// after a quiet spell, so the Router checks it now
+// (docs/MESH-MODE-DESIGN.md, "Reachability").
+type PeerHeard struct {
+	Fingerprint string `json:"fingerprint"`
+}
+
 // PeerRemote is what a device reports, as this node last heard it.
 type PeerRemote struct {
 	// Platform is the device's OS as it reports it (runtime.GOOS: darwin,

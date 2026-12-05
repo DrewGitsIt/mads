@@ -197,6 +197,8 @@ type Server struct {
 	windowOpened atomic.Int64
 	// uncapped is the devices noteUncapped has reported this run.
 	uncapped map[devicekey.Fingerprint]bool
+	// bell notes each paired device's last hello (doorbell.go).
+	bell doorbell
 
 	mu    sync.Mutex
 	cache map[string]cachedCaller
@@ -899,6 +901,9 @@ func (s *Server) RevalidateEvery(ctx context.Context, d time.Duration) {
 // --- Hello ---------------------------------------------------------------------
 
 func (s *Server) handleHello(w http.ResponseWriter, _ *http.Request, c caller) {
+	if s.bell.heard(c.fp, s.opts.Now()) {
+		go s.ring(c.fp)
+	}
 	self := s.self()
 	h := Hello{
 		Node:          firstNonEmpty(self.HostName, s.opts.Name),
