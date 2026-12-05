@@ -579,10 +579,12 @@ func copyRecorded(w http.ResponseWriter, rec *httptest.ResponseRecorder) {
 func (m *Manager) forward(w http.ResponseWriter, r *http.Request, p contracts.Peer, path string) {
 	c, err := m.conn(r.Context(), p)
 	if err != nil {
+		m.noteTraffic(p, err)
 		state, reason := dialFailure(p, err)
 		writeError(w, http.StatusBadGateway, "peer_"+string(state), p.Name+": "+reason)
 		return
 	}
+	sanitize := sanitizePeerResponse(p.Name)
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = "https"
@@ -601,13 +603,17 @@ func (m *Manager) forward(w http.ResponseWriter, r *http.Request, p contracts.Pe
 			pr.Out.Header.Del("Authorization")
 			pr.Out.Header.Del("Proxy-Authorization")
 		},
-		Transport:      c.rt,
-		ModifyResponse: sanitizePeerResponse(p.Name),
-		FlushInterval:  -1,
+		Transport: c.rt,
+		ModifyResponse: func(resp *http.Response) error {
+			m.noteTraffic(p, nil)
+			return sanitize(resp)
+		},
+		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, context.Canceled) {
 				return
 			}
+			m.noteTraffic(p, err)
 			state, reason := dialFailure(p, err)
 			writeError(w, http.StatusBadGateway, "peer_"+string(state), p.Name+" isn't answering: "+reason)
 		},

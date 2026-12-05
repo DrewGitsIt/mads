@@ -581,6 +581,56 @@ func TestProbeOfAStoppedDeviceIsRefused(t *testing.T) {
 	}
 }
 
+// Traffic is a check too: a request a device answers brings back one
+// marked down, and one mads stopped there can't answer marks it down at
+// once; a timeout from traffic waits for a check to agree.
+func TestTrafficIsACheck(t *testing.T) {
+	h := newHarness(t)
+	p := newFakePeer(t, "pop-os")
+	p.sessions = []map[string]any{{"id": "ses_remote"}}
+	st := h.addPeer(t, p)
+	ctx := context.Background()
+	h.mgr.RefreshIndex(ctx)
+	row, _ := h.mgr.peer(st.ID)
+	reach := func() contracts.PeerReachability {
+		s, _ := h.mgr.Status(st.ID)
+		return s.Reachability
+	}
+	timeout := Probe{State: contracts.PeerUnreachable, Reason: "no address answered"}
+
+	h.mgr.observe(ctx, st.ID, timeout)
+	h.mgr.observe(ctx, st.ID, timeout)
+	if reach() != contracts.PeerUnreachable {
+		t.Fatalf("set up: %s", reach())
+	}
+	if code, body := get(t, h.srv.URL+"/sessions/ses_remote/transcript"); code != http.StatusOK {
+		t.Fatalf("forward: %d %s", code, body)
+	}
+	eventually(t, func() bool { return reach() == contracts.PeerConnected }, "an answered request brings it back")
+
+	// Timeouts from traffic alone never settle it, however many.
+	h.mgr.noteTraffic(row, context.DeadlineExceeded)
+	h.mgr.noteTraffic(row, context.DeadlineExceeded)
+	if reach() != contracts.PeerConnected {
+		t.Fatalf("traffic timeouts settled it: %s", reach())
+	}
+	// A check that agrees does.
+	h.mgr.observe(ctx, st.ID, timeout)
+	if reach() != contracts.PeerUnreachable {
+		t.Fatalf("a check after a traffic timeout: %s", reach())
+	}
+	h.mgr.observe(ctx, st.ID, Probe{State: contracts.PeerConnected})
+
+	// mads stopped there: the next request fails and marks it down at once.
+	p.Close()
+	if code, _ := get(t, h.srv.URL+"/sessions/ses_remote/transcript"); code != http.StatusBadGateway {
+		t.Fatalf("forward to a stopped device: %d", code)
+	}
+	if reach() != contracts.PeerUnreachable {
+		t.Fatalf("after a refused request: %s", reach())
+	}
+}
+
 func TestRefusedNeedsEveryPathRefused(t *testing.T) {
 	refusedErr := &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
 	resetErr := &net.OpError{Op: "read", Err: os.NewSyscallError("read", syscall.ECONNRESET)}

@@ -183,6 +183,8 @@ type peerState struct {
 	// seen once, which counts if the next check sees it again.
 	settled contracts.PeerReachability
 	pending contracts.PeerReachability
+	// checkedSoon is when checkSoon last checked it.
+	checkedSoon time.Time
 
 	reason    string
 	rtt       time.Duration
@@ -698,10 +700,7 @@ func (m *Manager) ProbeAll(ctx context.Context) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			probe := m.ProbePeer(ctx, p)
-			m.observe(ctx, p.ID, probe)
-			m.noteRemote(ctx, p, probe)
-			m.noteThere(ctx, p, probe, false)
+			m.check(ctx, p)
 		}()
 	}
 	for _, p := range others {
@@ -719,8 +718,57 @@ func (m *Manager) ProbeAll(ctx context.Context) {
 	wg.Wait()
 }
 
+// check is one viewed device's check: its hello, folded into its state
+// and what it says about itself.
+func (m *Manager) check(ctx context.Context, p contracts.Peer) {
+	probe := m.ProbePeer(ctx, p)
+	m.observe(ctx, p.ID, probe)
+	m.noteRemote(ctx, p, probe)
+	m.noteThere(ctx, p, probe, false)
+}
+
+// checkSoon checks a viewed device now, in the background, rather than at
+// the next tick: something says it may be back. One settled connected is
+// left alone, and none is checked this way more than once a second.
+func (m *Manager) checkSoon(peerID string) {
+	now := m.opts.Now()
+	m.mu.Lock()
+	st, ok := m.peers[peerID]
+	if !ok || st.settled == contracts.PeerConnected || m.heldOffLocked(st.peer) || now.Sub(st.checkedSoon) < time.Second {
+		m.mu.Unlock()
+		return
+	}
+	st.checkedSoon = now
+	p := st.peer
+	m.mu.Unlock()
+	go m.check(m.bgCtx(), p)
+}
+
+// noteTraffic folds a routed request's outcome into the device's
+// reachability: traffic is a check too. An answer of any kind from a
+// device not settled connected prompts a check now. A failure to connect
+// is a failed check, but one that isn't certain only marks the state
+// pending, for the next check to confirm: requests that fail together are
+// one moment, not checks in a row.
+func (m *Manager) noteTraffic(p contracts.Peer, err error) {
+	switch {
+	case err == nil:
+		m.checkSoon(p.ID)
+	case !errors.Is(err, context.Canceled):
+		state, reason := dialFailure(p, err)
+		// Run's context, not the request's: a settled change is logged
+		// even if the request that found it has ended.
+		m.fold(m.bgCtx(), p.ID, Probe{State: state, Reason: reason, PinMismatch: isPinMismatch(err), Refused: refused(err)}, true)
+	}
+}
+
 // observe folds one probe into a peer's state and logs a settled change.
 func (m *Manager) observe(ctx context.Context, peerID string, p Probe) {
+	m.fold(ctx, peerID, p, false)
+}
+
+// fold is observe, or with traffic a routed request's failure (noteTraffic).
+func (m *Manager) fold(ctx context.Context, peerID string, p Probe, traffic bool) {
 	now := m.opts.Now()
 	m.mu.Lock()
 	st, ok := m.peers[peerID]
@@ -728,7 +776,9 @@ func (m *Manager) observe(ctx context.Context, peerID string, p Probe) {
 		m.mu.Unlock()
 		return
 	}
-	st.reason, st.rtt, st.checkedAt = p.Reason, p.RTT, now
+	if !traffic {
+		st.reason, st.rtt, st.checkedAt = p.Reason, p.RTT, now
+	}
 	if p.State == contracts.PeerConnected {
 		st.commit, st.version, st.access = p.Hello.MadsCommit, p.Hello.MadsVersion, p.Hello.Access
 	}
@@ -737,8 +787,9 @@ func (m *Manager) observe(ctx context.Context, peerID string, p Probe) {
 	switch {
 	case p.State == st.settled:
 		st.pending = ""
-	case p.certain() || st.pending == p.State:
+	case p.certain() || (!traffic && st.pending == p.State):
 		change = st.settle(p)
+		st.reason = p.Reason
 	default:
 		st.pending = p.State
 	}
@@ -835,9 +886,11 @@ func (m *Manager) peerSessions(ctx context.Context, p contracts.Peer, rawQuery s
 	}
 	req, client, err := m.peerRequest(ctx, http.MethodGet, p, u, nil)
 	if err != nil {
+		m.noteTraffic(p, err)
 		return nil, err
 	}
 	resp, err := client.Do(req)
+	m.noteTraffic(p, err)
 	if err != nil {
 		return nil, errors.New(unwrapDialError(err))
 	}
