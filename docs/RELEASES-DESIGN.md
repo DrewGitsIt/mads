@@ -481,8 +481,7 @@ a packaged app; the AppImage is not built here, and a visible window would sit
 on the live desktop), a deb, a Mac.
 
 Not done:
-- the new React UI (countdown panel with the 3, 2, 1 and *Cancel*, the single
-  *Update* button, the "Updated to vX" notice);
+- (the React UI landed: see "As built (one-click UI)" below);
 - the request pick-up lag (`upPollEvery`, 2 s): the shell could write the
   request and nudge `mads up`;
 - the startup safety net (option B's mechanism), the watchdog for deb and mac,
@@ -490,6 +489,90 @@ Not done:
 - relaunching while a dock shell is busy still asks first (the QuitGuard's
   dialog), which on an unattended host holds the relaunch, with the services
   already switched.
+
+### As built (one-click UI, 2026-12-05)
+
+The screens of the mockup (`docs/mockups/update-one-click.html`), on top of the
+mechanism above. The window's side of every state is a pure function with a
+table of tests; the pieces are `features/settings/state/updateView.ts` (About),
+`features/update/updateFlowState.ts` and `useUpdateFlow.ts` (app-wide) and
+`UpdateNotices.tsx`.
+
+- **About's update card (decisions 28, 29).** One primary button, *Update to
+  vX*. Downloaded: "vX is ready to install", a *Downloaded* chip, a four-line
+  notes preview with "+ N more" and "What's new in vX →" (the release page,
+  when the manifest URL names one). Downloading: a progress bar and
+  "Downloading vX… N% of M MB", the button there but disabled. After the click:
+  a spinner row "Waiting for N sessions to finish…" with "mads updates as soon
+  as they're idle." and a ghost *Cancel* (`DELETE /update/apply`); N is
+  `supervisor.switch.busy`, polled every 2 s. A dev build, or no `mads up`,
+  keeps its "can't update here" text and has no button. The two switches sit
+  in a second, quiet card.
+- **The click prompts first.** `useUpdateCheck.update()` calls
+  `window.mads.app.prepareUpdate()` (deb pkexec, mac admin dialog), stops
+  there on a cancelled prompt ("The install was cancelled; the app wasn't
+  changed."), then `POST /update/apply {when_idle}`. A ready app package has no
+  button of its own in About any more.
+- **Automatic downloads off.** *Update to vX* downloads first (`POST
+  /update/stage`) and applies once the stage is `staged`; the intent lives in
+  the About view, so leaving About before the download ends drops it (the
+  download itself carries on). A prompt at that point comes at the end of the
+  download, not at the click.
+- **The countdown panel (decisions 30, 32).** A persistent toast, top right,
+  over any surface: "mads restarts in 3…" from `switch.deadline` (never more
+  than `countdown_seconds`, whatever the clock says), *Cancel* =
+  `POST /update/countdown {cancel}`. At 0 the window answers `{proceed}` once
+  per request. The × only hides the panel: the request isn't withdrawn, so the
+  countdown still runs out (`mads up` goes ahead at the deadline anyway).
+- **Restarting.** A full-window "Updating to vX…" while the switch is
+  `switching`, the Router is gone mid-switch, or the window is waiting to
+  reload after the services changed (the reload-after-switch safety is
+  unchanged: `reloadPolicy`, typing deferral, the stuck-reload key hint now on
+  this screen). It replaces the banner's "Restarting…" step.
+- **Outcomes, told once.** "Updated to vX ✓" (an 8 s auto-hiding toast with ×
+  and *What's new* when the notes are known) and "Couldn't update to vX — mads
+  went back to vY" (persistent, ×, *Details* opens About) come from
+  `supervisor.switch` (`done` at the running version, `rolled_back`, `failed`)
+  when it is under 30 minutes old, and are recorded in `localStorage`
+  (`mads.update.outcome`) so a reload or the relaunched app doesn't tell them
+  twice. This replaces the `mads.updatedTo` session flag, which a relaunch
+  (a new process) could not carry. A window about to reload doesn't tell it:
+  the new one does.
+- **Remote target (decision 32).** `by` on the request or switch gives a
+  dismissible "laptop is updating this device to vX · Waits for N sessions to
+  finish." with *Cancel update*, then the same countdown titled "laptop is
+  updating this device · restarts in 3…". The window rereads the local
+  `/update/status` every 5 s while visible (every second while something is
+  pending) so a request made from another device is noticed with no focus
+  change.
+- **Gone: the banner.** `UpdateBanner`, `updateBannerState` and
+  `useUpdateBanner` are removed. The persistent signals are the Settings dot
+  and About. The app's own half only gets a (dismissible) notice when it can't
+  do its part alone: this mads needs a newer app, a relaunch the shell can't
+  do, a failed install, a shell too old to update itself.
+- **The once-per-version toast** ("mads vX is available") stays, with a ×; its
+  *Update* now opens About, where the button is, instead of starting a
+  download itself.
+- `Toast` gained `persistent` (no timer, no timer bar) for notices about a
+  state.
+- Paired devices' confirm text says the host's user can cancel at the
+  countdown (was "postpone it from the banner").
+
+Tests: vitest per view-model (`updateView`, `updateFlowState`,
+`updateNotes`), the hooks (`useUpdateCheck`, `useUpdateFlow`) and components
+(`AboutSection`, `UpdateNotices`, `Toast`); Playwright
+`update-flow.spec.ts` (ready, click, waiting count, countdown, cancel;
+proceed, restarting, Updated; rolled back; remote target; no `mads up`),
+`update-discoverability.spec.ts`, `update-reload.spec.ts`,
+`settings-about-scroll.spec.ts`.
+
+Not done:
+- the pick-up lag and the other items listed above;
+- the window doesn't show the countdown in a second app window separately
+  (each window counts and answers on its own; the first answer wins, a stale
+  one is ignored by `mads up`);
+- nothing tells the user in the countdown panel that an app prompt was
+  skipped for a remote update (host's user only sees the restart).
 
 ## The problem today
 
