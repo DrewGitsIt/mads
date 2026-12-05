@@ -177,7 +177,14 @@ type selfCache struct {
 	since int64
 }
 
-const selfCacheFor = 10 * time.Second
+// selfCacheFor is how long a report with somewhere to listen is kept;
+// selfEmptyCacheFor how long one without is (a Mesh Service reports
+// "nowhere" before its settings load, and its real report follows within
+// moments: holding the first for the full time stalls every reader).
+const (
+	selfCacheFor      = 10 * time.Second
+	selfEmptyCacheFor = 500 * time.Millisecond
+)
 
 // selfMesh is this node's Mesh Service as it last reported itself
 // (mesh.listening), if it ever has. Read incrementally: the report is
@@ -185,7 +192,11 @@ const selfCacheFor = 10 * time.Second
 func (m *Manager) selfMesh(ctx context.Context) (contracts.MeshListener, bool, error) {
 	m.self.mu.Lock()
 	defer m.self.mu.Unlock()
-	if !m.self.at.IsZero() && time.Since(m.self.at) < selfCacheFor {
+	ttl := selfCacheFor
+	if !m.self.have || len(selfAddresses(m.self.l)) == 0 {
+		ttl = selfEmptyCacheFor
+	}
+	if !m.self.at.IsZero() && m.opts.Now().Sub(m.self.at) < ttl {
 		return m.self.l, m.self.have, nil
 	}
 	// The newest written by the Mesh Service itself (actor "mesh"): a
@@ -211,7 +222,7 @@ func (m *Manager) selfMesh(ctx context.Context) (contracts.MeshListener, bool, e
 		}
 		since = evs[len(evs)-1].Seq
 	}
-	m.self.at, m.self.l, m.self.have, m.self.since = time.Now(), l, have, since
+	m.self.at, m.self.l, m.self.have, m.self.since = m.opts.Now(), l, have, since
 	return l, have, nil
 }
 

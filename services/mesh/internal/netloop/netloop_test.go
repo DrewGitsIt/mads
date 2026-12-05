@@ -353,3 +353,62 @@ func TestLANChoiceWithoutGatewayNotListened(t *testing.T) {
 		t.Fatalf("reason: %+v", r.Networks)
 	}
 }
+
+// A start's first scan runs before the settings load and reports nowhere;
+// the first report with the settings known goes out at once, not a
+// Debounce later, while later changes stay debounced.
+func TestFirstSettledReportSkipsDebounce(t *testing.T) {
+	ad := &fakeAdapter{}
+	ad.set(tsNet, lanNet)
+	var mu sync.Mutex
+	now := time.Unix(1_000_000, 0)
+	var settings contracts.MeshSettings
+	var have bool
+	var reports []contracts.MeshListener
+	loop := New(Options{
+		Adapter:  ad,
+		Settings: func() (contracts.MeshSettings, bool) { mu.Lock(); defer mu.Unlock(); return settings, have },
+		Report:   func(r contracts.MeshListener) { mu.Lock(); reports = append(reports, r); mu.Unlock() },
+		Base:     contracts.MeshListener{Fingerprint: "FP"},
+		Debounce: 5 * time.Second,
+		Now:      func() time.Time { mu.Lock(); defer mu.Unlock(); return now },
+	})
+	t.Cleanup(loop.closeAll)
+	count := func() int { mu.Lock(); defer mu.Unlock(); return len(reports) }
+	ctx := context.Background()
+
+	loop.Scan(ctx) // settings not loaded: "nowhere"
+	if count() != 1 {
+		t.Fatalf("first report: %d", count())
+	}
+	mu.Lock()
+	settings, have = contracts.MeshSettings{Networks: []contracts.NetworkChoice{{ID: tsNet.ID, Listen: true}}}, true
+	now = now.Add(100 * time.Millisecond) // well inside the debounce
+	mu.Unlock()
+	loop.Scan(ctx)
+	if count() != 2 {
+		t.Fatalf("the settled report was held back: %d reports", count())
+	}
+	mu.Lock()
+	got := reports[1]
+	mu.Unlock()
+	if len(got.Addresses) == 0 {
+		t.Fatalf("settled report has no addresses: %+v", got)
+	}
+
+	// A later change is debounced.
+	moved := tsNet
+	moved.Addrs = []netip.Addr{netip.MustParseAddr("100.64.0.99")}
+	ad.set(moved, lanNet)
+	loop.Scan(ctx)
+	if count() != 2 {
+		t.Fatalf("a later change skipped the debounce: %d reports", count())
+	}
+	mu.Lock()
+	now = now.Add(6 * time.Second)
+	mu.Unlock()
+	loop.flushReport()
+	if count() != 3 {
+		t.Fatalf("the debounced report never went out: %d reports", count())
+	}
+}

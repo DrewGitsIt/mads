@@ -1260,3 +1260,42 @@ func TestJoinerSelfWaitsForTheMeshService(t *testing.T) {
 		t.Fatalf("reported: %+v hosts=%v reported=%v", a, hosts, reported)
 	}
 }
+
+// The Mesh Service's first report after a start can be "listening nowhere"
+// (its settings aren't loaded yet): that is cached briefly, so the real
+// report that follows is read at once; a report with addresses keeps the
+// full cache.
+func TestSelfMeshEmptyReportIsCachedBriefly(t *testing.T) {
+	ctx := context.Background()
+	n := newNode(t, "mac", false)
+	meshData := dataclient.New(n.dataURL, "mesh", dataclient.WithToken(n.token))
+	report := func(l contracts.MeshListener) {
+		t.Helper()
+		raw, _ := json.Marshal(l)
+		if err := meshData.Append(ctx, &contracts.Envelope{Type: contracts.MeshListening, Actor: "mesh", Payload: raw}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addr := contracts.NetAddress{Via: "direct", Addr: "127.0.0.1:40999", Network: meshnet.TailscaleID}
+	report(contracts.MeshListener{Node: "mac", Networks: []contracts.ListeningNetwork{{ID: meshnet.TailscaleID}}})
+	if l, ok, err := n.mgr.selfMesh(ctx); err != nil || !ok || len(selfAddresses(l)) != 0 {
+		t.Fatalf("empty: %+v %v %v", l, ok, err)
+	}
+	report(contracts.MeshListener{Node: "mac", Addresses: []contracts.NetAddress{addr}, Networks: []contracts.ListeningNetwork{{ID: meshnet.TailscaleID, Listening: true}}})
+	// Past the short window, well inside the full 10 s, the real report is read.
+	n.ahead.Add(int64(selfEmptyCacheFor + time.Millisecond))
+	l, _, err := n.mgr.selfMesh(ctx)
+	if err != nil || len(selfAddresses(l)) != 1 {
+		t.Fatalf("after the short window: %+v %v", l, err)
+	}
+	// A real report is kept for the full time: a newer one isn't read yet.
+	report(contracts.MeshListener{Node: "mac", Networks: []contracts.ListeningNetwork{{ID: meshnet.TailscaleID}}})
+	n.ahead.Add(int64(selfCacheFor - time.Second))
+	if l, _, _ := n.mgr.selfMesh(ctx); len(selfAddresses(l)) != 1 {
+		t.Fatalf("real report not cached: %+v", l)
+	}
+	n.ahead.Add(int64(2 * time.Second))
+	if l, _, _ := n.mgr.selfMesh(ctx); len(selfAddresses(l)) != 0 {
+		t.Fatalf("after the full time: %+v", l)
+	}
+}

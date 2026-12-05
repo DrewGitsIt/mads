@@ -65,19 +65,23 @@ type Loop struct {
 	opts Options
 	kick chan struct{}
 
-	mu        sync.Mutex
-	bound     map[string]*bound // by network id
-	addrs     []contracts.NetAddress
-	ts        tailscale.Status
-	tsErr     error
-	tsOK      bool
-	last      contracts.MeshListener
-	reported  bool
-	lastAt    time.Time
-	pending   *contracts.MeshListener
-	changed   map[string][]string // network id -> its addresses before a move
-	checkLog  string
-	listenErr map[string]string
+	mu       sync.Mutex
+	bound    map[string]*bound // by network id
+	addrs    []contracts.NetAddress
+	ts       tailscale.Status
+	tsErr    error
+	tsOK     bool
+	last     contracts.MeshListener
+	reported bool
+	lastAt   time.Time
+	pending  *contracts.MeshListener
+	// settled: a report made with the settings known has been sent;
+	// urgent: the pending one is that first report, which skips the
+	// debounce.
+	settled, urgent bool
+	changed         map[string][]string // network id -> its addresses before a move
+	checkLog        string
+	listenErr       map[string]string
 }
 
 type bound struct {
@@ -279,7 +283,7 @@ func (l *Loop) Scan(ctx context.Context) {
 	l.addrs = meshnet.ToNets(cands)
 	report := l.reportLocked(nets, want, missing, settings, port)
 	l.mu.Unlock()
-	l.offer(report)
+	l.offer(report, have || l.opts.FixedAddr != "")
 }
 
 // desired is the networks to listen on now (by id), and the chosen ones
@@ -501,8 +505,14 @@ func (l *Loop) reportLocked(nets []meshnet.Network, want map[string]meshnet.Netw
 	return r
 }
 
-// offer queues a report if it differs from the last one sent.
-func (l *Loop) offer(r contracts.MeshListener) {
+// offer queues a report if it differs from the last one sent. known: the
+// settings were read when it was made. The first such report is sent at
+// once: a start's first scan runs before the settings load and reports
+// "nowhere", and holding the real report back for a Debounce after it
+// leaves the host unreachable (and every reader waiting) for no good
+// reason. Later changes are debounced, so a flapping network doesn't
+// thrash.
+func (l *Loop) offer(r contracts.MeshListener, known bool) {
 	l.mu.Lock()
 	cmp := r
 	prev := l.last
@@ -512,19 +522,26 @@ func (l *Loop) offer(r contracts.MeshListener) {
 		return
 	}
 	l.pending = &r
+	if known && !l.settled {
+		l.urgent = true
+	}
 	l.mu.Unlock()
 	l.flushReport()
 }
 
-// flushReport sends the pending report, at most once per Debounce.
+// flushReport sends the pending report, at most once per Debounce (the
+// first one made with the settings known excepted).
 func (l *Loop) flushReport() {
 	l.mu.Lock()
-	if l.pending == nil || (l.reported && l.opts.Now().Sub(l.lastAt) < l.opts.Debounce) {
+	if l.pending == nil || (!l.urgent && l.reported && l.opts.Now().Sub(l.lastAt) < l.opts.Debounce) {
 		l.mu.Unlock()
 		return
 	}
 	r := *l.pending
 	r.At = l.opts.Now().UTC()
+	if l.urgent {
+		l.settled, l.urgent = true, false
+	}
 	l.pending, l.last, l.reported, l.lastAt = nil, r, true, l.opts.Now()
 	l.mu.Unlock()
 	if l.opts.Report != nil {
