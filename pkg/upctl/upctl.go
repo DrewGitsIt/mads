@@ -252,6 +252,15 @@ func ClearProceed(home string) error {
 
 func runDir(home string) string { return filepath.Join(home, "run") }
 
+// RunDir is the directory the request, state and answer files live in.
+func RunDir(home string) string { return runDir(home) }
+
+// EnsureRunDir creates it (a file watch needs it to exist).
+func EnsureRunDir(home string) error { return os.MkdirAll(runDir(home), 0o700) }
+
+// RequestFileName is the request file's name inside RunDir, for a file watch.
+const RequestFileName = requestFile
+
 // WriteRequest replaces any pending request.
 func WriteRequest(home string, r Request) error {
 	if r.Name == "" || (r.Mode != ModeWhenIdle && r.Mode != ModeNow) {

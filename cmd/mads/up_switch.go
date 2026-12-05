@@ -234,10 +234,14 @@ func priorMode(p *upctl.State) string {
 // again after a growing pause (updateBackoff).
 func (u *upRun) supervise(ctx context.Context) error {
 	var tick <-chan time.Time
+	var nudge <-chan struct{} // the request file changed: don't wait for the tick
 	if u.supervisor {
 		t := time.NewTicker(upPollEvery)
 		defer t.Stop()
 		tick = t.C
+		wctx, stop := context.WithCancel(ctx)
+		defer stop()
+		nudge = watchRequests(wctx, u.home, u.logf)
 	}
 	var retry <-chan time.Time // the Update Service's restart, when one is due
 	if u.updateFails > 0 {
@@ -270,6 +274,10 @@ func (u *upRun) supervise(ctx context.Context) error {
 		case done := <-u.recorded:
 			u.markRecorded(done)
 		case <-tick:
+			if err := u.pollRequest(ctx); err != nil {
+				return err
+			}
+		case <-nudge:
 			if err := u.pollRequest(ctx); err != nil {
 				return err
 			}

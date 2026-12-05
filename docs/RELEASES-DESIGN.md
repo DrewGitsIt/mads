@@ -480,10 +480,18 @@ the log once after it. Not run: a real Electron relaunch (the coordinator needs
 a packaged app; the AppImage is not built here, and a visible window would sit
 on the live desktop), a deb, a Mac.
 
+- **Pick-up is immediate (2026-12-05, gap 1).** `mads up` watches `run/` with
+  fsnotify (`cmd/mads/up_watch.go`) and reads the request the moment
+  `update-request.json` is created, replaced or removed; whoever writes it
+  (the Update Service, `mads update apply`, a developer's `versions install
+  --apply`) needs no change and no pid to signal. The 2 s poll stays as the
+  fallback (no watch could be set up: logged once; or a missed event).
+  Measured click (`POST /update/apply`) to `mads up` showing the request, in
+  `scripts/oneclickupdate`: before, 506, 216, 972 and 217 ms (uniform in
+  0 to 2 s by the poll's phase); after, 19, 8, 7 and 28 ms.
+
 Not done:
 - (the React UI landed: see "As built (one-click UI)" below);
-- the request pick-up lag (`upPollEvery`, 2 s): the shell could write the
-  request and nudge `mads up`;
 - the startup safety net (option B's mechanism), the watchdog for deb and mac,
   clearing a consumed `<app>.previous`;
 - relaunching while a dock shell is busy still asks first (the QuitGuard's

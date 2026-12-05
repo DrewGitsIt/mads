@@ -473,6 +473,19 @@ func oneClick(t *testing.T, dists map[string]string, tarball []byte, withShell b
 	if code, b = a.do(http.MethodPost, "/update/apply", map[string]string{"mode": "when_idle"}); code != http.StatusOK {
 		t.Fatalf("POST /update/apply = %d %s", code, b)
 	}
+	// Pick-up: the first moment `mads up` shows it has the request (any switch
+	// phase in up.json). It used to be up to 2 s of poll.
+	var tPickup time.Duration
+	for tPickup == 0 && time.Since(tGo) < 30*time.Second {
+		if s, _ := upctl.ReadState(home); s != nil && s.Switch != nil && s.Switch.Phase != "" {
+			tPickup = time.Since(tGo)
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if tPickup == 0 {
+		t.Fatal("mads up never picked the request up")
+	}
 	var tCountdown time.Duration
 	if withShell {
 		// The window's countdown: shown for 3 s, then answered.
@@ -527,7 +540,7 @@ func oneClick(t *testing.T, dists map[string]string, tarball []byte, withShell b
 	}
 
 	r := func(d time.Duration) time.Duration { return d.Round(time.Millisecond) }
-	t.Logf("TIMING (%s): check %s | background download %s after the check | go -> countdown answered %s | go -> done %s | go -> recorded (safe to relaunch) %s | quit %s | relaunched mads up ready %s",
+	t.Logf("TIMING (%s): check %s | background download %s after the check | go -> picked up by mads up %s | go -> countdown answered %s | go -> done %s | go -> recorded (safe to relaunch) %s | quit %s | relaunched mads up ready %s",
 		map[bool]string{false: "headless", true: "with a shell"}[withShell],
-		r(tCheck), r(tDownload), r(tCountdown), r(tDone), r(tRecorded), r(tQuit), r(tBack))
+		r(tCheck), r(tDownload), r(tPickup), r(tCountdown), r(tDone), r(tRecorded), r(tQuit), r(tBack))
 }
