@@ -128,7 +128,7 @@ describe("AboutSection", () => {
     await waitFor(() => expect(screen.getByText("v0.5.0 restarts when idle (2 working)")).toBeTruthy());
     const apply = fetchMock.mock.calls.find((c) => String(c[0]).endsWith("/update/apply") && c[1]?.method === "POST");
     expect(JSON.parse(String(apply?.[1]?.body))).toEqual({ mode: "when_idle" });
-    expect(screen.getByRole("button", { name: "Restart now" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull(); // decision 29
 
     fireEvent.click(screen.getByRole("button", { name: "Later" }));
     await waitFor(() => expect(screen.getByText("v0.5.0 is ready.")).toBeTruthy());

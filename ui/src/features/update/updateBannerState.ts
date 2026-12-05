@@ -24,7 +24,7 @@ export type UpdateBannerState =
   /** `whatsNew`: the release notes are known and haven't been offered for this version yet. */
   | { kind: "confirmed"; version: string; whatsNew?: boolean };
 
-export type UpdateBannerAction = "restart_now" | "later" | "whats_new" | AppUpdateAction;
+export type UpdateBannerAction = "later" | "whats_new" | AppUpdateAction;
 
 type Tone = "warn" | "bad" | "info" | "ok";
 
@@ -56,7 +56,7 @@ function servicesStep(state: UpdateBannerState): UpdateStep | null {
       return null;
     case "pending":
       return state.supervised
-        ? step(capitalize(restartsWhenIdleText(state.working)), "warn", ["restart_now", "later"])
+        ? step(capitalize(restartsWhenIdleText(state.working)), "warn", ["later"])
         : step("Can't switch here: these services weren't started by mads up. Quit, then open the installed mads app to finish.", "warn", ["later"]);
     case "restarting":
       return step("Restarting…", "info");

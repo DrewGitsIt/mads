@@ -4,7 +4,7 @@ import { availableUpdate } from "./updateNotes";
 export type UpdateTone = "ok" | "warn" | "bad" | "muted";
 
 /** A button the About card can show for the current state. */
-export type UpdateAction = "download" | "restart_when_idle" | "restart_now" | "later";
+export type UpdateAction = "download" | "restart_when_idle" | "later";
 
 export interface UpdateView {
   tone: UpdateTone;
@@ -88,7 +88,7 @@ export function describeUpdate({ status, check, checking, restarting, sawSupervi
   if (pending) {
     const n = workingCount(sw?.busy ?? status.busy);
     const text = pending.mode === "now" ? `Restarting to ${target}…` : `${target} ${restartsWhenIdleText(n)}`;
-    return view({ tone: "warn", text, actions: pending.mode === "now" ? [] : ["restart_now", "later"] });
+    return view({ tone: "warn", text, actions: pending.mode === "now" ? [] : ["later"] });
   }
   if ((sw?.phase === "rolled_back" || sw?.phase === "failed") && status.stage.phase !== "downloading") {
     const lead =
@@ -98,7 +98,7 @@ export function describeUpdate({ status, check, checking, restarting, sawSupervi
     return view({
       tone: "bad",
       text: sw.detail ? `${lead} ${sw.detail}` : lead,
-      actions: status.stage.phase === "staged" ? ["restart_when_idle", "restart_now"] : [],
+      actions: status.stage.phase === "staged" ? ["restart_when_idle"] : [],
     });
   }
 
@@ -121,7 +121,7 @@ export function describeUpdate({ status, check, checking, restarting, sawSupervi
       tone: "ok",
       text: `${showVersion(stage.version)} is ready.`,
       notes: latest?.update_available && latest.latest_version === stage.version ? latest.notes : undefined,
-      actions: ["restart_when_idle", "restart_now"],
+      actions: ["restart_when_idle"],
     });
   }
   if (stage.phase === "failed") {

@@ -73,7 +73,7 @@ about to delete before deleting anything.
 ```sh
 mads update check                          # asks the Router to check the signed manifest
 mads update stage                          # download and unpack the release, without switching
-mads update apply [--now]                  # ask mads up to switch when nothing is working
+mads update apply                          # ask mads up to switch when nothing is working
 mads update cancel                         # withdraw that request
 mads update status
 ```

@@ -100,11 +100,6 @@ export function AboutSection({ config }: AboutSectionProps) {
                   Restart when idle
                 </Button>
               )}
-              {has("restart_now") && (
-                <Button variant="secondary" size="sm" disabled={acting} onClick={() => update.restart("now")}>
-                  Restart now
-                </Button>
-              )}
               {has("later") && (
                 <Button variant="ghost" size="sm" disabled={acting} onClick={update.later}>
                   Later

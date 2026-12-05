@@ -21,8 +21,9 @@ const updateUsage = `usage: mads update <subcommand> [-router URL]
 
   check          look for a newer release (reads the signed manifest)
   stage          download the release found by check and unpack it, without switching
-  apply [--now]  ask mads up to switch to the staged release when nothing is
-                 working; --now switches without waiting
+  apply          ask mads up to switch to the staged release when nothing is
+                 working (an update always waits; to force a switch from a
+                 terminal: mads versions install DIR --apply --now)
   cancel         withdraw a pending apply
   status         what the Router knows: version, download, pending switch, busy
 
@@ -211,16 +212,13 @@ func cmdUpdateStage(args []string, out io.Writer) error {
 
 func cmdUpdateApply(args []string, out io.Writer) error {
 	fs, routerURL := updateFlags("apply", out)
-	now := fs.Bool("now", false, "switch now, without waiting for agents and pipelines to finish")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	mode := upctl.ModeWhenIdle
-	if *now {
-		mode = upctl.ModeNow
-	}
+	// Decision 29: an update always waits for running work, so there is no
+	// --now here (the Update Service refuses "now").
 	var st routerUpdateStatus
-	if err := routerPost(context.Background(), *routerURL, "/update/apply", map[string]string{"mode": mode}, &st); err != nil {
+	if err := routerPost(context.Background(), *routerURL, "/update/apply", map[string]string{"mode": upctl.ModeWhenIdle}, &st); err != nil {
 		return fmt.Errorf("update apply: %w", err)
 	}
 	name := ""
@@ -230,8 +228,6 @@ func cmdUpdateApply(args []string, out io.Writer) error {
 	switch {
 	case !st.Supervisor.Present:
 		_, _ = fmt.Fprintf(out, "recorded the switch to %s, but mads up isn't running (these services weren't started by it). Restart mads to finish.\n", name)
-	case *now:
-		_, _ = fmt.Fprintf(out, "switching to %s now\n", name)
 	default:
 		_, _ = fmt.Fprintf(out, "will switch to %s when nothing is working (%s now)\n", name, busyText(st.Busy))
 	}

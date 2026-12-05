@@ -7,7 +7,6 @@ import { useUpdateBanner } from "./useUpdateBanner";
 import styles from "./UpdateBanner.module.css";
 
 const LABELS: Record<UpdateBannerAction, string> = {
-  restart_now: "Restart now",
   later: "Later",
   whats_new: "What’s new",
   ...APP_ACTION_LABELS,

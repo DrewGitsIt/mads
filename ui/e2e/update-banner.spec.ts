@@ -57,7 +57,8 @@ test("one banner, two steps: services restart when idle, then the app", async ({
   await expect(banner.locator('[data-step="Services"]')).toContainText("Restarts when idle (2 working)");
   await expect(banner.locator('[data-step="App"]')).toContainText("v0.1.0-rc.9 is ready to install");
   await expect(banner.getByRole("button", { name: "Install app update" })).toBeVisible();
-  await expect(banner.getByRole("button", { name: "Restart now" })).toBeVisible();
+  await expect(banner.getByRole("button", { name: "Restart now" })).toHaveCount(0); // decision 29
+  await expect(banner.getByRole("button", { name: "Later" })).toBeVisible();
   // One banner, not one per half.
   await expect(page.getByRole("status").filter({ hasText: "mads" }).filter({ hasText: /Updating|ready/ })).toHaveCount(1);
   await shot(page, "5-after-two-steps");

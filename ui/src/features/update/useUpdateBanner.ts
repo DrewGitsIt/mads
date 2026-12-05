@@ -278,8 +278,8 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
         setConfirmed(null);
         return openUpdateNotes();
       }
-      if (a !== "restart_now" && a !== "later") return appAct(a);
-      const run = a === "restart_now" ? router.applyUpdate("now") : router.cancelUpdate();
+      if (a !== "later") return appAct(a);
+      const run = router.cancelUpdate();
       run.then((s) => s?.stage && setUpdateStatus(s)).catch(() => {});
     },
     [appAct],

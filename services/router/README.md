@@ -148,7 +148,7 @@ pattern lookup.
   (`{turns, pipeline_tasks}`: agents mid-turn and running pipelines; open idle sessions don't
   count). `mads up` polls it to decide when a when-idle switch may happen. `POST /update/stage`
   downloads the checked release in the background (409 while one runs); `POST /update/apply
-  {"mode":"when_idle"|"now"}` and `DELETE /update/apply` write and clear the request `mads up`
+  {"mode":"when_idle"}` (an update always waits for running work; "now" is refused) and `DELETE /update/apply` write and clear the request `mads up`
   acts on (`pkg/upctl`). The Router never switches versions itself.
 - `POST /update/remote {version}`, `GET /update/remote/{id}?after=<version>`, `DELETE
   /update/remote/{id}` — a paired **admin** device updating this host (docs/RELEASES-DESIGN.md

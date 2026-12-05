@@ -16,7 +16,7 @@
 #   3. turns the developer feature flag on and points the update manifest URL
 #      at the tag's manifest.json (PUT /config on the Router);
 #   4. POST /update/check, /update/stage, waits until staged, POST
-#      /update/apply {"mode":"now"} and waits for `mads up` to switch;
+#      /update/apply {"mode":"when_idle"} and waits for `mads up` to switch;
 #   5. asserts the version, the services' health, and the current/previous
 #      pointers.
 # It only uses API that the previous release already had. On any failure it
@@ -183,7 +183,7 @@ done
 [ -n "$staged" ] || die "not staged after 6 minutes: $(echo "$st" | jq -c .stage)"
 log "staged $tag"
 
-api POST /update/apply '{"mode":"now"}' | jq -c '{pending_request, supervisor}' || die "POST /update/apply"
+api POST /update/apply '{"mode":"when_idle"}' | jq -c '{pending_request, supervisor}' || die "POST /update/apply"
 
 done_=""
 for _ in $(seq 1 180); do

@@ -112,11 +112,9 @@ func TestUpdateApplyModes(t *testing.T) {
 		t.Errorf("body = %s", got)
 	}
 
-	if out, err = runUpdate(t, "apply", "--now", "-router", r.URL); err != nil || !strings.Contains(out, "switching to v2.0.0 now") {
-		t.Fatalf("out %q, err %v", out, err)
-	}
-	if got := r.bodies[1]; !strings.Contains(got, `"now"`) {
-		t.Errorf("body = %s", got)
+	// There is no --now: an update always waits for running work.
+	if _, err = runUpdate(t, "apply", "--now", "-router", r.URL); err == nil {
+		t.Error("apply --now was accepted")
 	}
 
 	noUp := newStubRouter(t, map[string]string{"POST /update/apply": `{"supervisor":{"present":false},"pending_request":{"name":"v2.0.0","mode":"when_idle"}}`})

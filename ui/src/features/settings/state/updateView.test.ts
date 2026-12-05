@@ -67,9 +67,9 @@ describe("describeUpdate", () => {
     expect(v).toMatchObject({ tone: "bad", text: "Download failed: sha256 mismatch", actions: ["download"] });
   });
 
-  it("staged: ready, with Restart when idle and Restart now", () => {
+  it("staged: ready, with Restart when idle (there is no Restart now)", () => {
     const v = view({ check: checkNewer, status: status({ stage: { phase: "staged", version: "v0.5.0", done: 0, total: 0 }, supervisor: { present: true, switch: null } }) });
-    expect(v).toMatchObject({ text: "v0.5.0 is ready.", notes: "Faster startup.", actions: ["restart_when_idle", "restart_now"] });
+    expect(v).toMatchObject({ text: "v0.5.0 is ready.", notes: "Faster startup.", actions: ["restart_when_idle"] });
   });
 
   const requested = (mode: "when_idle" | "now", present = true, busy = { turns: 2, pipeline_tasks: 1 }) =>
@@ -85,7 +85,7 @@ describe("describeUpdate", () => {
 
   it("requested: restarts when idle, with how many are working", () => {
     const v = view({ status: requested("when_idle") });
-    expect(v).toMatchObject({ text: "v0.5.0 restarts when idle (3 working)", actions: ["restart_now", "later"] });
+    expect(v).toMatchObject({ text: "v0.5.0 restarts when idle (3 working)", actions: ["later"] });
   });
 
   it("requested with nothing working yet to be noticed", () => {
