@@ -140,6 +140,8 @@ type Manager struct {
 	reloaded chan struct{}
 	// backs is cameBack's, by peer id.
 	backs map[string]chan struct{}
+	// awakeAt is when woke last looked at the wall clock.
+	awakeAt time.Time
 	// removed names devices removed everywhere, by fingerprint, so a
 	// retry (the device gone here) still names it.
 	removed map[string]string
@@ -270,8 +272,19 @@ func (m *Manager) Run(ctx context.Context) {
 	defer nets.Stop()
 	upgrade := time.NewTicker(m.opts.UpgradeEvery)
 	defer upgrade.Stop()
+	awake := time.NewTicker(time.Second)
+	defer awake.Stop()
 	for {
 		select {
+		case <-awake.C:
+			// This machine slept: its connections are likely dead, so
+			// re-race every peer and say hello to everyone now, not at the
+			// next tick. The hellos ring the others' doorbells, so they
+			// check this device at once too.
+			if m.woke() {
+				m.invalidateAll("this device was asleep")
+				m.ProbeAll(ctx)
+			}
 		case <-nets.C:
 			// This device's own networks changed (home → campus, a VPN up
 			// or down): re-race every peer at once (F3 step 7).
@@ -734,6 +747,23 @@ func (m *Manager) ProbeAll(ctx context.Context) {
 		}()
 	}
 	wg.Wait()
+}
+
+// sleptAfter is how far the wall clock may move between two of Run's
+// one-second ticks before this machine is taken to have slept.
+const sleptAfter = 10 * time.Second
+
+// woke reports whether the wall clock jumped since it was last asked: the
+// machine slept (a monotonic clock may stand still meanwhile, so the wall
+// clock is what's read). A clock set forward reads the same, and costs
+// one early round of hellos.
+func (m *Manager) woke() bool {
+	now := m.opts.Now().Round(0)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	last := m.awakeAt
+	m.awakeAt = now
+	return !last.IsZero() && now.Sub(last) > sleptAfter
 }
 
 // check is one viewed device's check: its hello, folded into its state

@@ -677,6 +677,29 @@ func TestHeardChecksADownDeviceNow(t *testing.T) {
 	eventually(t, func() bool { return reach() == contracts.PeerConnected }, "the ring brings it back")
 }
 
+// A Router that slept notices on waking (the wall clock jumped), so it
+// says hello to everyone at once rather than at its next tick.
+func TestWokeNoticesTheClockJump(t *testing.T) {
+	h := newHarness(t)
+	if h.mgr.woke() {
+		t.Fatal("the first look is a wake")
+	}
+	for range 3 {
+		h.clk.Add(time.Second)
+		if h.mgr.woke() {
+			t.Fatal("a second's tick is a wake")
+		}
+	}
+	h.clk.Add(2 * time.Hour)
+	if !h.mgr.woke() {
+		t.Fatal("two hours asleep isn't a wake")
+	}
+	h.clk.Add(time.Second)
+	if h.mgr.woke() {
+		t.Fatal("the tick after waking is a wake too")
+	}
+}
+
 func TestRefusedNeedsEveryPathRefused(t *testing.T) {
 	refusedErr := &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
 	resetErr := &net.OpError{Op: "read", Err: os.NewSyscallError("read", syscall.ECONNRESET)}
