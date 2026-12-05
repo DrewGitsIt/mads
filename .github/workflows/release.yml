@@ -374,7 +374,11 @@ jobs:
   # The previous release, installed as a real install is, updates itself to
   # this tag through its own Update Service (scripts/release-upgrade-test.sh):
   # services only, headless, temp dirs, non-default ports. Linux amd64 and
-  # macOS arm64. A semver prerelease runs it too.
+  # macOS arm64. A semver prerelease runs it too. On Linux a second step
+  # (scripts/release-upgrade-test-app.sh) runs the previous release's real
+  # AppImage under Xvfb and proves the app updates and relaunches as well; it
+  # skips itself when the previous release predates the one-click update
+  # (before v0.1.2). macOS has no app step (docs/RELEASES-DESIGN.md).
   upgrade-test:
     if: github.event_name == 'push'
     needs: sign-publish
@@ -397,6 +401,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/release-upgrade-test.sh --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME"
+      # The app too: the previous AppImage, in a virtual display, takes the
+      # one-click update, swaps its file and relaunches. A failure here blocks
+      # promote like the services step above.
+      - name: Install Xvfb and FUSE for the AppImage
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q xvfb libfuse2t64
+      - name: Upgrade the previous release's app to ${{ github.ref_name }}
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release-upgrade-test-app.sh --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME"
 
   # Only a release that both upgrades passed becomes latest. A semver
   # prerelease (v0.1.0-rc.1, a tag with "-") is never promoted.

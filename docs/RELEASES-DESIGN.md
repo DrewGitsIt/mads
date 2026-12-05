@@ -1477,6 +1477,59 @@ Open:
   --latest`, only for tags without `-`; a semver prerelease runs the test
   but stays a prerelease. A failed test leaves the prerelease up, never
   latest.
+- **The upgrade test also updates the app (Linux, 2026-12-05).**
+  `scripts/release-upgrade-test-app.sh`, a second step of the Linux
+  `upgrade-test` job (after `apt-get install xvfb libfuse2t64`; a failure
+  fails the job and so blocks `promote`). It downloads the previous
+  release's AppImage (checked against `SHA256SUMS`), starts it under Xvfb
+  with a temp `HOME`, `MADS_HOME`, `MADS_USER_DATA_DIR` (no single-instance
+  lock) and free ports, as `mads-app --no-sandbox --ozone-platform=x11`
+  (Ubuntu 24.04 restricts the user namespaces Chromium's sandbox needs; the
+  relaunch carries the argv). It waits for the real app's `run/shell-ready.json`,
+  sets the feed with `PUT /config`, checks, waits for the stage, then does
+  what the window's buttons do over the Router's API with `local.token`:
+  `POST /update/apply {when_idle}` and `POST /update/countdown {proceed}`.
+  Asserts: services at the tag and healthy; the AppImage on disk has the
+  sha256 in the tag's `SHA256SUMS`; `<app>.previous` has the old one's; a new
+  `shell-ready.json` names the tag from a different pid and the old process is
+  gone; `update.switched` is in `GET /events` exactly once; no
+  `app-update-failed.json` and nothing restored in `logs/relaunch.log`.
+  Cleanup kills only this run's processes (the temp `--user-data-dir` and
+  `MADS_HOME`, plus the pid in `shell-ready.json`; Chromium rewrites its
+  environment, so `environ` alone misses the app).
+  - **Skips, loudly, exit 0:** no earlier release, an earlier release below
+    v0.1.2 (`MADS_APP_UPGRADE_MIN_PREV`; the manifest's `shell_api` is 1 for
+    v0.1.0 to v0.1.2 and can't tell them apart), or no AppImage for the
+    arch. v0.1.1 to v0.1.2 is that skip; the first real run is the release
+    after v0.1.2.
+  - **FUSE:** with `libfuse.so.2` missing the script exports
+    `APPIMAGE_EXTRACT_AND_RUN=1`, which the relaunch keeps (`cleanChildEnv`
+    drops only `APPIMAGE`/`APPDIR`); both modes were run locally and pass.
+    Extract-and-run leaves `/tmp/appimage_extracted_<hash>` behind if the app
+    is killed rather than quit.
+  - **Local runs** use `--prev-dir`, `--new-dir`, `--manifest-url` and
+    `--test-keys` with two `scripts/build-app.sh` builds stamped differently
+    (e.g. v9.2.0 and v9.2.1) whose Go programs were built with `-tags
+    updatetest`, and a manifest from `tools/release manifest` with its URLs
+    rewritten to 127.0.0.1 and signed by a throwaway key. A release build
+    embeds only the real key, so the real-release path can't be exercised
+    off CI; the app and relaunch code is the same either way. Here: 12 to
+    15 s end to end (about 6 s from the click to the relaunched app's
+    `shell-ready.json`), three passes (FUSE, extract-and-run, FUSE again), a
+    wrong expected hash fails with diagnostics, and the real v0.1.2 AppImage
+    starts under Xvfb the same way and takes its feed setting (it can't
+    then trust the local key, as expected).
+  - **Not run until a release does:** the whole path against published
+    files (real key, `github.com` downloads of ~160 MB, the runner's
+    Xvfb and `libfuse2t64`, `--no-sandbox` under its AppArmor policy).
+  - **macOS: not built.** The step needs a mac run of the bundle under a
+    window server and nobody here could confirm it: whether `macos-latest`
+    gives the detached relaunch helper an Aqua session for `open -n`;
+    whether the extracted zip (curl and `gh` set no quarantine flag, so
+    Gatekeeper should stay out) can replace itself in a temp directory; and
+    `hdiutil`/`unzip` of a notarized app in CI. The services-only test
+    still covers macOS; the app swap there is covered only by
+    `relaunchWatchPlatforms.test.ts` against stand-ins.
 
 #### As built (R2c, 2026-12-04)
 
