@@ -157,6 +157,41 @@ describe("mesh mode", () => {
     expect(FakeEventSource.instances.some((s) => s.url.includes("/peers/pop-os/events"))).toBe(true);
   });
 
+  it("the list re-reads at once when a device it shows comes and goes, not when one it doesn't", async () => {
+    const list = vi.spyOn(router, "listSessions").mockResolvedValue([remote("ses_remote")]);
+    let peers: PeerStatus[] = [popOs, { ...popOs, id: "per_2", name: "spark" }];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(peers), { status: 200 })),
+    );
+    cleanups.push(subscribeMesh(() => {}));
+    cleanups.push(subscribeSessions(() => {}));
+    setMeshScope("peer:pop-os");
+    await flush();
+    await flush();
+    const reads = () => list.mock.calls.length;
+    const before = reads();
+
+    peers = [{ ...popOs, rtt_ms: 40 } as PeerStatus, peers[1]];
+    await refreshPeers();
+    await flush();
+    expect(reads()).toBe(before); // a change that leaves the list as it was
+
+    peers = [peers[0], { ...peers[1], reachability: "unreachable" }];
+    await refreshPeers();
+    await flush();
+    expect(reads()).toBe(before); // a device this scope doesn't show
+
+    peers = [{ ...popOs, reachability: "unreachable" }, peers[1]];
+    await refreshPeers();
+    await flush();
+    expect(reads()).toBe(before + 1);
+    peers = [popOs, peers[1]];
+    await refreshPeers();
+    await flush();
+    expect(reads()).toBe(before + 2);
+  });
+
   // The local front door (docs/LOCAL-FRONT-DOOR-DESIGN.md H7): the renderer
   // never holds the install token. The peer API's calls go to the Router's
   // own origin with no credential, and Electron's main process (or a

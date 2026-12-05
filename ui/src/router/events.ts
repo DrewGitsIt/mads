@@ -287,6 +287,16 @@ export function resumePeerBuses(peer?: string): void {
   buses.get(LOCAL)?.resumeLanes(peer);
 }
 
+/**
+ * `peer` is back (its reachability settled connected): its buses stop
+ * waiting out their reconnect backoff, as when this machine wakes
+ * (docs/MESH-MODE-DESIGN.md, "Reachability"). Its lane rides the Router,
+ * which retries it at once itself.
+ */
+export function wakePeerBuses(peer: string): void {
+  for (const bus of buses.values()) bus.wakeFor(peer);
+}
+
 // --- Messages ---------------------------------------------------------------
 
 /** The message a job action shows when the bus isn't ready in time. */
@@ -952,6 +962,11 @@ class Bus {
     if (this.live.state === state && !recovered) return;
     this.live = { state, peer: this.peer, epoch };
     notifySessionLive();
+  }
+
+  /** A wake for `peer`'s bus alone (wakePeerBuses). */
+  wakeFor(peer: string): void {
+    if (!this.isLocal && this.peer === peer) this.wake();
   }
 
   /** Try again now (resumePeerBuses): a paused or unavailable peer bus. */

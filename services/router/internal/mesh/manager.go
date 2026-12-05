@@ -138,6 +138,8 @@ type Manager struct {
 	// rechecks its peer is still the one it follows (lanes.go). Nil until
 	// first asked for.
 	reloaded chan struct{}
+	// backs is cameBack's, by peer id.
+	backs map[string]chan struct{}
 	// removed names devices removed everywhere, by fingerprint, so a
 	// retry (the device gone here) still names it.
 	removed map[string]string
@@ -443,6 +445,22 @@ func (m *Manager) Reload(ctx context.Context) error {
 }
 
 // reloads is closed by the next Reload (lanes.go).
+// cameBack is closed (and dropped) when the device settles connected, so
+// a peer lane waiting out its backoff retries at once.
+func (m *Manager) cameBack(peerID string) <-chan struct{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.backs == nil {
+		m.backs = map[string]chan struct{}{}
+	}
+	ch, ok := m.backs[peerID]
+	if !ok {
+		ch = make(chan struct{})
+		m.backs[peerID] = ch
+	}
+	return ch
+}
+
 func (m *Manager) reloads() <-chan struct{} {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -797,6 +815,10 @@ func (m *Manager) fold(ctx context.Context, peerID string, p Probe, traffic bool
 	// says which path it's on.
 	firstConnect := change != nil && change.To == contracts.PeerConnected
 	if firstConnect {
+		if ch := m.backs[peerID]; ch != nil {
+			close(ch)
+			delete(m.backs, peerID)
+		}
 		if path, _ := m.pathStatus(st.peer); path != nil {
 			change.Via = &contracts.NetAddress{Via: "direct", Addr: path.Addr, Kind: path.Kind, Label: path.Label}
 		}

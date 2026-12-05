@@ -6,6 +6,7 @@ import {
   getSessionLive,
   resumePeerBuses,
   subscribeToEvents,
+  wakePeerBuses,
   subscribeToIncompatiblePeers,
   subscribeToSessionLive,
   type SessionLive,
@@ -170,6 +171,12 @@ export function refreshPeers(): Promise<void> {
   return loading;
 }
 
+/** Whether a peer.* event says its device is back: reachable again. */
+function cameBack(env: Envelope): boolean {
+  const p = env.payload as { from?: unknown; to?: unknown } | undefined;
+  return env.type === "peer.reachability_changed" && p?.to === "connected" && p.from !== "connected";
+}
+
 /** The peer a peer.* event is about: its row's name, or a reachability change's peer. */
 function peerOfEvent(env: Envelope): string | undefined {
   const p = env.payload as { name?: unknown; peer?: unknown } | undefined;
@@ -189,6 +196,7 @@ export function subscribeMesh(listener: () => void): () => void {
     const off = subscribeToEvents({ types: PEER_EVENT_TYPES }, (env) => {
       const peer = peerOfEvent(env);
       if (peer) resumePeerBuses(peer);
+      if (peer && cameBack(env)) wakePeerBuses(peer);
       void refreshPeers();
     });
     unsubscribeBus = off;
