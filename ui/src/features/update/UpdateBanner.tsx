@@ -2,7 +2,7 @@ import { Banner } from "../../components/Banner/Banner";
 import { Button } from "../../components/Button/Button";
 import type { AppUpdateState } from "./appUpdateView";
 import { APP_ACTION_LABELS } from "./appUpdateView";
-import { describeUpdateBanner, type UpdateBannerAction, type UpdateBannerState } from "./updateBanner";
+import { describeUpdateBanner, type UpdateBannerAction, type UpdateBannerState } from "./updateBannerState";
 import { useUpdateBanner } from "./useUpdateBanner";
 import styles from "./UpdateBanner.module.css";
 

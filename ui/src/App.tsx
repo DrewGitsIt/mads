@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType }
 import { useMeshLive } from "./router/mesh";
 import { Banner } from "./components/Banner/Banner";
 import { UpdateBanner } from "./features/update/UpdateBanner";
-import { switchInFlight } from "./features/update/updateBanner";
+import { switchInFlight } from "./features/update/updateBannerState";
 import { useUpdateStatusSnapshot } from "./features/settings/state/updateStore";
 import { ErrorBoundary } from "./components/ErrorBoundary/ErrorBoundary";
 import { ToastViewport } from "./components/Toast/Toast";

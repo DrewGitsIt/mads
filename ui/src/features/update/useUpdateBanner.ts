@@ -8,7 +8,7 @@ import { getAppBridge } from "../../platform/appBridge";
 import { isEditingText, RELOAD_STUCK_MS, reloadKeyHint, reloadReason, reloadWaitMs, servicesChanged, type ReloadReason } from "./reloadPolicy";
 import { useAppUpdate } from "./useAppUpdate";
 import type { AppUpdateState } from "./appUpdateView";
-import { askedBy, fromUpdateStatus, switchInFlight, type UpdateBannerAction, type UpdateBannerState } from "./updateBanner";
+import { askedBy, fromUpdateStatus, switchInFlight, type UpdateBannerAction, type UpdateBannerState } from "./updateBannerState";
 
 /** Set just before an update reload, read once after it: the "Updated to vX" confirmation. */
 export const UPDATED_FLAG_KEY = "mads.updatedTo";

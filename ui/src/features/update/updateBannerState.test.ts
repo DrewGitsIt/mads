@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fixtureUpdateStatus } from "../../router/fixtures";
 import type { UpdateStatus } from "../../router/types";
-import { askedBy, describeUpdateBanner, fromUpdateStatus, switchInFlight, type UpdateBannerState } from "./updateBanner";
+import { askedBy, describeUpdateBanner, fromUpdateStatus, switchInFlight, type UpdateBannerState } from "./updateBannerState";
 import type { AppUpdateState } from "./appUpdateView";
 
 describe("describeUpdateBanner: services only", () => {
