@@ -153,8 +153,6 @@ export function AboutSection({ config }: AboutSectionProps) {
           )}
           {error && <StatusLine tone="bad">{error}</StatusLine>}
         </div>
-      </SettingsCard>
-      <SettingsCard>
         <SettingRow
           label="Check for updates automatically"
           htmlFor="update-auto-check"

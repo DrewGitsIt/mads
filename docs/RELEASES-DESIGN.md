@@ -506,8 +506,9 @@ table of tests; the pieces are `features/settings/state/updateView.ts` (About),
   a spinner row "Waiting for N sessions to finish…" with "mads updates as soon
   as they're idle." and a ghost *Cancel* (`DELETE /update/apply`); N is
   `supervisor.switch.busy`, polled every 2 s. A dev build, or no `mads up`,
-  keeps its "can't update here" text and has no button. The two switches sit
-  in a second, quiet card.
+  keeps its "can't update here" text and has no button. The two switches stay
+  beneath it in the same card (a second card pushed the page 14 px taller and
+  broke the geometry settings.spec "save bar" test relies on).
 - **The click prompts first.** `useUpdateCheck.update()` calls
   `window.mads.app.prepareUpdate()` (deb pkexec, mac admin dialog), stops
   there on a cancelled prompt ("The install was cancelled; the app wasn't
