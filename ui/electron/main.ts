@@ -13,7 +13,7 @@ import {
   type UtilityProcess,
   type WebContents,
 } from "electron";
-import { existsSync, unwatchFile, watchFile } from "node:fs";
+import { existsSync, promises as fsp, unwatchFile, watchFile } from "node:fs";
 import { join } from "node:path";
 import { classifyNavigation, isReload } from "./externalLinks";
 import { registerLinkHandlers } from "./linkOpener";
@@ -30,10 +30,26 @@ import {
   debHelperTrusted,
   dpkgVersion,
   installStagedApp,
+  listStagedApps,
+  normalizeVersion,
+  pickStaged,
   runProcess,
+  sha256File,
   type InstallOutcome,
 } from "./appUpdate";
 import { planRelaunch, startRelaunch, type RelaunchPlan } from "./relaunch";
+import { planWatchedRelaunch } from "./relaunchWatch";
+import {
+  appWritable,
+  parseUpState,
+  prepareUpdate,
+  realProbes,
+  relaunchLogPath,
+  shellReadyPath,
+  stagedInstalled,
+  UpdateCoordinator,
+  writeShellReady,
+} from "./updateFlow";
 import { bootstrapServices, errorPageHtml, madsHome, RESTART_HREF, startingPageHtml, stopUp, stoppedPageHtml } from "./services";
 import { wantsSingleInstanceLock } from "./singleInstance";
 import { UpSupervisor } from "./upSupervisor";
@@ -387,25 +403,53 @@ function fromAppPage(event: Electron.IpcMainInvokeEvent): boolean {
 
 let appInstalling = false;
 
+/** Installs what the Update Service staged for this app, one install at a time. Asynchronous throughout; never on quit. */
+async function installStagedNow(): Promise<InstallOutcome> {
+  if (appInstalling) return { ok: false, reason: "failed", message: "An app update is already installing." };
+  appInstalling = true;
+  try {
+    return await installStagedApp(appIdentity, {
+      home: madsHome(),
+      deb: { run: runProcess, installedVersion: dpkgVersion, helperTrusted: debHelperTrusted },
+      mac: defaultMacDeps(join(madsHome(), "staged", "app-unpack")),
+      log: (m) => console.log(`mads: ${m}`),
+    });
+  } finally {
+    appInstalling = false;
+  }
+}
+
+// What is on disk, as the one-click flow (updateFlow.ts) judges it.
+const diskProbes = realProbes(
+  (bundle) => defaultMacDeps(join(madsHome(), "staged", "app-unpack")).bundleVersion(bundle),
+  dpkgVersion,
+  sha256File,
+);
+const newestStaged = async () => pickStaged(await listStagedApps(madsHome()), appIdentity.kind, appIdentity.version);
+
 function registerAppUpdateHandlers(): void {
   ipcMain.handle("app:info", (event) => (fromAppPage(event) ? appInfoDto(appIdentity) : null));
 
   // Installs what the Update Service staged for this app. Nothing comes from
-  // the page: not a path, not a version. Asynchronous throughout; never on quit.
+  // the page: not a path, not a version.
   ipcMain.handle("app:install-staged", async (event): Promise<InstallOutcome> => {
     if (!fromAppPage(event)) return { ok: false, reason: "failed", message: "Not allowed from this page." };
-    if (appInstalling) return { ok: false, reason: "failed", message: "An app update is already installing." };
-    appInstalling = true;
-    try {
-      return await installStagedApp(appIdentity, {
-        home: madsHome(),
-        deb: { run: runProcess, installedVersion: dpkgVersion, helperTrusted: debHelperTrusted },
-        mac: defaultMacDeps(join(madsHome(), "staged", "app-unpack")),
-        log: (m) => console.log(`mads: ${m}`),
-      });
-    } finally {
-      appInstalling = false;
-    }
+    return installStagedNow();
+  });
+
+  // What has to happen at the Update click, before the wait for idle and the
+  // countdown: the deb's pkexec and an unwritable mac bundle's admin dialog
+  // (updateFlow.ts prepareUpdate). Nothing prompts after the click. Takes no
+  // arguments, like the install.
+  ipcMain.handle("app:prepare-update", async (event) => {
+    if (!fromAppPage(event)) return { ok: false, reason: "failed", message: "Not allowed from this page." };
+    return prepareUpdate(appIdentity, {
+      staged: newestStaged,
+      installed: (s) => stagedInstalled(appIdentity, s, diskProbes),
+      writable: () => appWritable(appIdentity, diskProbes),
+      install: installStagedNow,
+      log: (m) => console.log(`mads: ${m}`),
+    });
   });
 
   // Quit (which stops the services first, as always) and start the app again.
@@ -445,6 +489,75 @@ function startPendingRelaunch(): void {
   startRelaunch(plan, undefined, (m) => console.error(`mads: ${m}`));
 }
 let servicesStopping = false;
+
+// How long the relaunch helper waits for the new app's ready file before it
+// puts the previous AppImage back.
+const READY_WATCH_SECS = 30;
+
+/**
+ * The relaunch that ends an update: for an AppImage, the helper stays alive as
+ * a watchdog and restores `<app>.previous` if the new app never reports ready
+ * (relaunchWatch.ts); a deb or a mac bundle relaunches as before, with no
+ * restore (what they'd need is in the design doc).
+ */
+async function relaunchAfterUpdate(stagedVersion: string): Promise<void> {
+  const common = {
+    app: appIdentity,
+    pid: process.pid,
+    argv: process.argv.slice(1),
+    env: process.env,
+    resourcesPath: process.resourcesPath,
+    shell: existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh",
+  };
+  let plan: RelaunchPlan | null = null;
+  if (appIdentity.kind === "appimage" && appIdentity.path) {
+    const appPath = await fsp.realpath(appIdentity.path).catch(() => appIdentity.path);
+    plan = planWatchedRelaunch({
+      ...common,
+      watch: {
+        readyFile: shellReadyPath(madsHome()),
+        expectVersion: normalizeVersion(stagedVersion),
+        appPath,
+        logFile: relaunchLogPath(madsHome()),
+        timeoutSecs: READY_WATCH_SECS,
+      },
+    });
+  }
+  plan ??= planRelaunch({ ...common, execPath: process.execPath });
+  if (plan) pendingRelaunch = plan;
+  else app.relaunch();
+  app.quit();
+}
+
+// Watches `mads up` for a finished switch; with an app update staged for this
+// shell it puts the file in place and relaunches once, after the switch's
+// event is in the log (updateFlow.ts). The countdown and its deadline are
+// `mads up`'s; this only acts on "done".
+function startUpdateCoordinator(): void {
+  if (appIdentity.kind === "none" || !servicesDir() || process.env.MADS_APP_NO_SERVICES === "1") return;
+  const upJson = join(madsHome(), "run", "up.json");
+  const coordinator = new UpdateCoordinator({
+    app: appIdentity,
+    readState: async () => parseUpState(await fsp.readFile(upJson, "utf8").catch(() => "")),
+    staged: newestStaged,
+    installed: (s) => stagedInstalled(appIdentity, s, diskProbes),
+    writable: () => appWritable(appIdentity, diskProbes),
+    install: installStagedNow,
+    relaunch: (s) => relaunchAfterUpdate(s.version),
+    log: (m) => console.log(`mads: ${m}`),
+  });
+  void coordinator.start();
+  app.on("will-quit", () => coordinator.stop());
+}
+
+// Tells the relaunch helper's watchdog the new app is up: its window has
+// loaded the app (not the services-stopped page).
+let readyWritten = false;
+function reportReady(wc: WebContents): void {
+  if (readyWritten || appIdentity.kind === "none" || onServicesPage(wc)) return;
+  readyWritten = true;
+  void writeShellReady(madsHome(), app.getVersion(), process.pid);
+}
 
 // Where the bundled services are: the app's resources. MADS_SERVICES_DIR points
 // an unpackaged run at a services tree of its own (the shell tests use a fake
@@ -585,6 +698,8 @@ function createWindow(): void {
     if (verdict === "external") void shell.openExternal(url);
   });
 
+  win.webContents.on("did-finish-load", () => reportReady(win.webContents));
+
   // The Router serves the built UI same-origin (scripts/app.sh guarantees
   // it's already up before Electron launches), so this is always an http(s)
   // origin — never file://, which would send Origin: null and fail the
@@ -629,6 +744,7 @@ app.whenReady().then(async () => {
   started = true;
   registerAppHandlers();
   registerAppUpdateHandlers();
+  startUpdateCoordinator();
   loadToken();
   followTokenRotation();
   injectRouterBearer();

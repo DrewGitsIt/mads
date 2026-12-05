@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { AppInfoDto, InstallOutcome } from "./appUpdate";
+import type { PrepareResult } from "./updateFlow";
 
 /**
  * Renderer-facing badge namespace — mirrors the BadgeBridge interface in
@@ -262,6 +263,7 @@ const auth = {
 const appUpdate = {
   info: (): Promise<AppInfoDto | null> => ipcRenderer.invoke("app:info"),
   installStaged: (): Promise<InstallOutcome> => ipcRenderer.invoke("app:install-staged"),
+  prepareUpdate: (): Promise<PrepareResult> => ipcRenderer.invoke("app:prepare-update"),
   relaunch: (): Promise<void> => ipcRenderer.invoke("app:relaunch"),
   reload: (): Promise<void> => ipcRenderer.invoke("app:reload"),
 };

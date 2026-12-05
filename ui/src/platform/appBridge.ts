@@ -27,11 +27,29 @@ export type AppInstallFailure =
 
 export type AppInstallOutcome = { ok: true; version: string } | { ok: false; reason: AppInstallFailure; message: string };
 
+/**
+ * What the shell did at the Update click (ui/electron/updateFlow.ts
+ * prepareUpdate). ok: false aborts the update (a cancelled prompt); the
+ * `app` of an ok one says where the app file stands: none (nothing to
+ * install), installed (on disk, after the prompt if there is one), deferred
+ * (replaced after the services switch, no prompt), blocked (can't be replaced
+ * here; the services still update).
+ */
+export type AppPrepareResult =
+  | { ok: true; app: "none" | "installed" | "deferred" | "blocked"; message?: string }
+  | { ok: false; reason: AppInstallFailure; message: string };
+
 export interface AppBridge {
   /** null when the calling page isn't the app's own. */
   info(): Promise<AppInfo | null>;
   /** Installs what the Update Service staged for this app; takes no arguments. */
   installStaged(): Promise<AppInstallOutcome>;
+  /**
+   * Runs what may prompt for permission, before the wait for idle and the
+   * countdown (the deb's pkexec, a mac bundle that needs the admin dialog).
+   * Absent in shells from before the one-click flow.
+   */
+  prepareUpdate?(): Promise<AppPrepareResult>;
   /** Quits (stopping the services) and starts the app again. */
   relaunch(): Promise<void>;
   /** Reloads this window from the shell. Absent in shells from before the will-navigate fix, whose page can't reload itself. */
