@@ -136,7 +136,7 @@ export function AboutSection({ config }: AboutSectionProps) {
         <SettingRow
           label="Check for updates automatically"
           htmlFor="update-auto-check"
-          help="About once a day. A check only reads the release list; downloading and restarting still wait for you."
+          help="About once a day. Restarting always waits for you."
         >
           <Switch
             id="update-auto-check"
@@ -148,7 +148,7 @@ export function AboutSection({ config }: AboutSectionProps) {
         <SettingRow
           label="Download updates automatically"
           htmlFor="update-auto-download"
-          help="When a check finds a new release, mads downloads it in the background (about 200 MB), so Update only has to restart. Turn it off on a metered connection."
+          help="About 200 MB per release, so Update is quick. Turn off on a metered connection."
         >
           <Switch
             id="update-auto-download"
