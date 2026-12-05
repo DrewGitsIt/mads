@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/drewkidwell/mads/pkg/contracts"
@@ -731,6 +732,28 @@ func dialFailure(p contracts.Peer, err error) (contracts.PeerReachability, strin
 		return contracts.PeerUnreachable, "a different device answered: " + pin.Error()
 	}
 	return contracts.PeerUnreachable, unwrapDialError(err)
+}
+
+// refused reports whether err says nothing listens at the device: the
+// connection was refused or reset, on every path that was tried. A path
+// that timed out, or was still trying, could be a sleeping device or a
+// lossy network, so it isn't.
+func refused(err error) bool {
+	var race *meshnet.RaceError
+	if errors.As(err, &race) {
+		n := 0
+		for _, a := range race.Attempts {
+			if !a.Started {
+				continue
+			}
+			if !refused(a.Err) {
+				return false
+			}
+			n++
+		}
+		return n > 0
+	}
+	return err != nil && (errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET))
 }
 
 func startedCount(as []meshnet.Attempt) int {

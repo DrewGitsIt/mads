@@ -178,6 +178,10 @@ type fixture struct {
 
 	mu   sync.Mutex
 	seen []seenRequest
+	// heard is the fingerprints the doorbell rang the Router with, kept
+	// out of seen: a ring is asynchronous, and would land among the
+	// requests other tests read in order.
+	heard []string
 	// trust is each session's trust on the fake Router; defaultTrust what
 	// its GET /sessions/defaults resolves.
 	trust        map[string]contracts.SessionTrust
@@ -204,6 +208,15 @@ func newFixture(t *testing.T) *fixture {
 
 	router := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		if r.URL.Path == "/peers/heard" {
+			var h contracts.PeerHeard
+			_ = json.Unmarshal(body, &h)
+			f.mu.Lock()
+			f.heard = append(f.heard, h.Fingerprint)
+			f.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		f.mu.Lock()
 		f.seen = append(f.seen, seenRequest{r.Method, r.URL.RequestURI(), r.Host, r.Header.Clone(), string(body)})
 		trust, def := f.trust, f.defaultTrust

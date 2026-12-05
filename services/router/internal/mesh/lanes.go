@@ -362,6 +362,7 @@ func (m *Manager) runLane(ctx context.Context, out *laneStream, spec laneSpec, t
 			_ = say(laneUnavailable, "peer_not_found")
 			return
 		}
+		back := m.cameBack(p.ID)
 		res := m.followLane(ctx, out, p, reload, spec.peer, types, &since, say)
 		if res.gone || ctx.Err() != nil {
 			return
@@ -388,6 +389,9 @@ func (m *Manager) runLane(ctx context.Context, out *laneStream, spec laneSpec, t
 		case <-ctx.Done():
 			t.Stop()
 			return
+		case <-back:
+			// The device is back: no reason left to wait.
+			t.Stop()
 		case <-t.C:
 		}
 	}

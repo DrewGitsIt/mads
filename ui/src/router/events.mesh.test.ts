@@ -373,6 +373,46 @@ describe("the event bus, per device", () => {
     vi.useRealTimers();
   });
 
+  it("a peer coming back stops its buses waiting out their backoff", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(Math, "random").mockReturnValue(0.999);
+    const reads: Record<string, number> = { "pop-os": 0, spark: 0 };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const path = new URL(input).pathname;
+        if (path === "/events/head") return new Response(JSON.stringify({ seq: 1 }), { status: 200 });
+        const m = /^\/peers\/([^/]+)\/events\/head$/.exec(path);
+        if (m) {
+          reads[m[1]]++;
+          return new Response("bad gateway", { status: 502 });
+        }
+        return new Response("[]", { status: 200 });
+      }),
+    );
+    cleanups.push(subscribeMesh(() => {}));
+    recordSessionHosts([remote("ses_p"), { id: "ses_s", host: { name: "spark", self: false, reachable: true } } as Session]);
+    cleanups.push(subscribeToEvents({ sessionId: "ses_p", types: ["session.queue_changed"] }, () => {}));
+    cleanups.push(subscribeToEvents({ sessionId: "ses_s", types: ["session.queue_changed"] }, () => {}));
+    // Into the backoff: the next waits are ~16 s.
+    await vi.advanceTimersByTimeAsync(7500);
+    const before = { ...reads };
+    const change = (seq: number, to: string, from: string) =>
+      sources("/events")[0].emit(
+        "peer.reachability_changed",
+        JSON.stringify({ ...envelope(seq, "peer.reachability_changed", ""), payload: { peer_id: "per_s", peer: "spark", from, to } }),
+      );
+    // Going down is no reason to hurry.
+    change(2, "unreachable", "connected");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(reads).toEqual(before);
+    // Back: only that peer's bus tries now.
+    change(3, "connected", "unreachable");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(reads).toEqual({ ...before, spark: before.spark + 1 });
+    vi.useRealTimers();
+  });
+
   it("a peer.* event retries only that peer's paused buses", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const reads: Record<string, number> = { "pop-os": 0, spark: 0 };

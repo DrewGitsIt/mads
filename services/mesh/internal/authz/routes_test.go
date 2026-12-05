@@ -105,6 +105,8 @@ func TestClassify(t *testing.T) {
 		// a peer: no chaining one device's mesh through another's.
 		{"GET", "/peers", "/", Deny},
 		{"GET", "/peers/pop-os/sessions", "/", Deny},
+		// The doorbell is this host's Mesh Service's own call, never a peer's.
+		{"POST", "/peers/heard", "", Deny},
 		// Wrong method for a known path: no match, so Deny.
 		{"PUT", "/sessions/ses_1/messages", "", Deny},
 		// An unclean path is a redirect in ServeMux, never a route.

@@ -1107,6 +1107,62 @@ echo "codex-cli 0.172.0"
 // port, so netbox's own discovery probes it; netbox's own Mesh Service
 // listens on another port. Loopback only: no real network, tailnet or
 // tailscaled is touched.
+// docs/MESH-MODE-DESIGN.md, "Reachability": mads stopping on a device is a
+// certain answer (the connection is refused), so it counts on one check, not
+// after a debounce; and its first good hello back counts at once too. Both
+// well inside the 10 s the debounce alone used to take.
+test.describe("mesh reachability", () => {
+  test.describe.configure({ mode: "serial" });
+
+  let fastModel: FastModelFixture;
+  let viewer: Topology;
+  let tower: StandIn;
+
+  test.beforeAll(async () => {
+    fastModel = await startFastModelFixture();
+    viewer = await bootTopology({ fastModelURL: fastModel.url });
+    const dir = mkdtempSync(path.join(tmpdir(), "mads-ui-smoke-reach-"));
+    setupWorkspace(dir);
+    const ws = await createWorkspace(viewer.routerURL, { name: "reach ws", repos: [{ path: dir, primary: true }] });
+    await setConfig(viewer.routerURL, { default_workspace: ws.id, default_provider: "fake", onboarding_complete: true });
+    tower = await startStandIn({ name: "tower", allow: deviceFingerprint(viewer.homeDir) });
+    const added = await apiFetch(`${viewer.routerURL}/peers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mesh_url: tower.meshURL, fingerprint: tower.fingerprint }),
+    });
+    expect(added.status).toBe(201);
+  });
+
+  test.afterAll(async () => {
+    try {
+      await tower?.close();
+    } finally {
+      await viewer?.teardown();
+      await fastModel?.close();
+    }
+  });
+
+  const reachability = async () => {
+    const r = await apiFetch(`${viewer.routerURL}/peers/tower`);
+    return ((await r.json()) as { reachability: string }).reachability;
+  };
+
+  test("a device whose mads stops reads offline within one check, and back at once", async () => {
+    await expect.poll(reachability).toBe("connected");
+
+    await tower.stop();
+    const stopped = Date.now();
+    await expect.poll(reachability, { timeout: 9_000, intervals: [250] }).toBe("unreachable");
+    expect(Date.now() - stopped).toBeLessThan(9_000);
+
+    await tower.restart();
+    const restarted = Date.now();
+    await expect.poll(reachability, { timeout: 9_000, intervals: [250] }).toBe("connected");
+    expect(Date.now() - restarted).toBeLessThan(9_000);
+  });
+});
+
 test.describe("mesh network: set up, found devices, troubleshoot", () => {
   test.describe.configure({ mode: "serial" });
   // These devices are stand-ins that answer only what pairing and the

@@ -475,8 +475,8 @@
   width: 14px;
   height: 14px;
   /* In a title row that is align-items: flex-start (an inbound message's),
-     the mark is nudged onto the name's baseline band; on the card's status
-     line .ident centres it instead. */
+     the mark is nudged onto the name's baseline band; at the end of the
+     card's last line, .ident sets it instead. */
   margin-top: 3px;
   display: inline-flex;
   align-items: center;
@@ -514,10 +514,17 @@
    ends with who runs the session and where: the agent mark, then another
    device's sigil ("claude code on tower"). The status gives way (it
    ellipsizes); the marks keep their width. */
-.statusRow {
+/* The card's last line and, at its end, .ident: the line takes the room
+   and truncates; the marks keep theirs, level with its last line of text. */
+.identRow {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: var(--space-2);
+  min-width: 0;
+}
+
+.identRow > :first-child {
+  flex: 1;
   min-width: 0;
 }
 
@@ -528,7 +535,7 @@
   gap: 4px;
 }
 
-/* On the status line, not the title row: centred, no baseline nudge. */
+/* At the end of a line, not the title row: no baseline nudge. */
 .ident .harness {
   margin-top: 0;
 }

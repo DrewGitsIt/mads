@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -473,6 +474,43 @@ func TestLaneResumesAfterADrop(t *testing.T) {
 	}
 	if n := len(local.opened()); n != 1 {
 		t.Fatalf("local stream reopened: %d", n)
+	}
+}
+
+// A lane waiting out its backoff retries as soon as its device settles
+// connected, not when the wait ends (docs/MESH-MODE-DESIGN.md,
+// "Reachability").
+func TestLaneRetriesWhenItsDeviceComesBack(t *testing.T) {
+	fastLanes(t)
+	// Longer than collect waits, so only the device coming back can
+	// reopen it in time; short enough that the test's server, which waits
+	// for the lane, still closes if it doesn't.
+	laneBackoffMin, laneBackoffMax = 30*time.Second, 30*time.Second
+	h := newHarness(t)
+	thinkpad := newFeed()
+	thinkpad.append("session.agent_state", 1)
+	lanePeer(t, h, "thinkpad", thinkpad)
+	p, _ := h.mgr.peer("thinkpad")
+	srv := laneServer(t, h, newFeed())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, ch := stream(t, ctx, lanesURL(srv.URL, "thinkpad:0"), nil)
+	collect(t, ch, func(got []sseFrame) bool { s, _ := laneSeqs(t, got); return len(s["thinkpad"]) == 1 })
+
+	timeout := Probe{State: contracts.PeerUnreachable, Reason: "no address answered"}
+	h.mgr.observe(ctx, p.ID, timeout)
+	h.mgr.observe(ctx, p.ID, timeout)
+	thinkpad.dropStreams()
+	collect(t, ch, func(got []sseFrame) bool {
+		_, states := laneSeqs(t, got)
+		return slices.Contains(states["thinkpad"], "reconnecting:stream_ended")
+	})
+	thinkpad.append("session.agent_state", 1)
+	h.mgr.observe(ctx, p.ID, Probe{State: contracts.PeerConnected})
+	collect(t, ch, func(got []sseFrame) bool { s, _ := laneSeqs(t, got); return len(s["thinkpad"]) == 1 })
+	if n := len(thinkpad.opened()); n != 2 {
+		t.Fatalf("opens = %d", n)
 	}
 }
 

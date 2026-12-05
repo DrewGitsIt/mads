@@ -118,20 +118,30 @@ export const MESH_POLL_MS = 10_000;
 let unsubscribeMesh: (() => void) | null = null;
 let pollTimer: ReturnType<typeof setInterval> | undefined;
 // What the last fetch was for, so a mesh change that doesn't change the
-// list's shape (a peer's rtt) doesn't refetch.
-let lastScope: string = "self";
+// list (a peer's rtt) doesn't refetch: the scope, and whether each device
+// it shows can be read (one coming back has rows to give at once).
+let lastShape: string = "self";
+
+function listShape(): string {
+  const mesh = getMeshSnapshot();
+  const scope = effectiveScope(mesh);
+  if (scope === "self") return scope;
+  const only = scopePeer(scope);
+  const shown = mesh.peers.filter((p) => !p.hidden && (only === undefined || p.name === only));
+  return [scope, ...shown.map((p) => `${p.name}:${p.reachability === "connected"}`)].join("\n");
+}
 
 function syncMesh(): void {
   const showsAll = meshShowsAll(getMeshSnapshot());
-  const scope = effectiveScope(getMeshSnapshot());
   if (showsAll && pollTimer === undefined) {
     pollTimer = setInterval(() => coalescer.request(), MESH_POLL_MS);
   } else if (!showsAll && pollTimer !== undefined) {
     clearInterval(pollTimer);
     pollTimer = undefined;
   }
-  if (scope !== lastScope) {
-    lastScope = scope;
+  const shape = listShape();
+  if (shape !== lastShape) {
+    lastShape = shape;
     readWhenReady();
   }
 }
@@ -150,7 +160,7 @@ function readWhenReady(): void {
 }
 
 function start(): void {
-  lastScope = effectiveScope(getMeshSnapshot());
+  lastShape = listShape();
   unsubscribeBus = subscribeToEvents({ types: SESSION_EVENT_TYPES }, () => coalescer.request());
   // The mount read waits for the bus's ready barrier (router/events.ts
   // eventsReady), subscribed first: the bus never replays, so a read served
@@ -201,5 +211,5 @@ export function resetSessionsStoreForTests(): void {
   snapshot = INITIAL;
   lastJson = "";
   retryAttempt = 0;
-  lastScope = "self";
+  lastShape = "self";
 }
