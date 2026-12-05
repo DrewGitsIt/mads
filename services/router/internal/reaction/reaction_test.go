@@ -758,7 +758,7 @@ func TestRetryBudgetConsumesFromTheCurrentMarker(t *testing.T) {
 	}
 	r := &fakeReactor{reconcile: func(key string, owed Owed) Outcome {
 		if owed.Marker == 0 {
-			d.AdvanceReactorCursor(context.Background(), testReactor, key, 0, 1) // first delivered
+			_, _ = d.AdvanceReactorCursor(context.Background(), testReactor, key, 0, 1) // first delivered
 		}
 		return Retry{Err: errors.New("deliver the second: connection refused")}
 	}}
