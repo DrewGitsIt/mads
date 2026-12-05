@@ -427,7 +427,11 @@ func TestJustApprovedIsNoAlarm(t *testing.T) {
 	if d := host.check(t, joinerFP); d.PairingThere != contracts.PairingThereNotPaired {
 		t.Fatalf("past the guard: %q %q", d.PairingThere, d.PairingThereReason)
 	}
-	waitFor(t, "the joiner's refusal", func() bool { return refused() == 1 })
+	// The joiner's refusal is what that check saw. Its device.refused
+	// event isn't waited for: refusals of an unpaired key are folded per
+	// fingerprint and code across routes (mesh/server/audit.go), so when an
+	// early /mesh/discover probe was refused first (more likely on a loaded
+	// runner) this one is a repeat of it and writes no event.
 	waitFor(t, "here_only past the guard", func() bool { d, _ := foundOn(host, joinerFP); return d.Pairing == "here_only" })
 }
 
