@@ -145,7 +145,7 @@ spec, with test vectors); the card's agent mark and `HostMark`; the key in
 `useFit`); the frame. The phone app hasn't drawn sigils yet: it should use
 `sigil.ts`'s algorithm and vectors as they are.
 
-## Reachability: a device coming and going, in seconds (planned 2026-12-03)
+## Reachability: a device coming and going, in seconds (built 2026-12-04)
 
 **What happened.** pop-os's log against the MacBook's sleep log
 (`pmset -g log`), 2026-12-02:
@@ -242,6 +242,28 @@ hello after quiet rings once; steady hellos don't. UI: a reachability event
 re-reads the list and wakes that peer's bus. e2e: stop the stand-in
 device's service and see the key mark it down within one interval, then
 start it and see it back without waiting out a debounce.
+
+**Built (2026-12-04)**, as above except where noted:
+
+- `Probe.certain` and `Probe.Refused` (`refused`: every started path
+  refused or reset); `observe` settles on a certain answer or the second
+  in a row. `Options.Debounce` is gone.
+- Traffic (`noteTraffic`, from `forward` and `peerSessions`): an answer
+  prompts `checkSoon`; a refusal settles at once. A traffic timeout only
+  marks the state pending (not "a failed check" as planned): requests
+  that fail together are one moment, so only a check can confirm it.
+- The doorbell: the Mesh Service's `doorbell` (`quietSpell` 15 s) posts
+  `contracts.PeerHeard` to the Router's local `POST /peers/heard`, which
+  calls `checkSoon`. The mesh route table denies it (pinned in
+  `authz`'s tests).
+- Window: the session list re-reads when the scope or the reachability of
+  a device it shows changes (`listShape`); a change to connected wakes that
+  device's buses (`wakePeerBuses`). The Router's lanes wait on `cameBack`.
+- Waking: `woke` reads the wall clock every second; on a jump over 10 s
+  every path is re-raced (`invalidateAll`) and every device checked.
+- The e2e checks the Router's answer (`GET /peers/tower`), not the key: the
+  stand-in has no event stream, so the window marks it "needs update"
+  whatever its reachability. The key's part is the UI tests'.
 
 ## Context
 
