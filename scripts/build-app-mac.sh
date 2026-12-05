@@ -31,6 +31,7 @@ cd "$ROOT"
 
 log() { printf 'build-app-mac: %s\n' "$*" >&2; }
 die() { log "$*"; exit 1; }
+. "$ROOT/scripts/mac-apple-errors.sh"
 
 OUT="$ROOT/dist/app-out"
 TARBALL=""
@@ -110,7 +111,7 @@ if [ -n "$NOTARY" ]; then
     log "submitting bin/* for notarization (collected after the app)"
     NZ="$(mktemp -d)"
     ditto -c -k --keepParent "$STAGE/bin" "$NZ/bin.zip"
-    res="$(notary submit "$NZ/bin.zip" --output-format json 2>&1)" || { printf '%s\n' "$res" >&2; die "notarytool submit failed"; }
+    res="$(notary submit "$NZ/bin.zip" --output-format json 2>&1)" || { printf '%s\n' "$res" >&2; apple_explain "$res" >&2 || true; die "notarytool submit failed"; }
     BIN_SUBMISSION="$(printf '%s' "$res" | sed -n 's/.*"id" *: *"\([0-9a-f-]*\)".*/\1/p' | head -n 1)"
     [ -n "$BIN_SUBMISSION" ] || { printf '%s\n' "$res" >&2; die "notarytool gave no submission id"; }
     log "bin/* submission $BIN_SUBMISSION"
@@ -139,7 +140,16 @@ else
 fi
 log "packaging $version ($arch)"
 # The tag's v goes: electron-builder wants plain semver for the package version.
-MADS_APP_ARCH="$arch" npm --prefix ui run dist:mac -- "$flag" "-c.extraMetadata.version=${version#v}" "$@"
+# Its output is kept as well as shown, so a notarization refusal that is an
+# Apple account problem (an unsigned agreement, a revoked password) gets a
+# plain explanation after the build's own error.
+EB="$(mktemp -d)"
+{ MADS_APP_ARCH="$arch" npm --prefix ui run dist:mac -- "$flag" "-c.extraMetadata.version=${version#v}" "$@"; echo $? > "$EB/rc"; } 2>&1 | tee "$EB/out"
+if [ "$(cat "$EB/rc" 2>/dev/null || echo 1)" != 0 ]; then
+    apple_explain "$(cat "$EB/out")" >&2 || true
+    die "electron-builder failed"
+fi
+rm -rf "$EB"
 
 app="$(ls -d "$ROOT"/dist/app/mac*/mads.app 2>/dev/null | head -n 1)"
 [ -n "$app" ] || die "no mads.app under dist/app/mac*"
@@ -173,6 +183,7 @@ if [ -n "$BIN_SUBMISSION" ]; then
     log "waiting for bin/* notarization ($BIN_SUBMISSION)"
     res="$(notary wait "$BIN_SUBMISSION" --timeout 45m 2>&1)" || true
     printf '%s\n' "$res" >&2
+    apple_explain "$res" >&2 || true
     if ! printf '%s\n' "$res" | grep -q 'status: Accepted'; then
         notary log "$BIN_SUBMISSION" >&2 || true
         die "notarization of bin/* was not accepted"

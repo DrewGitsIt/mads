@@ -19,6 +19,16 @@ say() { printf '%s\n' "$*"; }
 ok() { say "  PASS  $*"; }
 bad() { say "  FAIL  $*"; failed=1; }
 skip() { say "  SKIP  $*"; }
+warn() { say "  WARN  $*"; }
+
+# Days of notice before the Developer ID certificate's expiry becomes a warning.
+WARN_DAYS="${MADS_CREDCHECK_WARN_DAYS:-60}"
+
+. "$(dirname -- "$0")/mac-apple-errors.sh"
+
+# b64decode reads base64 on stdin: macOS's base64 takes -D (newer ones -d too),
+# GNU's only -d.
+b64decode() { base64 -D 2>/dev/null || base64 -d; }
 
 work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/mads-credcheck.XXXXXX")"
 kc="$work/check.keychain-db"
@@ -39,7 +49,7 @@ if [ -z "${MAC_CERT_P12_BASE64:-}" ]; then
     say "nothing to check"
     exit 0
 fi
-if ! printf '%s' "$MAC_CERT_P12_BASE64" | base64 -D > "$work/cert.p12" 2>/dev/null || [ ! -s "$work/cert.p12" ]; then
+if ! printf '%s' "$MAC_CERT_P12_BASE64" | b64decode > "$work/cert.p12" 2>/dev/null || [ ! -s "$work/cert.p12" ]; then
     bad "MAC_CERT_P12_BASE64 is not base64 (make it with: base64 -i cert.p12)"
 elif [ -z "${MAC_CERT_PASSWORD:-}" ]; then
     bad "MAC_CERT_PASSWORD is empty"
@@ -62,8 +72,19 @@ else
             bad "no 'Developer ID Application' identity with its private key in the .p12 (found: ${names:-none}); export the certificate together with its key"
         else
             cert_team="$(printf '%s' "$identity" | sed -n 's/.*(\([A-Z0-9]\{10\}\))$/\1/p')"
-            end="$(security find-certificate -c "$identity" -p "$kc" | openssl x509 -noout -enddate 2>/dev/null | sed 's/notAfter=//')"
-            ok "identity: $identity (team ${cert_team:-?}, expires ${end:-?})"
+            certpem="$(security find-certificate -c "$identity" -p "$kc")"
+            end="$(printf '%s\n' "$certpem" | openssl x509 -noout -enddate 2>/dev/null | sed 's/notAfter=//')"
+            renew="renew at developer.apple.com > Certificates > Developer ID Application, then re-export the .p12 and update MAC_CERT_P12_BASE64/MAC_CERT_PASSWORD with: gh secret set --env release"
+            if ! printf '%s\n' "$certpem" | openssl x509 -noout -checkend 0 >/dev/null 2>&1; then
+                bad "the Developer ID certificate expired on ${end:-?}; $renew"
+            else
+                ok "identity: $identity (team ${cert_team:-?}, expires ${end:-?})"
+                if ! printf '%s\n' "$certpem" | openssl x509 -noout -checkend $((WARN_DAYS * 86400)) >/dev/null 2>&1; then
+                    msg="The Developer ID certificate expires on ${end:-?}, within $WARN_DAYS days; $renew"
+                    warn "$msg"
+                    say "::warning title=Developer ID certificate expires soon::$msg"
+                fi
+            fi
         fi
     fi
 fi
@@ -111,6 +132,7 @@ if [ -n "$route" ]; then
         ok "the notary service accepts these credentials"
     else
         bad "the notary service refused these credentials: $(printf '%s' "$out" | tail -n 3 | tr '\n' ' ')"
+        apple_explain "$out" || true
         if [ "$route" = api ]; then
             say "        An individual API key has no issuer ID, and electron-builder's notarization requires one."
             say "        With an individual membership, delete the three APPLE_API_* secrets and set APPLE_ID,"
@@ -140,6 +162,7 @@ else
         ok "Apple notarized a binary signed with this certificate, using these credentials"
     else
         bad "notarization was not accepted: $(printf '%s' "$out" | tail -n 4 | tr '\n' ' ')"
+        apple_explain "$out" || true
         sid="$(printf '%s\n' "$out" | sed -n 's/^ *id: \([0-9a-f-]*\)$/\1/p' | head -n 1)"
         [ -z "$sid" ] || xcrun notarytool log "$sid" "$@" 2>&1 | head -n 40
     fi
