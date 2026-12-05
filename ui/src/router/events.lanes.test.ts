@@ -251,6 +251,38 @@ describe("peer lanes", () => {
     await vi.waitFor(() => expect(lanesOf(latest())).toBe("thinkpad:4"));
   });
 
+  it("a peer the Router says is gone is not asked for its head before its removal can drop the lane", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0); // the backoff alone would retry at once
+    const seen = stubHeads({ "/events/head": 1, "/peers/thinkpad/events/head": 2 });
+    const heads = () => seen.filter((p) => p === "/peers/thinkpad/events/head").length;
+    sub({ types: ["session.created"] }, () => {});
+    const off = subscribeToEvents({ peer: "thinkpad", types: ["session.agent_state"] }, () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(heads()).toBe(1);
+    statusFrame(latest(), "thinkpad", "unavailable", "peer_not_found");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(heads()).toBe(1);
+    // The peer's removal reaches the window: the subscriber goes, and no
+    // head read is ever made for the gone peer.
+    off();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(heads()).toBe(1);
+  });
+
+  it("a peer the Router merely doesn't have yet is retried after the grace", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const seen = stubHeads({ "/events/head": 1, "/peers/thinkpad/events/head": 2 });
+    const heads = () => seen.filter((p) => p === "/peers/thinkpad/events/head").length;
+    sub({ types: ["session.created"] }, () => {});
+    sub({ peer: "thinkpad", types: ["session.agent_state"] }, () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    statusFrame(latest(), "thinkpad", "unavailable", "peer_not_found");
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(heads()).toBe(2);
+  });
+
   it("a status frame moves only its lane, and drops it from the URL lazily", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});

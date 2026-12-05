@@ -55,6 +55,14 @@ const BACKOFF_MAX_MS = 2000;
 // a fast retry only hammers (and the host audits every refused try). Also
 // how often a peer bus whose log can't be followed rechecks its head.
 const PEER_BACKOFF_MAX_MS = 30_000;
+// After the Router says a lane's peer is gone (peer_not_found on the open
+// connection), the first head retry waits at least this long. A removed
+// device's peer.deleted event drops its subscribers within a moment, and
+// that cancels the retry: asked at once, the head read hits the Router's
+// 404 for a peer nobody here wants any more (a console error, and a failed
+// journey in the e2e suite). A peer that is only not registered yet is
+// retried a little later; nothing is lost.
+const PEER_GONE_GRACE_MS = 3000;
 // How often a paused peer bus (its host refuses this device) tries again on
 // its own, besides a peer.* event or a wake: rare, since each refused try
 // is audited on the host.
@@ -1299,9 +1307,9 @@ class Lane {
   }
 
   // A head read that may answer next time: the peer's own backoff.
-  private retry(): void {
+  private retry(minDelay = 0): void {
     if (this.subs.size === 0) return;
-    const delay = Math.random() * Math.min(PEER_BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** this.attempt);
+    const delay = Math.max(minDelay, Math.random() * Math.min(PEER_BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** this.attempt));
     this.attempt++;
     this.timer = setTimeout(() => {
       this.timer = undefined;
@@ -1351,7 +1359,7 @@ class Lane {
       if (this.settleTimer) clearTimeout(this.settleTimer);
       this.settleTimer = undefined;
       this.state = "pending";
-      this.retry();
+      this.retry(PEER_GONE_GRACE_MS);
     } else if (state === "unavailable" || state === "refused") {
       this.stops++;
       this.stopCode = code ?? state;
