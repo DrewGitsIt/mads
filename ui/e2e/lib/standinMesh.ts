@@ -35,6 +35,10 @@ export interface StandIn {
   deletes: string[];
   /** A pairing code for this device, in pkg/paircode's format. */
   code(expiresInSec?: number): string;
+  /** Stops answering, as mads quitting there would: connections refused. */
+  stop(): Promise<void>;
+  /** Answers again, at the same address with the same key. */
+  restart(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -128,6 +132,10 @@ export async function startStandIn(opts: { name: string; allow: string; access?:
   await new Promise<void>((r) => server.listen(opts.port ?? 0, "127.0.0.1", r));
   const port = (server.address() as AddressInfo).port;
   const meshURL = `http://127.0.0.1:${port}`;
+  const stop = async () => {
+    for (const sock of sockets) sock.destroy();
+    await new Promise((r) => server.close(r));
+  };
   return Object.assign(s, {
     meshURL,
     code(expiresInSec = 300) {
@@ -140,9 +148,12 @@ export async function startStandIn(opts: { name: string; allow: string; access?:
       };
       return `mads-pair-1:${Buffer.from(JSON.stringify(body)).toString("base64url")}`;
     },
+    stop,
+    async restart() {
+      await new Promise<void>((r) => server.listen(port, "127.0.0.1", r));
+    },
     async close() {
-      for (const sock of sockets) sock.destroy();
-      await new Promise((r) => server.close(r));
+      if (server.listening) await stop();
     },
   });
 }
