@@ -70,6 +70,20 @@ asar="$(ls "$ROOT"/dist/app/linux-*unpacked/resources/app.asar 2>/dev/null | hea
 [ -n "$asar" ] || die "no linux-*unpacked/resources/app.asar under dist/app"
 node scripts/check-app-modules.mjs "$asar" || die "the packed app is missing modules"
 
+# Native modules (node-pty) are compiled on the build machine and link its
+# glibc. v0.1.0's amd64 app was built on an ubuntu-latest with glibc 2.42, so
+# its terminals failed on Ubuntu 24.04 / Pop!_OS (2.39): "node-pty is
+# unavailable on this machine". Electron itself needs far less; hold every
+# .node file to the oldest glibc we support.
+GLIBC_FLOOR="${MADS_GLIBC_FLOOR:-2.35}"
+for so in $(find "$(dirname "$asar")/app.asar.unpacked" -name '*.node' 2>/dev/null); do
+    need="$(objdump -T "$so" | grep -o 'GLIBC_2\.[0-9]*' | sed 's/GLIBC_//' | sort -uV | tail -n 1)"
+    [ -z "$need" ] && continue
+    newest="$(printf '%s\n%s\n' "$need" "$GLIBC_FLOOR" | sort -V | tail -n 1)"
+    [ "$newest" = "$GLIBC_FLOOR" ] || die "${so#"$ROOT"/} needs glibc $need, newer than the $GLIBC_FLOOR we support: build on an older runner"
+    log "${so##*/node_modules/}: glibc $need (floor $GLIBC_FLOOR)"
+done
+
 # The update helper and its polkit action must land root-owned, helper 0755
 # and policy 0644; a deb without them still installs but its update prompt
 # would name /bin/sh again.
