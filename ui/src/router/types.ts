@@ -2192,6 +2192,8 @@ export interface Config {
   update_feed_url?: string;
   /** Check for updates automatically; absent means on. */
   update_auto_check?: boolean;
+  /** Download a found update in the background; absent means on. */
+  update_auto_download?: boolean;
 
   // active_profile_id/credential_bindings mirror pkg/contracts/config.go
   // (profiles-v2). credential_bindings holds NAMES only — never values.

@@ -375,6 +375,15 @@ type Config struct {
 	// a plain bool would read as OFF. Read it through UpdateAutoCheckOn.
 	UpdateAutoCheck *bool `json:"update_auto_check,omitempty"`
 
+	// UpdateAutoDownload is Settings' "Download updates automatically"
+	// (docs/RELEASES-DESIGN.md decision 27): when a check finds a newer
+	// release this device can take, the Update Service stages it (services and
+	// this platform's app package) without a click. Absent (nil) means ON, like
+	// UpdateAutoCheck, and for the same reason it is a pointer. Turn it off on a
+	// metered connection; the Update button then downloads first. Read it
+	// through UpdateAutoDownloadOn.
+	UpdateAutoDownload *bool `json:"update_auto_download,omitempty"`
+
 	// ActiveProfileID is the currently active profile, empty if none
 	// (profiles-v2). Install state, not itself part of any profile snapshot —
 	// set by profile activation, alongside the captured fields it restores.
@@ -415,6 +424,12 @@ const DefaultShadowRetentionDays = 30
 // on unless UpdateAutoCheck is explicitly false.
 func (c *Config) UpdateAutoCheckOn() bool {
 	return c.UpdateAutoCheck == nil || *c.UpdateAutoCheck
+}
+
+// UpdateAutoDownloadOn reports whether a found update is downloaded in the
+// background: on unless UpdateAutoDownload is explicitly false.
+func (c *Config) UpdateAutoDownloadOn() bool {
+	return c.UpdateAutoDownload == nil || *c.UpdateAutoDownload
 }
 
 // DefaultPipelineStageTimeoutMinutes is applied when PipelineStageTimeoutMinutes

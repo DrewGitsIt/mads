@@ -260,6 +260,19 @@ describe("AboutSection", () => {
     expect(screen.getByRole("switch", { name: "Check for updates automatically" }).getAttribute("aria-checked")).toBe("false");
   });
 
+  it("has the automatic download switch: on unless explicitly off, and saves a change", async () => {
+    stubRouter({ check: { current_version: "0.1.0-dev", update_available: false }, status: fixtureUpdateStatus });
+    const config = makeConfig();
+    const { unmount } = render(<AboutSection config={config} />);
+    const sw = screen.getByRole("switch", { name: "Download updates automatically" });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(sw);
+    expect(config.saveFields).toHaveBeenCalledWith({ update_auto_download: false });
+    unmount();
+    render(<AboutSection config={makeConfig({ draft: { ...fixtureConfig, update_auto_download: false } })} />);
+    expect(screen.getByRole("switch", { name: "Download updates automatically" }).getAttribute("aria-checked")).toBe("false");
+  });
+
 });
 
 describe("appLabel", () => {

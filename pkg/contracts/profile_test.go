@@ -17,7 +17,7 @@ func TestSnapshotConfigExcludesInstallState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, excluded := range []string{"onboarding_complete", "update_feed_url", "update_auto_check", "active_profile_id"} {
+	for _, excluded := range []string{"onboarding_complete", "update_feed_url", "update_auto_check", "update_auto_download", "active_profile_id"} {
 		if _, ok := snap[excluded]; ok {
 			t.Fatalf("%s must never be captured in a snapshot", excluded)
 		}

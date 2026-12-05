@@ -355,3 +355,28 @@ func TestUpdateAutoCheckDefaultsOn(t *testing.T) {
 		t.Errorf("false must survive a round trip, got %s (%v)", b, err)
 	}
 }
+
+// Same rule for update_auto_download (decision 27): absent reads as ON.
+func TestUpdateAutoDownloadDefaultsOn(t *testing.T) {
+	var absent Config
+	if err := json.Unmarshal([]byte(`{}`), &absent); err != nil {
+		t.Fatal(err)
+	}
+	if !absent.UpdateAutoDownloadOn() {
+		t.Error("absent update_auto_download should read as on")
+	}
+	if cfg := DefaultConfig(); !cfg.UpdateAutoDownloadOn() {
+		t.Error("the default config should download automatically")
+	}
+	var off Config
+	if err := json.Unmarshal([]byte(`{"update_auto_download":false}`), &off); err != nil {
+		t.Fatal(err)
+	}
+	if off.UpdateAutoDownloadOn() {
+		t.Error("an explicit false should turn the download off")
+	}
+	b, err := json.Marshal(off)
+	if err != nil || !strings.Contains(string(b), `"update_auto_download":false`) {
+		t.Errorf("false must survive a round trip, got %s (%v)", b, err)
+	}
+}

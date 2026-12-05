@@ -150,6 +150,18 @@ export function AboutSection({ config }: AboutSectionProps) {
             onChange={(on) => void config.saveFields({ update_auto_check: on })}
           />
         </SettingRow>
+        <SettingRow
+          label="Download updates automatically"
+          htmlFor="update-auto-download"
+          help="When a check finds a new release, mads downloads it in the background (about 200 MB), so Update only has to restart. Turn it off on a metered connection."
+        >
+          <Switch
+            id="update-auto-download"
+            checked={config.draft ? config.draft.update_auto_download !== false : true}
+            disabled={!config.draft}
+            onChange={(on) => void config.saveFields({ update_auto_download: on })}
+          />
+        </SettingRow>
         {config.draft?.feature_flags.developer && <ManifestUrlRow config={config} />}
       </SettingsCard>
       <SettingsCard>
