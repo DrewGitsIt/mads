@@ -8,19 +8,23 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/dataclient"
 	"github.com/drewkidwell/mads/pkg/devicekey"
+	"github.com/drewkidwell/mads/pkg/meshnet"
 	"github.com/drewkidwell/mads/services/data/datatest"
 )
 
@@ -234,7 +238,7 @@ type harness struct {
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	h := &harness{id: newIdentity(t), data: dataclient.New(datatest.Start(t), "test"), clk: &clock{now: time.Unix(1_000_000, 0)}}
-	h.mgr = NewManager(h.data, Options{AllowLoopback: true, SelfName: "mac", Now: h.clk.Now, Debounce: 10 * time.Second, Identity: h.id})
+	h.mgr = NewManager(h.data, Options{AllowLoopback: true, SelfName: "mac", Now: h.clk.Now, Identity: h.id})
 	h.local = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/sessions":
@@ -499,38 +503,109 @@ func TestAddPeerVetsBeforeSaving(t *testing.T) {
 	}
 }
 
-func TestReachabilityIsDebounced(t *testing.T) {
+// docs/MESH-MODE-DESIGN.md, "Reachability": a certain answer counts at
+// once; anything else counts when the next check sees it too.
+func TestReachabilitySettlesOnCertainAnswersOrTwoInARow(t *testing.T) {
 	h := newHarness(t)
 	p := newFakePeer(t, "pop-os")
 	st := h.addPeer(t, p)
 	ctx := context.Background()
-	down := Probe{State: contracts.PeerUnreachable, Reason: "connection refused"}
+	timeout := Probe{State: contracts.PeerUnreachable, Reason: "no address answered"}
+	refusedProbe := Probe{State: contracts.PeerUnreachable, Reason: "connection refused", Refused: true}
 	up := Probe{State: contracts.PeerConnected}
-
-	// A blip shorter than the debounce is never logged.
-	h.mgr.observe(ctx, st.ID, down)
-	h.clk.Add(5 * time.Second)
-	h.mgr.observe(ctx, st.ID, down)
-	h.mgr.observe(ctx, st.ID, up)
-	if evs := h.reachabilityEvents(t); len(evs) != 1 {
-		t.Fatalf("a 5s blip was logged: %+v", evs)
+	last := func() contracts.PeerReachabilityChange {
+		evs := h.reachabilityEvents(t)
+		return evs[len(evs)-1]
 	}
-	// An outage that holds is logged once, then the recovery once.
-	h.mgr.observe(ctx, st.ID, down)
-	h.clk.Add(11 * time.Second)
-	h.mgr.observe(ctx, st.ID, down)
-	h.mgr.observe(ctx, st.ID, down)
+	count := func() int { return len(h.reachabilityEvents(t)) }
+
+	// One timeout is a blip, and is never logged.
+	n := count()
+	h.mgr.observe(ctx, st.ID, timeout)
 	h.mgr.observe(ctx, st.ID, up)
-	h.clk.Add(11 * time.Second)
+	if count() != n {
+		t.Fatalf("a single timeout was logged: %+v", last())
+	}
+	// Two in a row count, however little time passed.
+	h.mgr.observe(ctx, st.ID, timeout)
+	h.mgr.observe(ctx, st.ID, timeout)
+	if count() != n+1 || last().To != contracts.PeerUnreachable || last().Reason != "no address answered" {
+		t.Fatalf("two timeouts: %+v", h.reachabilityEvents(t))
+	}
+	// Back: a signed hello counts at once.
 	h.mgr.observe(ctx, st.ID, up)
-	evs := h.reachabilityEvents(t)
-	if len(evs) != 3 || evs[1].To != contracts.PeerUnreachable || evs[1].Reason != "connection refused" || evs[2].To != contracts.PeerConnected {
-		t.Fatalf("events = %+v", evs)
+	if count() != n+2 || last().To != contracts.PeerConnected {
+		t.Fatalf("one good hello: %+v", h.reachabilityEvents(t))
 	}
 	// The recovery says which path it's on, as the first connect does.
 	path, _ := h.mgr.pathStatus(contracts.Peer{Fingerprint: p.fp})
-	if v := evs[2].Via; path == nil || v == nil || v.Addr != path.Addr || v.Addr != evs[0].Via.Addr {
+	if v := last().Via; path == nil || v == nil || v.Addr != path.Addr {
 		t.Fatalf("the recovery's via = %+v (path %+v)", v, path)
+	}
+	// Refused everywhere: mads isn't running there, so it counts at once.
+	h.mgr.observe(ctx, st.ID, refusedProbe)
+	if count() != n+3 || last().To != contracts.PeerUnreachable {
+		t.Fatalf("refused: %+v", h.reachabilityEvents(t))
+	}
+	h.mgr.observe(ctx, st.ID, up)
+	// The device's own refusal and a version mismatch are its answers.
+	for _, s := range []contracts.PeerReachability{contracts.PeerDenied, contracts.PeerVersionMismatch, contracts.PeerConnected} {
+		h.mgr.observe(ctx, st.ID, Probe{State: s})
+		if last().To != s {
+			t.Fatalf("%s didn't count at once: %+v", s, h.reachabilityEvents(t))
+		}
+	}
+	// A pending state is dropped by anything else in between.
+	n = count()
+	h.mgr.observe(ctx, st.ID, timeout)
+	h.mgr.observe(ctx, st.ID, Probe{State: contracts.PeerNoSharedNetwork})
+	h.mgr.observe(ctx, st.ID, timeout)
+	if count() != n {
+		t.Fatalf("timeouts that weren't in a row counted: %+v", h.reachabilityEvents(t))
+	}
+}
+
+// A device whose mads stopped refuses the connection: the probe says so,
+// and only then. The test's stopped peer refuses on loopback.
+func TestProbeOfAStoppedDeviceIsRefused(t *testing.T) {
+	h := newHarness(t)
+	p := newFakePeer(t, "pop-os")
+	row := *p.row("pop-os")
+	ctx := context.Background()
+	if got := h.mgr.ProbePeer(ctx, row); got.State != contracts.PeerConnected || got.Refused {
+		t.Fatalf("healthy: %+v", got)
+	}
+	p.Close()
+	if got := h.mgr.ProbePeer(ctx, row); got.State != contracts.PeerUnreachable || !got.Refused || !got.certain() {
+		t.Fatalf("stopped: %+v", got)
+	}
+}
+
+func TestRefusedNeedsEveryPathRefused(t *testing.T) {
+	refusedErr := &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+	resetErr := &net.OpError{Op: "read", Err: os.NewSyscallError("read", syscall.ECONNRESET)}
+	timeoutErr := context.DeadlineExceeded
+	race := func(as ...meshnet.Attempt) error {
+		return &meshnet.RaceError{Err: meshnet.ErrNoneAnswered, Attempts: as}
+	}
+	tried := func(err error) meshnet.Attempt { return meshnet.Attempt{Started: true, Err: err} }
+	for _, c := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"refused", refusedErr, true},
+		{"reset", resetErr, true},
+		{"timeout", timeoutErr, false},
+		{"every path refused or reset", race(tried(refusedErr), tried(resetErr), meshnet.Attempt{}), true},
+		{"one path timed out", race(tried(refusedErr), tried(timeoutErr)), false},
+		{"one path still trying", race(tried(refusedErr), tried(nil)), false},
+		{"nothing tried", race(meshnet.Attempt{}), false},
+		{"no error", nil, false},
+	} {
+		if got := refused(c.err); got != c.want {
+			t.Errorf("%s: refused = %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 

@@ -45,9 +45,6 @@ type Options struct {
 	SelfName string
 	// ProbeInterval is how often each peer's /mesh/hello is called.
 	ProbeInterval time.Duration
-	// Debounce is how long a new reachability must hold before it's
-	// logged (D3), so a flapping relayed link doesn't flood the log.
-	Debounce time.Duration
 	// IndexInterval is how often a connected peer's session list is
 	// re-read to keep the session index current.
 	IndexInterval time.Duration
@@ -182,11 +179,10 @@ type Manager struct {
 type peerState struct {
 	peer contracts.Peer
 
-	// settled is the logged reachability; pending is a different observed
-	// state waiting out the debounce.
-	settled      contracts.PeerReachability
-	pending      contracts.PeerReachability
-	pendingSince time.Time
+	// settled is the logged reachability; pending is a different state
+	// seen once, which counts if the next check sees it again.
+	settled contracts.PeerReachability
+	pending contracts.PeerReachability
 
 	reason    string
 	rtt       time.Duration
@@ -206,9 +202,6 @@ type peerState struct {
 func NewManager(data *dataclient.Client, opts Options) *Manager {
 	if opts.ProbeInterval == 0 {
 		opts.ProbeInterval = 5 * time.Second
-	}
-	if opts.Debounce == 0 {
-		opts.Debounce = 10 * time.Second
 	}
 	if opts.IndexInterval == 0 {
 		opts.IndexInterval = 15 * time.Second
@@ -581,6 +574,24 @@ type Probe struct {
 	// PinMismatch: a different key answered (on the path in use, or at
 	// every address tried).
 	PinMismatch bool
+	// Refused: every path tried refused or reset the connection, so
+	// nothing listens there: mads isn't running on the device.
+	Refused bool
+}
+
+// certain reports whether a probe's answer can't be a blip, so it counts
+// at once (docs/MESH-MODE-DESIGN.md, "Reachability"): the device's own
+// signed answer, this device's own configuration, or mads not running
+// there. Anything else (a timeout above all: a sleeping laptop and a lossy
+// network look the same) counts when the next check sees it too.
+func (p Probe) certain() bool {
+	switch p.State {
+	case contracts.PeerConnected, contracts.PeerDenied, contracts.PeerVersionMismatch, contracts.PeerUnpaired:
+		return true
+	case contracts.PeerUnreachable:
+		return p.Refused
+	}
+	return false
 }
 
 // ProbePeer calls p's /mesh/hello over its pinned connection and
@@ -607,7 +618,7 @@ func (m *Manager) probeOnce(ctx context.Context, p contracts.Peer) (Probe, bool)
 	c, raced, err := m.connFresh(ctx, p)
 	if err != nil {
 		state, reason := dialFailure(p, err)
-		return Probe{State: state, Reason: reason, PinMismatch: isPinMismatch(err)}, true
+		return Probe{State: state, Reason: reason, PinMismatch: isPinMismatch(err), Refused: refused(err)}, true
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
@@ -619,7 +630,7 @@ func (m *Manager) probeOnce(ctx context.Context, p contracts.Peer) (Probe, bool)
 	resp, err := c.client.Do(req)
 	if err != nil {
 		state, reason := dialFailure(p, err)
-		return Probe{State: state, Reason: reason, PinMismatch: isPinMismatch(err)}, raced
+		return Probe{State: state, Reason: reason, PinMismatch: isPinMismatch(err), Refused: refused(err)}, raced
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -726,22 +737,13 @@ func (m *Manager) observe(ctx context.Context, peerID string, p Probe) {
 	switch {
 	case p.State == st.settled:
 		st.pending = ""
-	case st.settled == contracts.PeerUnknown && (p.State == contracts.PeerConnected || p.State == contracts.PeerUnpaired):
-		// The first successful connect is logged at once: it's the
-		// "it works" line, and there is nothing to debounce against. Nor
-		// is there for unpaired, which is this node's own configuration,
-		// not a flaky link.
+	case p.certain() || st.pending == p.State:
 		change = st.settle(p)
-	case st.pending != p.State:
-		st.pending, st.pendingSince = p.State, now
-		if m.opts.Debounce <= 0 {
-			change = st.settle(p)
-		}
-	case now.Sub(st.pendingSince) >= m.opts.Debounce:
-		change = st.settle(p)
+	default:
+		st.pending = p.State
 	}
-	// Any settled change to connected, the first or back after an outage
-	// (debounced), says which path it's on.
+	// Any settled change to connected, the first or back after an outage,
+	// says which path it's on.
 	firstConnect := change != nil && change.To == contracts.PeerConnected
 	if firstConnect {
 		if path, _ := m.pathStatus(st.peer); path != nil {
