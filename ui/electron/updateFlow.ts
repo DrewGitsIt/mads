@@ -1,7 +1,8 @@
 import { constants as fsc, promises as fsp } from "node:fs";
 import { dirname, join } from "node:path";
-import { sameVersion, type AppIdentity, type InstallFailure, type InstallOutcome, type StagedApp } from "./appUpdate";
+import { normalizeVersion, sameVersion, type AppIdentity, type InstallFailure, type InstallOutcome, type StagedApp } from "./appUpdate";
 import { readyFileBody } from "./relaunchWatch";
+import { decideFailureNotice, parseUpdateFailure } from "./relaunchWatchPlatforms";
 
 /**
  * The shell's half of the one-click update (docs/RELEASES-DESIGN.md decisions
@@ -29,6 +30,25 @@ export function shellReadyPath(home: string): string {
 /** Where the watchdog says what it did. */
 export function relaunchLogPath(home: string): string {
   return join(home, "logs", "relaunch.log");
+}
+
+/** run/app-update-failed.json: the watchdog's note that an updated app did not come up (relaunchWatchPlatforms.ts). */
+export function updateFailurePath(home: string): string {
+  return join(home, "run", "app-update-failed.json");
+}
+
+/**
+ * At start: reads the watchdog's failure marker, clears it, and returns the
+ * message to tell the person when it names another version than this one (the
+ * update didn't come up and this older app is what runs). Best effort.
+ */
+export async function takeUpdateFailureNotice(home: string, runningVersion: string): Promise<string | null> {
+  const path = updateFailurePath(home);
+  const text = await fsp.readFile(path, "utf8").catch(() => "");
+  const notice = decideFailureNotice(parseUpdateFailure(text), runningVersion, normalizeVersion);
+  if (!notice) return null;
+  await fsp.rm(path, { force: true }).catch(() => {});
+  return notice.action === "tell" ? notice.message : null;
 }
 
 /** Writes the ready file (temp + rename), best effort: a failure only means the watchdog restores the old app. */

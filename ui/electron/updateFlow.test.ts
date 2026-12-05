@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -11,7 +11,9 @@ import {
   stagedInstalled,
   shellReadyPath,
   switchKey,
+  takeUpdateFailureNotice,
   UpdateCoordinator,
+  updateFailurePath,
   writeShellReady,
   type CoordinatorDeps,
   type DiskProbes,
@@ -283,6 +285,35 @@ describe("the ready file", () => {
       expect(JSON.parse(readFileSync(shellReadyPath(home), "utf8"))).toEqual({ version: "0.2.0", pid: 99, at: "2026-12-05T10:00:00.000Z" });
       expect(statSync(shellReadyPath(home)).mode & 0o077).toBe(0);
       expect(relaunchLogPath(home)).toBe(join(home, "logs", "relaunch.log"));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the update-failed marker", () => {
+  const write = (home: string, version: string) => {
+    mkdirSync(join(home, "run"), { recursive: true });
+    writeFileSync(updateFailurePath(home), JSON.stringify({ version }));
+  };
+  it("is told once by the older app that runs instead, then cleared", async () => {
+    const home = mkdtempSync(join(tmpdir(), "failed-"));
+    try {
+      write(home, "0.2.0");
+      const msg = await takeUpdateFailureNotice(home, "0.1.0");
+      expect(msg).toContain("mads 0.2.0 didn't start");
+      expect(existsSync(updateFailurePath(home))).toBe(false);
+      expect(await takeUpdateFailureNotice(home, "0.1.0")).toBeNull();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+  it("is cleared silently when the version it names is the one running", async () => {
+    const home = mkdtempSync(join(tmpdir(), "failed-"));
+    try {
+      write(home, "v0.2.0");
+      expect(await takeUpdateFailureNotice(home, "0.2.0")).toBeNull();
+      expect(existsSync(updateFailurePath(home))).toBe(false);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

@@ -41,7 +41,7 @@ name=$(dpkg-deb -f "$d/mads.deb" Package 2>/dev/null) || die "the file is not a 
 chmod 755 "$d"
 chmod 644 "$d/mads.deb"
 if command -v apt-get >/dev/null 2>&1; then
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$d/mads.deb"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades --no-install-recommends "$d/mads.deb"
 else
     dpkg -i "$d/mads.deb"
 fi

@@ -5,8 +5,8 @@ import { cleanChildEnv } from "./services";
 /**
  * The relaunch that ends an app update, with a watchdog (docs/RELEASES-DESIGN.md
  * "As built (one-click mechanism)"). Linux AppImage only: the previous file is
- * the one installAppImage kept as `<app>.previous`. What a deb or a mac bundle
- * would need is in the design doc; neither is built.
+ * the one installAppImage kept as `<app>.previous`. A deb and a mac bundle
+ * are in relaunchWatchPlatforms.ts.
  */
 
 export interface WatchSpec {

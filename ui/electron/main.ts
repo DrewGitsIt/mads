@@ -28,10 +28,12 @@ import {
   defaultMacDeps,
   detectApp,
   debHelperTrusted,
+  DEB_HELPER_PATH,
   dpkgVersion,
   installStagedApp,
   listStagedApps,
   normalizeVersion,
+  pickPreviousDeb,
   pickStaged,
   runProcess,
   sha256File,
@@ -39,6 +41,7 @@ import {
 } from "./appUpdate";
 import { planRelaunch, startRelaunch, type RelaunchPlan } from "./relaunch";
 import { planWatchedRelaunch } from "./relaunchWatch";
+import { planWatchedDebRelaunch, planWatchedMacRelaunch } from "./relaunchWatchPlatforms";
 import {
   appWritable,
   parseUpState,
@@ -47,7 +50,9 @@ import {
   relaunchLogPath,
   shellReadyPath,
   stagedInstalled,
+  takeUpdateFailureNotice,
   UpdateCoordinator,
+  updateFailurePath,
   writeShellReady,
 } from "./updateFlow";
 import { bootstrapServices, errorPageHtml, madsHome, RESTART_HREF, startingPageHtml, stopUp, stoppedPageHtml } from "./services";
@@ -497,8 +502,9 @@ const READY_WATCH_SECS = 30;
 /**
  * The relaunch that ends an update: for an AppImage, the helper stays alive as
  * a watchdog and restores `<app>.previous` if the new app never reports ready
- * (relaunchWatch.ts); a deb or a mac bundle relaunches as before, with no
- * restore (what they'd need is in the design doc).
+ * (relaunchWatch.ts). A mac bundle's helper moves `<bundle>.previous` back; a
+ * deb's reinstalls the previous .deb when one is staged, else says what
+ * happened (relaunchWatchPlatforms.ts).
  */
 async function relaunchAfterUpdate(stagedVersion: string): Promise<void> {
   const common = {
@@ -522,6 +528,28 @@ async function relaunchAfterUpdate(stagedVersion: string): Promise<void> {
         timeoutSecs: READY_WATCH_SECS,
       },
     });
+  }
+  const watched = {
+    readyFile: shellReadyPath(madsHome()),
+    expectVersion: normalizeVersion(stagedVersion),
+    logFile: relaunchLogPath(madsHome()),
+    timeoutSecs: READY_WATCH_SECS,
+    markerFile: updateFailurePath(madsHome()),
+  };
+  if (appIdentity.kind === "deb") {
+    // The previous package, when the running version's .deb is still staged: the
+    // watchdog reinstalls it through the root helper (asking again) if the new
+    // app doesn't come up.
+    const prev = pickPreviousDeb(await listStagedApps(madsHome()), appIdentity.version);
+    plan = planWatchedDebRelaunch({
+      ...common,
+      ...watched,
+      execPath: process.execPath,
+      previous: prev && { path: prev.path, sha256: prev.sha256, version: prev.version },
+      helperPath: debHelperTrusted() ? DEB_HELPER_PATH : "",
+    });
+  } else if (appIdentity.kind === "mac" && appIdentity.path) {
+    plan = planWatchedMacRelaunch({ ...common, ...watched, bundle: appIdentity.path });
   }
   plan ??= planRelaunch({ ...common, execPath: process.execPath });
   if (plan) pendingRelaunch = plan;
@@ -560,6 +588,14 @@ function reportReady(wc: WebContents): void {
   if (readyWritten || appIdentity.kind === "none" || onServicesPage(wc)) return;
   readyWritten = true;
   void writeShellReady(madsHome(), app.getVersion(), process.pid);
+  // An update whose app didn't come up (the watchdog's marker): this older app
+  // is running instead; say so once.
+  void takeUpdateFailureNotice(madsHome(), app.getVersion()).then((message) => {
+    if (!message) return;
+    const win = BrowserWindow.fromWebContents(wc);
+    const options: Electron.MessageBoxOptions = { type: "warning", message: "The app update didn't start", detail: message, buttons: ["OK"] };
+    void (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
+  });
 }
 
 // Where the bundled services are: the app's resources. MADS_SERVICES_DIR points

@@ -21,6 +21,7 @@ import {
   listStagedApps,
   MAC_SWAP_SCRIPT,
   normalizeVersion,
+  pickPreviousDeb,
   pickStaged,
   planMacSwap,
   sameVersion,
@@ -94,6 +95,14 @@ describe("staged packages", () => {
     writeFileSync(join(evil.dir, "app.json"), JSON.stringify({ ...evil, name: "../escape", dir: undefined, path: undefined }));
     expect((await listStagedApps(home)).map((s) => s.version)).toEqual([ok.version]);
     expect(await listStagedApps(join(home, "none"))).toEqual([]);
+  });
+  it("finds the running version's own .deb for a watchdog reinstall, and nothing else", () => {
+    const mk = (version: string, kind: string): StagedApp => ({ version, kind, name: "n", sha256: "", size: 0, dir: "", path: "" });
+    const all = [mk("v0.1.0", "appimage"), mk("v0.1.0", "deb"), mk("v0.2.0", "deb")];
+    expect(pickPreviousDeb(all, "0.1.0")?.kind).toBe("deb");
+    expect(pickPreviousDeb(all, "0.1.0")?.version).toBe("v0.1.0");
+    expect(pickPreviousDeb(all, "0.3.0")).toBeNull();
+    expect(pickPreviousDeb([], "0.1.0")).toBeNull();
   });
   it("picks the newest package of this kind that is newer than the running app", () => {
     const mk = (version: string, kind: string): StagedApp => ({ version, kind, name: "n", sha256: "", size: 0, dir: "", path: "" });
@@ -268,7 +277,7 @@ describe("deb", () => {
     it("installs a hash-checked package named mads", () => {
       const t = setup("mads");
       runHelper(t, [t.pkg, sha("deb")]);
-      expect(readFileSync(t.log, "utf8")).toMatch(/^install -y --no-install-recommends \/.*\/mads\.deb$/m);
+      expect(readFileSync(t.log, "utf8")).toMatch(/^install -y --allow-downgrades --no-install-recommends \/.*\/mads\.deb$/m);
     });
 
     it("refuses a package that is not mads, a wrong hash and bad arguments before apt runs", () => {

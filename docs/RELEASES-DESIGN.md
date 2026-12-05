@@ -453,14 +453,54 @@ The existing About card and banner keep working, with "Restart now" gone.
   version; the old app never downgrades them. Tested with the helper script
   run for real against stand-in apps (ready, hung, crashed at once, stale file,
   wrong version, no `.previous`, plain `sh`).
-  - **Mac and deb would need:** a mac relaunch is `app.relaunch()` with no
-    helper, so it needs one (a detached shell outside the bundle, waiting for the
-    pid) and a restore from `<name>.previous`, a `ditto` of the kept bundle,
-    through the admin dialog if the bundle isn't writable. A deb has no kept
-    previous at all (`apt` replaced it), so a restore would mean keeping the old
-    `.deb` and a root helper to reinstall it: that is a prompt in a failure path,
-    so for a deb the answer is probably to say what happened and offer the
-    release page.
+  - **Deb and macOS (gap 2, built; `ui/electron/relaunchWatchPlatforms.ts`).**
+    The same helper idea, with the recovery each kind can safely do. Both write
+    `run/app-update-failed.json {version, at, reason}` when the new app does not
+    report ready in 30 s, and remove it when it does. The next app to start
+    reads it (`takeUpdateFailureNotice`): a marker naming the running version is
+    cleared silently; one naming another version means this older app runs
+    because the update didn't come up, and a dialog says so once.
+    - **macOS.** The relaunch was `app.relaunch()` with no helper; it is now a
+      detached shell that waits for the pid, starts the bundle with `open -n
+      <bundle> --args <flags>` and watches the ready file (`open` returns at
+      once, so there is no "exited early" signal, only the 30 s). On failure it
+      kills what runs from `<bundle>/Contents/`, moves `<bundle>.previous` (kept
+      by `planMacSwap`) back over the bundle (`mv`, and through the admin dialog
+      with `osascript` if that fails: the install itself needed the same dialog,
+      and a remote update never installs into a bundle the user can't write),
+      and starts the old app. No `.previous`, or no way to move it: logged, a
+      notification, marker left.
+    - **deb: decided, recovery is "reinstall the previous .deb if we have one,
+      else say so".** `apt` replaced the files, so there is nothing to rename
+      back, and the previous package is not kept by apt or dpkg. The app can
+      keep it for free in one case: the running version's own package is still
+      under `staged/app/<version>/` when that version was itself installed by an
+      earlier update (`pickPreviousDeb`; exactly the running version, never
+      another). The helper then runs `pkexec /usr/lib/mads/install-update
+      <prev.deb> <sha256>` (it asks for permission again, which is acceptable in
+      a failure path because a deb is only ever installed with the person at the
+      machine), checks `dpkg-query` says the previous version, and starts the
+      old app. The root helper now passes `--allow-downgrades` for this (it still
+      refuses anything but a hash-checked package named `mads`; the app never
+      stages an older one). Without a kept package (a first install from a
+      download), or if the reinstall is dismissed or fails: it logs to
+      `logs/relaunch.log`, sends a `notify-send` notification, leaves the marker,
+      and does not start anything (the new install stays: the services run the
+      new version anyway).
+    - **Tested** (`relaunchWatchPlatforms.test.ts`) with the real helper scripts
+      run in a shell against stand-ins for the apps, `open`, `pkexec`,
+      `dpkg-query`, `osascript` and `notify-send`: ready; never ready (killed,
+      restored or reinstalled, old app started with the same flags); no previous;
+      reinstall dismissed; a folder the user can't write (the admin fallback);
+      the marker's decisions. **Not verified, needs a Mac:** `open -n` with
+      `--args`, the pkill pattern against a real bundle's helpers, `osascript`'s
+      admin dialog and quoting, a Gatekeeper/quarantine surprise on the restored
+      bundle (it is the one moved aside, not downloaded, so it should keep its
+      signature), `mv` over a bundle across volumes. **Needs a real .deb
+      install:** `pkexec` with the polkit action, `apt-get install
+      --allow-downgrades` of a lower local version, `notify-send` from a root-less
+      detached helper, and `execPath` under /opt/mads relaunching after the
+      package replaced it.
 - **Remote updates (decisions 25 and 26).** The five milestones are still
   written once each. `requested` for a paired device is the Router's runner's,
   for a local one the apply's; `staged` the download's; `waiting` and
@@ -506,8 +546,9 @@ on the live desktop), a deb, a Mac.
 
 Not done:
 - (the React UI landed: see "As built (one-click UI)" below);
-- the startup safety net (option B's mechanism), the watchdog for deb and mac,
-  clearing a consumed `<app>.previous`;
+- the startup safety net (option B's mechanism), clearing a consumed
+  `<app>.previous`; the AppImage's watchdog doesn't write the failure marker
+  (its restore starts the old app at once and the log says why);
 
 ### As built (one-click UI, 2026-12-05)
 

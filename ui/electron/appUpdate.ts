@@ -136,6 +136,16 @@ export function pickStaged(staged: StagedApp[], kind: AppKind, currentVersion: s
   return best;
 }
 
+/**
+ * The .deb of the version that is running now, if it is still staged (it is
+ * when that version was itself installed by an earlier update): what a failed
+ * update's watchdog reinstalls. null for a first install from a download, or
+ * when it was cleaned up. Exactly this version, never another.
+ */
+export function pickPreviousDeb(staged: StagedApp[], currentVersion: string): StagedApp | null {
+  return staged.find((s) => s.kind === "deb" && sameVersion(s.version, currentVersion)) ?? null;
+}
+
 export function sha256File(path: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const h = createHash("sha256");
