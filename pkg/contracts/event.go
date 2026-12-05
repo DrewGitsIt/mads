@@ -637,6 +637,24 @@ const (
 	// SynthesisProposalDismissed fires when a proposal is dismissed without
 	// applying any change. Payload: {"proposal_id": string}.
 	SynthesisProposalDismissed EventType = "synthesis.proposal_dismissed"
+
+	// HarnessChanged fires when the copy of an agent harness mads runs on
+	// this device changes: installed, removed, updated in place (a
+	// self-updater, a package manager), or switched to another copy (a
+	// pin, a PATH change). System-level: no SessionID. Payload:
+	// HarnessChangedPayload (harness.go; docs/HARNESS-DETECTION-DESIGN.md,
+	// version tracking).
+	HarnessChanged EventType = "harness.changed"
+
+	// HarnessUpdateRequested, HarnessUpdateDone and HarnessUpdateFailed are
+	// a remote harness update's milestones on this host's log, appended
+	// under the requesting device's actor (Router hostaction runner,
+	// docs/RELEASES-DESIGN.md decisions 25-26). HarnessPinChanged is a
+	// remote pin change. Payload: HarnessActionPayload (harness.go).
+	HarnessUpdateRequested EventType = "harness.update_requested"
+	HarnessUpdateDone      EventType = "harness.update_done"
+	HarnessUpdateFailed    EventType = "harness.update_failed"
+	HarnessPinChanged      EventType = "harness.pin_changed"
 )
 
 // EventTypes is the full registry, for validation and enumeration.
@@ -681,6 +699,7 @@ var EventTypes = []EventType{
 	TemplateCreated, TemplateUpdated, TemplateDeleted,
 	ProfileCreated, ProfileUpdated, ProfileDeleted, ConfigUpdated,
 	AttachmentAdded, AccountAuthChanged,
+	HarnessChanged, HarnessUpdateRequested, HarnessUpdateDone, HarnessUpdateFailed, HarnessPinChanged,
 	MergeAttempted, MergeConflicted, MergeCompleted, MergeRefused, MergeAutoResolved, LandRetried, LandAutofixed,
 	WorktreeEnsured, RepoChanged, SessionGitStateUpdated,
 	UsageRecorded, CapabilityInvoked,

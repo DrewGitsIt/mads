@@ -112,7 +112,7 @@ func (p *Provider) Complete(ctx context.Context, req provider.CompleteRequest) (
 		"--tools", "",
 	}
 
-	cmd := exec.CommandContext(ctx, p.cfg.Bin, args...)
+	cmd := exec.CommandContext(ctx, p.bin(), args...)
 	cmd.Dir = scratch
 	cmd.Env = p.env(nil)
 	var stdout, stderr bytes.Buffer

@@ -28,8 +28,9 @@ export interface UseUpdateCheck {
 /**
  * Settings → About's update flow (docs/RELEASES-DESIGN.md decisions 15-16).
  *
- * POST /update/check reaches the release manifest, so it runs only when the
- * section opens (once) and on the button — never on a timer. GET
+ * POST /update/check reaches the release manifest, so this view runs it only
+ * when the section opens (once) and on the button; the Update Service's own
+ * daily check is not driven from here. GET
  * /update/status is local; it is read on open, after each action, and every
  * 2s only while a download or a switch is in progress. A poll that fails
  * while a switch is under way means the Router is restarting: that is shown

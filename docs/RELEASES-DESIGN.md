@@ -116,11 +116,34 @@ version to send as `clientInfo` (see R1).
       (`release`) that waits for Drew's approval, so pushing a tag alone
       can't produce a signed release. The private key is a secret of that
       environment only.
-15. **Update checks: when Settings opens, and on the button (R4,
-    2026-12-02).** Spec §14.3's "user-initiated only" now includes opening
-    Settings, as the harness workstream's agent update check already does.
-    Nothing checks on a timer; a daily background check could be an opt-in
-    setting later. Downloading and switching start only from a click.
+15. **Update checks: at start and about daily, on by default (revised
+    2026-12-04; first version: Settings open and the button only).**
+    - **When:** the Update Service checks the manifest when it starts and
+      then about every 24 hours, with ±2 hours of jitter so devices don't
+      call in together. Settings → About's "Check for updates
+      automatically" (`update_auto_check`; absent means on, read live at
+      each check) turns it off. Opening Settings and the *Check for updates*
+      button also check.
+    - **Which manifest:** the automatic check is the same check a click
+      makes. It uses whatever manifest URL is in force: the stored URL with
+      the `developer` flag on, otherwise the stable default. So behaviour is
+      identical with or without the flag; only the releases checked against
+      differ.
+    - **What a check does:** it records the newest known release, which
+      keeps the paired-device badges current. A dev build checks too, so it
+      can offer its peers the newest release, but never offers itself an
+      update. A check only reads the manifest; downloading and switching
+      start only from a click.
+    - **How the UI shows it:** it re-reads the local `/update/status` when
+      its window regains focus (no network call), and shows an available
+      update as:
+      - an info-blue dot on Settings;
+      - a one-time-per-version toast (*Update*, *What's new*, *Later*);
+      - expanded release notes in About;
+      - a *What's new* action after updating.
+
+      Other devices being behind never lights the dot; that stays in Paired
+      devices. Built in `da19e998` and `c7bdf9b3`.
 16. **Idle means no agent mid-turn and no pipeline task running.** Open
     sessions don't count: they resume after a restart. Until idle, the UI
     shows "mads vX ready, restarts when idle (N working)" with *Restart
@@ -957,6 +980,118 @@ Both ran isolated, like the rc.4 test.
     - There is no single-instance guard: a second AppImage launch runs
       beside the first.
 
+#### On Drew's devices (2026-12-03 to 12-04)
+
+The workstation ran an rc.2 AppImage shell with rc.3 services. The laptop
+is a MacBook on a dev checkout with an admin grant on the workstation.
+
+- **rc.3 to rc.8, local, through the workstation's API.** rc.3's installer
+  copies only the six programs it knew, so rc.8 arrived without
+  `bin/update`, and rc.8's `mads up` would have refused it. It was
+  reinstalled from the verified tarball with rc.8's own installer. Since
+  `d2d0c51c`, `mads up` starts such an install without updates.
+- **rc.8 to rc.9, remote, from the laptop.**
+  - The laptop showed no Update button at first: a dev build never ran the
+    check, so it never knew the newest release.
+  - Drew's model, now built (`f7dc003d`): compare every device with the
+    latest release, checked when Settings opens. A dev build fetches and
+    records it, while still never updating itself (decision 7).
+  - The update then worked. The events `requested`, `staged` and
+    `switched` all name Drews-MacBook-Air.
+- **rc.9 to rc.10, remote.** It worked, with UX fixes (`5a77aaa7`,
+  `814b2f84`, `39ca8f1b`):
+  - release notes wrap;
+  - the badge fits its row and opens it;
+  - one version row: "Update vA → vB / Last checked", or "Custom build";
+  - one two-step banner.
+
+  rc.10 brought a new bug: a shell too old to report its API was read as
+  API 0, so it got an undismissable "needs a newer app". It is fixed in
+  `42fa1218`: such a shell implements API 1.
+- **rc.10 to rc.11, local at the workstation.** It worked, and the laptop
+  then had nothing to offer for it.
+
+Open:
+- The experience is still choppy with an old shell: no reload by itself,
+  and no relaunch.
+- Replacing the rc.2 AppImage on the workstation is the real fix there.
+- macOS packaging waits for R2c.
+
+#### December 4 additions
+
+- **`developer` feature flag.** It sits in Settings → Experimental. The
+  update manifest URL field shows only with the flag on, and the Update
+  Service uses a stored URL only while the flag is on. So every stable
+  device follows `releases/latest`, and devices pinned to an rc manifest
+  during testing un-pin themselves with no migration (`8a8db28f`).
+- **macOS doesn't block a release.** `manifest` runs once `build` and
+  `app-linux` pass. For each mac arch whose job succeeded, the release gets
+  its app and signed, notarized services tarball; any other arch keeps the
+  unsigned tarball and has no app. The run summary says which. The
+  repository variable `RELEASE_SKIP_MAC=true` skips macOS entirely
+  (`6254192e`).
+- **A tag releases only a commit whose CI passed.** `ci-green` waits for
+  ci.yml's run on the tagged commit, and fails, naming the jobs, unless
+  every job passed. A dry run passes it without checking (`c60da441`,
+  `0baa635b`). Before this, rc.11–rc.14 had gone out on commits with red CI.
+- **Shells from before the update bridge** (the rc.2 and rc.3 AppImages).
+  - **Discovery:** `mads up` finds the AppImage that launched it, through
+    `pkg/appdiscover`. It reads the Electron parent's `APPIMAGE` and
+    `APPDIR` and the FUSE mount named for the file, takes the version from
+    the mount's desktop file, and accepts the file only if all of these
+    agree. It records `installer: "services"` in `up.json`.
+  - **Install:** the Update Service installs the staged AppImage on a click
+    (`POST /update/app/install`, Deny over the mesh). It does the same
+    atomic swap as the shell, keeps one `.previous` and verifies the
+    sha256. The UI then says "Quit and reopen mads to finish".
+  - **Proof and limits:** proven with the published rc.2 AppImage
+    (`d18790da`). Old debs keep the download link.
+- **`make install-local` applies through a running `mads up`**
+  (`versions install --apply`, `4d7c053e`). It switches when idle, with the
+  backup, the health check and rollback. With no `mads up` running it
+  switches `current` and says to restart mads. A dirty build is installed
+  but never switched to automatically.
+- **Shell.** The app notices when `mads up` dies, and shows a "services
+  stopped" page with *Start mads again*. A dead child quits on one signal.
+  A packaged app takes a single-instance lock (`3db66240`, `b1902b50`).
+- **No switch without `mads up`.** A device whose services a source
+  checkout's `scripts/app.sh` started has nothing to carry out a switch.
+  Its request used to be written and never acted on, so the Spark sat at
+  "v0.1.0-rc.16 is ready" while it still ran rc.14-7. Now a remote request
+  to such a host is refused before anything downloads (`not_supervised`,
+  409, after the dev-build refusal). Locally, a staged release offers no
+  Restart buttons, and both places say to open the installed app.
+
+#### As built (R2c, 2026-12-04)
+
+- **Packaging.** `scripts/build-app-mac.sh` builds per arch on native
+  runners (`macos-latest` arm64, `macos-15-intel` amd64):
+  - the dmg is for first install;
+  - the zip is what updates use;
+  - entitlements are `allow-jit` only.
+
+  The Go programs are signed once, with the hardened runtime and a
+  timestamp, before the tarball is repacked. The app carries those exact
+  bytes (`signIgnore` on `services/`).
+- **Signing and notarization.** A certificate from the release environment
+  goes into a throwaway keychain (`scripts/mac-keychain.sh`). Notarization
+  uses the Apple ID route (`APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`,
+  `APPLE_TEAM_ID`). An individual account's API key has no issuer ID, which
+  `@electron/notarize` requires. `bin/*` is submitted first and collected
+  after the app is built, so the two Apple waits overlap.
+- **Credentials check.** `app-mac` starts with
+  `scripts/mac-credentials-check.sh`. It checks the certificate, a test
+  signature and the notary login, each by secret name, in seconds; set
+  `MADS_CREDCHECK_NOTARIZE=1` for the full test notarization.
+- **First runs (2026-12-04).** rc.12 found an Apple Development
+  certificate in place of a Developer ID one. rc.13 found the check's own
+  keychain bugs. Apple then held the new team's first submissions 20–90
+  minutes. rc.14 signed and notarized both arches. It was not published,
+  because it was tagged on a red commit.
+- **Not verified yet:** Gatekeeper on a downloaded dmg, the first launch,
+  and the mac update path (zip swap, plus the admin prompt when the app
+  can't be written).
+
 ### R5: version checks across the mesh
 
 - The viewer already probes each peer's `/mesh/hello`. Add a comparison of
@@ -1070,6 +1205,28 @@ or A wakes; B's hello then reports the new version (R5).
   Service handler. An admin device's request stages, the request file names
   it, and the event's actor is that device; a control-level device gets 403.
 - **Not verified:** a real two-device run, with a Router restart mid-request.
+
+### Note from the harness workstream (2026-12-02): harness versions on paired devices
+
+Left here because the harness session couldn't message this one directly.
+No reply is needed unless something below conflicts.
+
+- **Decision (Drew): no harness data on `/mesh/hello`.** Checking and
+  updating harness versions on a paired device is on demand, so hello stays
+  as R5 describes it.
+- **Reading already works.** A paired device reads another's harness
+  inventory through the existing peer forward:
+  `/peers/{peer}/harnesses` → the host's `GET /harnesses`. That route
+  lists every installed copy, its version, its install channel and the copy
+  mads drives (`docs/HARNESS-DETECTION-DESIGN.md`). It is classified
+  **Control** in `services/mesh/internal/authz/routes.go`, like
+  `/preflight`.
+- **Acting remotely rides R6.** Remote harness actions reuse R6's admin-level
+  host-runner pattern, not a second mechanism. They are changing which copy
+  the host runs (`PUT`/`DELETE /harnesses/{id}/pin`, **Deny** over the mesh
+  for now) and, later, triggering a harness update. The harness side will
+  propose its routes against R6 when it designs harness updates. If R6's
+  shape changes, the harness side needs to know.
 
 ## Phases
 

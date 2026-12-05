@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "../../../components/Button/Button";
+import { Switch } from "../../../components/Switch/Switch";
 import { Disclosure } from "../../../components/Disclosure/Disclosure";
 import { SettingRow } from "../SettingRow";
 import type { AppInfo } from "../../../platform/appBridge";
@@ -7,7 +8,9 @@ import { SettingsCard } from "../SettingsCard";
 import { StatusLine } from "../StatusLine";
 import type { UseConfig } from "../state/useConfig";
 import { useUpdateCheck } from "../state/useUpdateCheck";
-import { describeUpdate } from "../state/updateView";
+import { describeUpdate, showVersion } from "../state/updateView";
+import { checkedAgo, releasePageUrl, truncateNotes } from "../state/updateNotes";
+import { consumeNotesFocus, useNotesFocusRequest } from "../state/updateStore";
 import { useAppUpdate } from "../../update/useAppUpdate";
 import { APP_ACTION_LABELS, appUpdateText } from "../../update/appUpdateView";
 import input from "../settingInput.module.css";
@@ -21,7 +24,8 @@ export interface AboutSectionProps {
 
 /**
  * Version, updates, then what mads is. Opening Settings runs one update check
- * and the button runs another; nothing checks on a timer (decision 15).
+ * and the button runs another; the Update Service also checks on its own about
+ * daily unless "Check for updates automatically" is off (decision 15).
  * Fuller About content (the sessions → pipelines → synthesis loop, links,
  * where data lives) comes in a later pass.
  */
@@ -32,10 +36,29 @@ export function AboutSection({ config }: AboutSectionProps) {
   const has = (a: (typeof view.actions)[number]) => view.actions.includes(a);
   const app = useAppUpdate(status);
 
+  // The notes: an available (or downloaded) update's, expanded; after an
+  // update, the release that was just installed, folded away until asked for.
+  const notesVersion = status?.stage.phase === "staged" ? status.stage.version : result?.latest_version ?? status?.check?.latest_version;
+  const updated = status?.newest_known;
+  const justUpdated =
+    !view.notes && updated && currentVersion && showVersion(updated.version) === showVersion(currentVersion) && updated.notes
+      ? { version: updated.version, notes: updated.notes }
+      : null;
+  const notesRef = useRef<HTMLDivElement>(null);
+  const focusRequest = useNotesFocusRequest();
+  const [notesOpen, setNotesOpen] = useState(false);
+  const hasNotes = Boolean(view.notes || justUpdated);
+  useEffect(() => {
+    if (!hasNotes || !consumeNotesFocus()) return;
+    setNotesOpen(true);
+    notesRef.current?.scrollIntoView({ block: "center" });
+  }, [hasNotes, focusRequest]);
+  const checked = checkedAgo(result?.checked_at ?? status?.check?.checked_at ?? status?.newest_known?.checked_at);
+
   return (
     <div className={styles.panel}>
       <SettingsCard>
-        <SettingRow label="Version" help={currentVersion || "—"}>
+        <SettingRow label="Version" help={[currentVersion || "—", checked].filter(Boolean).join(" · ")}>
           <Button variant="secondary" size="sm" disabled={checking || restarting} onClick={update.check}>
             {checking ? "Checking…" : "Check for updates"}
           </Button>
@@ -53,10 +76,17 @@ export function AboutSection({ config }: AboutSectionProps) {
               aria-label="Download progress"
             />
           )}
-          {view.notes && (
-            <Disclosure inline summary="Release notes">
-              <p className={styles.notes}>{view.notes}</p>
-            </Disclosure>
+          {view.notes && notesVersion && (
+            <div ref={notesRef} data-testid="update-notes">
+              <ReleaseNotes notes={view.notes} version={notesVersion} manifestUrl={status?.manifest_url} />
+            </div>
+          )}
+          {justUpdated && (
+            <div ref={notesRef} data-testid="update-notes">
+              <Disclosure inline summary={`What’s new in ${showVersion(justUpdated.version)}`} defaultOpen={notesOpen}>
+                <ReleaseNotes notes={justUpdated.notes} version={justUpdated.version} manifestUrl={status?.manifest_url} />
+              </Disclosure>
+            </div>
           )}
           {view.actions.length > 0 && (
             <div className={styles.actions}>
@@ -108,7 +138,19 @@ export function AboutSection({ config }: AboutSectionProps) {
           )}
           {error && <StatusLine tone="bad">{error}</StatusLine>}
         </div>
-        <ManifestUrlRow config={config} />
+        <SettingRow
+          label="Check for updates automatically"
+          htmlFor="update-auto-check"
+          help="About once a day. A check only reads the release list; downloading and restarting still wait for you."
+        >
+          <Switch
+            id="update-auto-check"
+            checked={config.draft ? config.draft.update_auto_check !== false : true}
+            disabled={!config.draft}
+            onChange={(on) => void config.saveFields({ update_auto_check: on })}
+          />
+        </SettingRow>
+        {config.draft?.feature_flags.developer && <ManifestUrlRow config={config} />}
       </SettingsCard>
       <SettingsCard>
         <p className={styles.about}>
@@ -116,6 +158,35 @@ export function AboutSection({ config }: AboutSectionProps) {
           your workspaces.
         </p>
       </SettingsCard>
+    </div>
+  );
+}
+
+/**
+ * An update's release notes: the first lines, "+ N more" for the rest, and a
+ * link to the release page when the manifest URL says where that is.
+ */
+export function ReleaseNotes({ notes, version, manifestUrl }: { notes: string; version: string; manifestUrl?: string }) {
+  const [all, setAll] = useState(false);
+  const { shown, rest, more } = truncateNotes(notes);
+  const page = releasePageUrl(manifestUrl, version);
+  return (
+    <div className={styles.notesBlock}>
+      <p className={styles.notes} data-testid="release-notes">
+        {all ? `${shown}\n${rest}` : shown}
+      </p>
+      <div className={styles.notesLinks}>
+        {more > 0 && !all && (
+          <button type="button" className={styles.linkButton} onClick={() => setAll(true)}>
+            + {more} more
+          </button>
+        )}
+        {page && (
+          <a href={page} target="_blank" rel="noreferrer">
+            Full release notes on GitHub
+          </a>
+        )}
+      </div>
     </div>
   );
 }

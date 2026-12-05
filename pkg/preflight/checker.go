@@ -9,6 +9,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/drewkidwell/mads/pkg/harnessinv"
+	"github.com/drewkidwell/mads/pkg/shellenv"
 )
 
 // DataHealth is satisfied by *dataclient.Client. A separate interface here —
@@ -32,6 +35,14 @@ type Deps struct {
 	// defaultMadsHome()). Disk space is checked against this path, not the
 	// binary's own filesystem.
 	MadsHome string
+	// ShellEnv returns the router's latest shellenv.Apply result, reported
+	// as the shell_env row; nil, or a nil result, has no row.
+	ShellEnv func() *shellenv.Result
+	// Harnesses, when set, is the source of the provider rows: the
+	// device's harness inventory (pkg/harnessinv), whose versions are
+	// probed once per binary change and cached. Nil probes each provider
+	// binary directly on every run.
+	Harnesses func(ctx context.Context) harnessinv.Inventory
 }
 
 // New returns the real environment-health Checker (spec §14.8/14.9).
@@ -50,8 +61,24 @@ func (c *realChecker) Run(ctx context.Context) ([]Check, error) {
 		checkDataService(ctx, c.deps.Data),
 		checkMergiraf(ctx),
 	}
+	if c.deps.ShellEnv != nil {
+		if row, ok := checkShellEnv(c.deps.ShellEnv()); ok {
+			checks = append(checks, row)
+		}
+	}
+	var inv *harnessinv.Inventory
+	if c.deps.Harnesses != nil {
+		i := c.deps.Harnesses(ctx)
+		inv = &i
+	}
 	for _, name := range c.deps.Providers.Names() {
-		if bin, ok := knownProviderBinaries[name]; ok {
+		bin, ok := knownProviderBinaries[name]
+		if !ok {
+			continue
+		}
+		if inv != nil {
+			checks = append(checks, checkFromInventory(name, bin, *inv))
+		} else {
 			checks = append(checks, checkProviderBinary(ctx, name, bin))
 		}
 	}

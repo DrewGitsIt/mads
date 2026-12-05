@@ -199,15 +199,25 @@ func (w *worktrees) create(ctx context.Context, task contracts.Task) (dir, branc
 		return "", "", err
 	}
 	w.setFork(task.ID, strings.TrimSpace(head))
-	if err := githook.SetWorktreeConfig(ctx, dir, githook.Config{
-		TaskID:    task.ID,
-		SessionID: w.sessionID,
-		DataURL:   w.dataURL,
-		TokenFile: w.tokenFile,
-	}); err != nil {
+	if err := w.stampConfig(ctx, dir, task.ID); err != nil {
 		return "", "", err
 	}
 	return dir, branch, nil
+}
+
+// stampConfig writes the task context into dir's per-worktree config. Under
+// wtMu: `git config --worktree` reads every worktree's admin directory, so
+// it fails with "failed to read .git/worktrees/<id>/commondir" when another
+// task's `worktree add` is still writing its own.
+func (w *worktrees) stampConfig(ctx context.Context, dir, taskID string) error {
+	w.wtMu.Lock()
+	defer w.wtMu.Unlock()
+	return githook.SetWorktreeConfig(ctx, dir, githook.Config{
+		TaskID:    taskID,
+		SessionID: w.sessionID,
+		DataURL:   w.dataURL,
+		TokenFile: w.tokenFile,
+	})
 }
 
 // reopen is create for an Interrupted task (docs/PIPELINE-LEASES-DESIGN.md
@@ -247,12 +257,7 @@ func (w *worktrees) reopen(ctx context.Context, task contracts.Task) (dir, branc
 	if base, err := w.git(ctx, w.primary, "merge-base", "HEAD", branch); err == nil {
 		w.setFork(task.ID, strings.TrimSpace(base))
 	}
-	if err := githook.SetWorktreeConfig(ctx, dir, githook.Config{
-		TaskID:    task.ID,
-		SessionID: w.sessionID,
-		DataURL:   w.dataURL,
-		TokenFile: w.tokenFile,
-	}); err != nil {
+	if err := w.stampConfig(ctx, dir, task.ID); err != nil {
 		return "", "", err
 	}
 	return dir, branch, nil

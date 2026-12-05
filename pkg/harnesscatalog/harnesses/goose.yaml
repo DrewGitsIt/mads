@@ -1,0 +1,41 @@
+# goose. Sources: research §1-4 (download_cli.sh, installation.md); goose's
+# remote-goose-server docs for the macOS bundle; observed: the Linux
+# Desktop deb ships its CLI at /usr/lib/goose/resources/bin/goose and its
+# /usr/bin/goose is the Electron app (binlocate never runs that).
+schema: 1
+id: goose
+display_name: goose
+adapter: goose
+bin: goose
+locations:
+  - /Applications/Goose.app/Contents/Resources/bin/goose
+  - ~/Applications/Goose.app/Contents/Resources/bin/goose
+  - /usr/lib/goose/resources/bin/goose      # Linux Desktop package's bundled CLI
+  - ~/.local/bin/goose                      # download_cli.sh (GOOSE_BIN_DIR default)
+  - /opt/homebrew/bin/goose                 # brew block-goose-cli
+version:
+  args: [--version]              # " 1.57.1" (leading space)
+  parse: semverish
+config:
+  home: ${XDG_CONFIG_HOME:-~/.config}/goose
+auth:
+  - file: config.yaml
+    means: configured
+    note: provider secrets live in the OS keyring unless GOOSE_DISABLE_KEYRING is set
+channels:
+  - { match: /usr/lib/goose/, channel: goose-desktop }
+  - { match: Goose.app/, channel: goose-desktop }
+  - { match: /Cellar/block-goose-cli/, channel: homebrew }
+  - { match: /.local/bin/goose, channel: goose-installer }
+install:
+  url: https://goose-docs.ai/docs/getting-started/installation
+  command: curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash
+  hint: install goose Desktop, or the goose CLI with `goose` on PATH
+updates:
+  latest: { github: aaif-goose/goose }   # verified 2026-12-02 (block/goose redirects)
+  # Never `goose update` on a Desktop or Homebrew copy: it overwrites a
+  # binary the app or brew owns (research §4).
+  channels:
+    goose-installer: { run: [update] }
+    homebrew: { command: [brew, upgrade, block-goose-cli] }
+    goose-desktop: { manual: "Goose Desktop updates its own CLI: update the app (or its system package)." }

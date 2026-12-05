@@ -13,15 +13,18 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/drewkidwell/mads/pkg/appdiscover"
 	"github.com/drewkidwell/mads/pkg/buildinfo"
 	"github.com/drewkidwell/mads/pkg/fdhygiene"
 	"github.com/drewkidwell/mads/pkg/installdir"
 	"github.com/drewkidwell/mads/pkg/localauth"
+	"github.com/drewkidwell/mads/pkg/shellapi"
 	"github.com/drewkidwell/mads/pkg/upctl"
 )
 
@@ -328,6 +331,9 @@ func cmdUp(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if u.app == nil && u.prior != nil && u.prior.Alive() && u.prior.PID == os.Getpid() {
 		u.app = u.prior.App
 	}
+	if u.app == nil {
+		u.app = u.discoverLegacyShell()
+	}
 	for _, e := range upctl.AppEnv(u.app) {
 		k, _, _ := strings.Cut(e, "=")
 		_ = os.Unsetenv(k)
@@ -373,6 +379,27 @@ func cmdUp(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		}
 	}
 	return err
+}
+
+// discoverLegacyShell: an app shell from before the update bridge (rc.3 and
+// earlier) starts `mads up` without saying what it is. Linux AppImage shells
+// can still be found from outside (pkg/appdiscover); the Update Service then
+// installs the new app file for them (AppInfo.Installer). nil when the
+// parent isn't such a shell.
+func (u *upRun) discoverLegacyShell() *upctl.AppInfo {
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	f, err := appdiscover.Parent()
+	if err != nil {
+		return nil
+	}
+	u.logf("found the AppImage app %s (%s) that started us; it can't update itself, so the Update Service will", f.Path, f.Version)
+	return &upctl.AppInfo{
+		Kind: upctl.AppAppImage, Version: f.Version, Path: f.Path,
+		ShellAPI:  shellapi.Legacy,
+		Installer: upctl.InstallerServices,
+	}
 }
 
 // run starts or reuses the services and waits until told to stop (nil) or

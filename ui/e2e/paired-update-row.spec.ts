@@ -66,6 +66,8 @@ for (const [w, h] of [
     await openDevices(page, routerURL, w, h);
     const badge = page.locator("[data-update-available]");
     await expect(badge).toBeVisible();
+    // The badge stands in for "Different mads" on the same row.
+    await expect(page.locator("tr[data-device] [data-version-tag]")).toHaveCount(0);
     await shot(page, `2-row-${w}x${h}`);
     const nameCell = page.locator("tr[data-device] td").first();
     const [cell, tag] = await Promise.all([nameCell.boundingBox(), badge.boundingBox()]);
@@ -79,6 +81,7 @@ for (const [w, h] of [
     await stub(other, ROW(), false);
     await openDevices(other, routerURL, w, h);
     await expect(other.locator("[data-update-available]")).toHaveCount(0);
+    await expect(other.locator("tr[data-device] [data-version-tag]")).toHaveText("Different mads");
     const without = await spill(other);
     await bare.close();
     expect(withBadge).toBeLessThanOrEqual(without + 1);

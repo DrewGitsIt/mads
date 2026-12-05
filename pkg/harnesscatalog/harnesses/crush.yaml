@@ -1,0 +1,19 @@
+# Crush: detect-only (PTY-only; see DECLARATIVE-PROVIDERS-DESIGN.md).
+# Sources: research §1-4 (README:37-78, root.go:281-315, load.go:1587-1645).
+schema: 1
+id: crush
+display_name: Crush
+bin: crush
+locations:
+  - /opt/homebrew/bin/crush
+  - /usr/local/bin/crush
+  - ~/go/bin/crush
+version:
+  args: [--version]              # "crush version 0.104.0" or "v0.104.0"
+  parse: semverish
+config:
+  home: ${XDG_CONFIG_HOME:-~/.config}/crush
+channels:
+  - { match: /node_modules/@charmland/crush, channel: npm }
+  - { match: /Cellar/crush/, channel: homebrew }
+  - { match: /go/bin/, channel: go-install }

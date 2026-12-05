@@ -206,6 +206,8 @@ export function refusalText(code: string, message: string, peer: string): string
   switch (code) {
     case "dev_build":
       return `${peer} runs a development build, which isn't updated this way.`;
+    case "not_supervised":
+      return `${peer} can't switch versions: its services weren't started by mads up (a source checkout's scripts/app.sh starts them directly). Open the installed mads app on ${peer} first.`;
     case "not_offered":
       return `${peer}'s own check doesn't offer that release. Check for updates on ${peer} (Settings → About), or update this device first.`;
     case "update_in_progress":

@@ -14,7 +14,8 @@
 //
 // A request for a version other than the one this host's own verified check
 // offers is refused up front (ErrNotOffered), and a dev, dirty or unstamped
-// host refuses (ErrDevBuild). The switch is always "when idle": there is no
+// host refuses (ErrDevBuild), as does one whose services `mads up` didn't
+// start (ErrNotSupervised): nothing there would carry out the switch. The switch is always "when idle": there is no
 // remote "Restart now". Past the point of asking for the switch the action
 // is over, and cancelling it (a grant drop, an unpair) is a no-op: it is this
 // host's user's to postpone ("Later" in the banner).
@@ -82,6 +83,10 @@ var (
 	// ErrDevBuild is a request to a host that isn't a release build
 	// (decision 7).
 	ErrDevBuild = errors.New("this device runs a dev build; updates are for releases")
+	// ErrNotSupervised is a request to a host whose services `mads up`
+	// didn't start (a source checkout's scripts/app.sh, say): the switch
+	// request would be written and never acted on, so nothing is downloaded.
+	ErrNotSupervised = errors.New("this device's services weren't started by `mads up` (the mads app starts them that way), so nothing would carry out the switch")
 )
 
 // NotOfferedError is a request for a version this host's own check doesn't
@@ -431,7 +436,10 @@ type checkResult struct {
 }
 
 type statusResult struct {
-	Check *checkResult `json:"check"`
+	Check      *checkResult `json:"check"`
+	Supervisor struct {
+		Present bool `json:"present"`
+	} `json:"supervisor"`
 	Stage struct {
 		Phase   string `json:"phase"`
 		Version string `json:"version"`
@@ -508,6 +516,8 @@ func (c *client) judge(ctx context.Context, target string) error {
 	switch {
 	case chk.DevBuild:
 		return ErrDevBuild
+	case !st.Supervisor.Present:
+		return ErrNotSupervised
 	case !offers(chk, target):
 		offered := ""
 		if chk.UpdateAvailable {

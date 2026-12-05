@@ -180,6 +180,14 @@ func fhReplay(db *sql.DB, prefix string) {
 		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
 			var e entry
 			if json.Unmarshal([]byte(line), &e) == nil && (e.Dir == "in" || e.Dir == "out" || e.Ev == "insert") {
+				// A row lands at hermes's own write time (its ts, seconds),
+				// not when the capture's 25 ms poll saw it: the poll can see
+				// a turn's last row after the turn's end_turn, but hermes
+				// wrote it before, and replaying it late let a fast client
+				// read the transcript in the gap.
+				if ts, ok := e.Row["ts"].(float64); ok && e.Ev == "insert" && ts > 0 {
+					e.T = min(e.T, int64(ts*1000))
+				}
 				entries = append(entries, e)
 			}
 		}

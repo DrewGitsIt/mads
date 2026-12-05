@@ -224,8 +224,10 @@ func TestLevelsReach(t *testing.T) {
 	if len(control) <= len(chat) {
 		t.Errorf("control (%d routes) must extend chat (%d)", len(control), len(chat))
 	}
-	// Admin adds exactly the narrow device-management routes and the one
-	// update request (R6); the Router's /peers CRUD is never among them.
+	// Admin adds exactly the narrow device-management routes, the one
+	// update request (R6), and the host actions that change which agents
+	// run here (harness pin and update, docs/HARNESS-DETECTION-DESIGN.md
+	// increment 4); the Router's /peers CRUD is never among them.
 	var adminAdds []string
 	for _, p := range admin {
 		if !slices.Contains(control, p) {
@@ -234,12 +236,16 @@ func TestLevelsReach(t *testing.T) {
 	}
 	wantAdmin := []string{
 		"DELETE /devices/{fp}",
+		"DELETE /harnesses/{id}/pin",
+		"DELETE /harnesses/{id}/update",
 		"DELETE /update/remote/{id}",
 		"GET /devices",
 		"GET /update/remote/{id}",
 		"POST /devices/introduce",
+		"POST /harnesses/{id}/update",
 		"POST /update/remote",
 		"PUT /devices/{fp}/grant",
+		"PUT /harnesses/{id}/pin",
 	}
 	if strings.Join(adminAdds, "\n") != strings.Join(wantAdmin, "\n") {
 		t.Errorf("admin adds to control:\n%s\nwant:\n%s", strings.Join(adminAdds, "\n"), strings.Join(wantAdmin, "\n"))

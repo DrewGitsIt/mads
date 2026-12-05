@@ -42,7 +42,7 @@ install-local:
 	go build -ldflags "$(GO_LDFLAGS)" -o $(LOCAL_DIST)/bin/update ./services/update
 	npm --prefix ui run build
 	cp -R ui/dist $(LOCAL_DIST)/ui
-	$(LOCAL_DIST)/bin/mads versions install $(LOCAL_DIST) --switch
+	$(LOCAL_DIST)/bin/mads versions install $(LOCAL_DIST) --apply
 
 test: ui-deps
 	go test -race ./...

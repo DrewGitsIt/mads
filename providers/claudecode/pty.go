@@ -37,7 +37,7 @@ func (p *Provider) startPTY(opts provider.StartOptions) (provider.Session, error
 	args = append(args, mcpArgVals...)
 	args = append(args, p.cfg.ExtraArgs...)
 
-	cmd := exec.Command(p.cfg.Bin, args...)
+	cmd := exec.Command(p.bin(), args...)
 	cmd.Dir = opts.Cwd
 	cmd.Env = p.env(opts.Env)
 	master, err := pty.Start(cmd)
@@ -45,7 +45,7 @@ func (p *Provider) startPTY(opts provider.StartOptions) (provider.Session, error
 		if mcpConfigPath != "" {
 			_ = os.Remove(mcpConfigPath)
 		}
-		return nil, fmt.Errorf("start %s on a pty: %w", p.cfg.Bin, err)
+		return nil, fmt.Errorf("start %s on a pty: %w", p.bin(), err)
 	}
 	// The ref is only known synchronously when resuming: claude does not
 	// print session ids on the terminal transport, and a fresh PTY session

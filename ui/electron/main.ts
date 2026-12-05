@@ -34,7 +34,9 @@ import {
   type InstallOutcome,
 } from "./appUpdate";
 import { planRelaunch, startRelaunch, type RelaunchPlan } from "./relaunch";
-import { bootstrapServices, errorPageHtml, madsHome, stopUp, type UpHandle } from "./services";
+import { bootstrapServices, errorPageHtml, madsHome, RESTART_HREF, startingPageHtml, stopUp, stoppedPageHtml } from "./services";
+import { wantsSingleInstanceLock } from "./singleInstance";
+import { UpSupervisor } from "./upSupervisor";
 
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
 // Same env var the renderer's own RouterClient reads (see ui/src/router/client.ts)
@@ -56,6 +58,20 @@ const ICON_PNG = join(__dirname, "..", "assets", "icon", "mads.png");
 // never the user's real one).
 app.setPath("userData", process.env.MADS_USER_DATA_DIR || join(app.getPath("appData"), "mads-ui"));
 app.setName("mads");
+
+// One app per data directory (singleInstance.ts says which runs lock). A second
+// launch hands over to the first, which comes forward; this one exits before it
+// starts any services. A Relaunch (relaunch.ts) starts the new app only after
+// the old pid is gone, so its lock is free by then.
+const holdsLock = !wantsSingleInstanceLock({ packaged: app.isPackaged, userDataOverride: process.env.MADS_USER_DATA_DIR }) || app.requestSingleInstanceLock();
+if (!holdsLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    console.log("mads: another launch asked for this window; bringing it forward");
+    focusExistingWindow();
+  });
+}
 
 // Trimmed replacement for Electron's stock File/Edit/View/Window/Help menu,
 // which is out of theme and mostly dead weight for this app. We still need a
@@ -332,7 +348,18 @@ function registerShellBroker(): void {
 // which stops them when this process closes its stdin. A dev run (not
 // packaged) expects the services to be up already, as before;
 // MADS_APP_NO_SERVICES=1 does the same for a packaged app (tests).
-let servicesUp: UpHandle | undefined;
+// Watches the `mads up` child: if it goes away on its own the window says so
+// and offers to start it again (upSupervisor.ts).
+const supervisor = new UpSupervisor({
+  start: restartServices,
+  showStopped: (reason) => showServicesPage(stoppedPageHtml(reason, join(madsHome(), "logs"))),
+  showStarting: () => showServicesPage(startingPageHtml()),
+  showApp: () => {
+    loadToken(); // a restart may have written a new one
+    for (const win of BrowserWindow.getAllWindows()) void win.loadURL(DEV_SERVER_URL ?? ROUTER_BASE_URL);
+  },
+  log: (m) => console.error(`mads: ${m}`),
+});
 
 // What this shell is (AppImage, deb, mac bundle, or none), told to `mads up`
 // so the Update Service stages the matching package, and offered to the
@@ -419,12 +446,25 @@ function startPendingRelaunch(): void {
 }
 let servicesStopping = false;
 
+// Where the bundled services are: the app's resources. MADS_SERVICES_DIR points
+// an unpackaged run at a services tree of its own (the shell tests use a fake
+// `mads`); a packaged app ignores it.
+function servicesDir(): string | undefined {
+  if (app.isPackaged) return join(process.resourcesPath, "services");
+  return process.env.MADS_SERVICES_DIR || undefined;
+}
+
+function bootstrapNow(dir: string) {
+  return bootstrapServices(dir, process.env, (m) => console.log(`mads: ${m}`), appEnvVars(appIdentity));
+}
+
 async function startServices(): Promise<void> {
-  if (!app.isPackaged || process.env.MADS_APP_NO_SERVICES === "1") return;
+  const dir = servicesDir();
+  if (!dir || process.env.MADS_APP_NO_SERVICES === "1") return;
   try {
-    const servicesDir = join(process.resourcesPath, "services");
-    servicesUp = await bootstrapServices(servicesDir, process.env, (m) => console.log(`mads: ${m}`), appEnvVars(appIdentity));
-    ROUTER_BASE_URL = servicesUp.url;
+    const up = await bootstrapNow(dir);
+    ROUTER_BASE_URL = up.url;
+    supervisor.attach(up);
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e);
     console.error(`mads: services did not start: ${reason}`);
@@ -433,26 +473,59 @@ async function startServices(): Promise<void> {
   }
 }
 
+// The "Start mads again" button. The window's page, the Router's address and
+// the bearer filter were all set up for the first address, so a restart that
+// comes back somewhere else is refused rather than half-followed.
+async function restartServices() {
+  const up = await bootstrapNow(servicesDir()!);
+  if (up.url !== ROUTER_BASE_URL) {
+    await stopUp(up.child);
+    throw new Error(`the services came back at ${up.url}, not ${ROUTER_BASE_URL}; quit mads and open it again`);
+  }
+  return up;
+}
+
+function dataUrl(html: string): string {
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+}
+
+// The stopped / starting page goes in the app's own window(s), replacing the
+// page whose Router is gone.
+function showServicesPage(html: string): void {
+  for (const win of BrowserWindow.getAllWindows()) void win.loadURL(dataUrl(html));
+}
+
+/** Whether a window is showing the stopped page, the only place the restart button is honoured. */
+function onServicesPage(wc: WebContents): boolean {
+  return wc.getURL().startsWith("data:text/html");
+}
+
 function showStartupError(reason: string): void {
   // Plain window: no preload, no router access, nothing but the text.
   const win = new BrowserWindow({ width: 720, height: 420, backgroundColor: "#1A1713", icon: ICON_PNG, autoHideMenuBar: true });
-  const html = errorPageHtml(reason, join(madsHome(), "logs"));
-  void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  void win.loadURL(dataUrl(errorPageHtml(reason, join(madsHome(), "logs"))));
 }
 
 // After the QuitGuard flow has let the quit through: end `mads up`, which
 // stops the services it started, and wait for it briefly.
 function stopServicesOnQuit(): void {
   app.on("will-quit", (event) => {
-    if (!servicesUp || servicesStopping) {
+    supervisor.beginQuit(); // its exit from here on is ours, not news
+    // Nothing to wait for when there is no child or it is already gone (it died
+    // before this quit). Holding the quit for it anyway made the main process
+    // need a second SIGTERM: stopUp resolved at once, so app.quit() ran inside
+    // this very event, before Electron had cleared its "already quitting" flag,
+    // and was ignored.
+    if (servicesStopping || !supervisor.needsStop()) {
       startPendingRelaunch();
       return;
     }
+    const up = supervisor.handle!;
     event.preventDefault();
     servicesStopping = true;
-    void stopUp(servicesUp.child).finally(() => {
+    void stopUp(up.child).finally(() => {
       startPendingRelaunch(); // the helper waits for this process to exit, then starts the app
-      app.quit();
+      setImmediate(() => app.quit());
     });
   });
 }
@@ -495,6 +568,12 @@ function createWindow(): void {
   // the rest goes nowhere. will-redirect still lets a same-origin redirect
   // through, since the app's own first load may take one.
   win.webContents.on("will-navigate", (event, url) => {
+    // The stopped page's button (services.ts stoppedPageHtml); nothing else is let near it.
+    if (url === RESTART_HREF) {
+      event.preventDefault();
+      if (onServicesPage(win.webContents)) void supervisor.restart();
+      return;
+    }
     if (isReload(url, win.webContents.getURL(), appUrl)) return;
     event.preventDefault();
     if (classifyNavigation(url, appUrl) === "external") void shell.openExternal(url);
@@ -511,12 +590,33 @@ function createWindow(): void {
   // origin — never file://, which would send Origin: null and fail the
   // Router's localhost-only CORS policy. The bearer hook is in place before
   // this, so the very first API call carries the token.
-  void win.loadURL(appUrl);
+  // A window opened while the services are down (macOS, from the Dock) shows
+  // the page that says so, not a Router that isn't there.
+  if (supervisor.down) {
+    void win.loadURL(
+      dataUrl(supervisor.phase === "restarting" ? startingPageHtml() : stoppedPageHtml(supervisor.reason, join(madsHome(), "logs"))),
+    );
+  } else {
+    void win.loadURL(appUrl);
+  }
 }
 
 let started = false;
 
+/** Brings the running app's window forward (a second launch), reopening one on macOS if none is left. */
+function focusExistingWindow(): void {
+  const win = BrowserWindow.getAllWindows()[0];
+  if (!win) {
+    if (started) createWindow();
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
 app.whenReady().then(async () => {
+  if (!holdsLock) return;
   if (process.execPath.includes("/Electron.app/")) app.dock?.setIcon(ICON_PNG);
   stopServicesOnQuit();
   // Before anything reads ROUTER_BASE_URL. On failure the error window is

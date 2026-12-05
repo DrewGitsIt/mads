@@ -27,7 +27,8 @@ type fakeUpdate struct {
 	mu      sync.Mutex
 	offer   string // the release this host's check offers ("" none)
 	dev     bool
-	steps   int // status reads that say downloading before staged
+	bare    bool // no `mads up` (supervisor.present false)
+	steps   int  // status reads that say downloading before staged
 	stageBy map[string]any
 	applied []map[string]any
 	checks  int
@@ -49,7 +50,7 @@ func (f *fakeUpdate) handler() http.Handler {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.reads++
-		st := map[string]any{"stage": map[string]any{"phase": "idle"}}
+		st := map[string]any{"stage": map[string]any{"phase": "idle"}, "supervisor": map[string]any{"present": !f.bare}}
 		if f.haveChk {
 			c := check()
 			c["checked_at"] = f.checked
@@ -267,6 +268,16 @@ func TestRefusals(t *testing.T) {
 		var no *hostupdate.NotOfferedError
 		if _, err := e.r.Start(context.Background(), mac, "v1.1.0"); !errors.As(err, &no) {
 			t.Fatalf("start = %v, want not offered", err)
+		}
+	})
+	t.Run("a host mads up didn't start", func(t *testing.T) {
+		f := &fakeUpdate{offer: "v1.1.0", bare: true}
+		e := newEnv(t, f)
+		if _, err := e.r.Start(context.Background(), mac, "v1.1.0"); !errors.Is(err, hostupdate.ErrNotSupervised) {
+			t.Fatalf("start = %v, want the not-supervised refusal", err)
+		}
+		if !f.stagedNothing() {
+			t.Error("a host with nothing to switch it staged something")
 		}
 	})
 	t.Run("a dev host", func(t *testing.T) {

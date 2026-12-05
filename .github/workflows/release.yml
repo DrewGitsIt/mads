@@ -1,6 +1,7 @@
-# Release pipeline (docs/RELEASES-DESIGN.md, R2a and R2b): a v* tag builds
+# Release pipeline (docs/RELEASES-DESIGN.md, R2a to R2c): a v* tag builds
 # the services tarballs, packages the Linux app around each (natively, one
-# runner per arch), writes the manifest over all of them unsigned, then a job
+# runner per arch), packages and signs the macOS app and darwin tarballs the
+# same way, writes the manifest over all of them unsigned, then a job
 # in the protected `release` environment signs it, attests provenance and
 # opens a draft GitHub Release. Run by hand (workflow_dispatch) it is a dry
 # run: it signs with a throwaway key, skips the attestation and publishes
@@ -13,7 +14,50 @@ on:
   workflow_dispatch:
 
 jobs:
+  # A tag releases only a commit whose CI passed: every job of ci.yml's run on
+  # this exact commit concluded success. A release used to rely on the gate
+  # alone, and rc.11-rc.14 went out on commits with red CI (2026-12-04). It
+  # waits for a CI run still in progress (pushing a commit and its tag
+  # together is fine) and fails, naming the jobs, when CI failed or never
+  # ran. A dry run (workflow_dispatch) passes it without checking: a job
+  # that is skipped would skip everything downstream of it too.
+  ci-green:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: CI passed on ${{ github.sha }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          if [ "$GITHUB_EVENT_NAME" != push ]; then echo "dry run: CI not required"; exit 0; fi
+          for i in $(seq 1 110); do
+            run="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&per_page=1" --jq '.workflow_runs[0] // empty | "\(.id) \(.status) \(.conclusion)"')"
+            if [ -z "$run" ]; then
+              echo "no CI run for $SHA yet ($i)"
+            else
+              set -- $run
+              case "$2" in
+                completed)
+                  if [ "${3:-}" = success ]; then echo "CI run $1 passed on $SHA"; exit 0; fi
+                  echo "::error::CI run $1 on $SHA ended ${3:-?}; fix main, then tag a commit whose CI is green"
+                  gh api "repos/$REPO/actions/runs/$1/jobs" --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "  \(.name): \(.conclusion)"'
+                  exit 1 ;;
+                *) echo "CI run $1 on $SHA is $2 ($i)" ;;
+              esac
+            fi
+            sleep 30
+          done
+          echo "::error::no finished CI run for $SHA after 55 minutes"
+          exit 1
+
   build:
+    needs: [ci-green]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -76,10 +120,100 @@ jobs:
           path: ${{ runner.temp }}/app/
           if-no-files-found: error
 
+  # The macOS app, native per arch like Linux. This job also signs (and
+  # notarizes) the darwin services binaries and repacks the darwin tarballs,
+  # so the tarballs in the manifest are the signed ones.
+  #
+  # On a tag push it runs in the protected `release` environment, which is
+  # where the Apple secrets live: the approval comes before the mac build,
+  # which is the price of signing on the machine that builds. A manual run
+  # uses no environment and is handed no secret, so it is ad-hoc signed.
+  app-mac:
+    needs: build
+    # Escape hatch: set the repository variable RELEASE_SKIP_MAC to true to
+    # release without macOS at all (no approval wait, no runner).
+    if: ${{ vars.RELEASE_SKIP_MAC != 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: amd64
+          - runner: macos-latest
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    # A runner that is never acquired, or a stuck notarization, must not hang a
+    # release. Apple held a new team's submissions 20+ minutes (2026-12-04), and
+    # a job waits on it twice (bin/* and the app, overlapping), so leave room.
+    timeout-minutes: 150
+    environment: ${{ github.event_name == 'push' && 'release' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      # The signing and notarization secrets, checked one at a time and then
+      # together, before any build work: a wrong secret fails here within
+      # minutes, by name. Fix it in the release environment and use "Re-run
+      # failed jobs" (secrets are read per run). Tag pushes only.
+      - name: Check the signing and notarization secrets
+        if: github.event_name == 'push'
+        env:
+          MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: sh scripts/mac-credentials-check.sh
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: services
+      # No secret reaches an install or build step except the check above and the two below.
+      - run: npm --prefix ui ci
+      - name: Signing keychain
+        env:
+          # Only a tag push may sign; a manual run builds ad hoc even if
+          # someone adds these as repository secrets.
+          MAC_CERT_P12_BASE64: ${{ github.event_name == 'push' && secrets.MAC_CERT_P12_BASE64 || '' }}
+          MAC_CERT_PASSWORD: ${{ github.event_name == 'push' && secrets.MAC_CERT_PASSWORD || '' }}
+          APPLE_API_KEY_P8: ${{ github.event_name == 'push' && secrets.APPLE_API_KEY_P8 || '' }}
+          APPLE_API_KEY_ID: ${{ github.event_name == 'push' && secrets.APPLE_API_KEY_ID || '' }}
+        run: sh scripts/mac-keychain.sh setup
+      - name: Package the app
+        env:
+          APPLE_API_KEY_ID: ${{ github.event_name == 'push' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ github.event_name == 'push' && secrets.APPLE_API_ISSUER || '' }}
+          APPLE_ID: ${{ github.event_name == 'push' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ github.event_name == 'push' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ github.event_name == 'push' && secrets.APPLE_TEAM_ID || '' }}
+        run: |
+          set -eu
+          tarball="$(ls services/mads-services_*_darwin_${{ matrix.arch }}.tar.gz)"
+          sh scripts/build-app-mac.sh -s "$tarball" -o "$RUNNER_TEMP/app"
+      - name: Remove the signing keychain
+        if: always()
+        run: sh scripts/mac-keychain.sh teardown
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-mac-${{ matrix.arch }}
+          path: ${{ runner.temp }}/app/
+          if-no-files-found: error
+
   # The manifest is written here, after every file it lists exists. It stays
   # unsigned until sign-publish (or the dry run).
   manifest:
-    needs: [build, app-linux]
+    needs: [build, app-linux, app-mac]
+    # Linux is the release; macOS rides along when it finished. A failed or
+    # stuck mac job (Apple notarization took 20-90 minutes for a new team on
+    # 2026-12-04) must not block publishing, so this runs whatever app-mac did.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.app-linux.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -95,6 +229,35 @@ jobs:
           pattern: app-linux-*
           merge-multiple: true
           path: out
+      # An app-mac-<arch> artifact exists only if that arch's job got to its
+      # last step, so what lands in mac/ is exactly what succeeded. A pattern
+      # that matches nothing downloads nothing and is not an error.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: app-mac-*
+          merge-multiple: true
+          path: mac
+      # Per arch: where the mac job succeeded, its signed and notarized darwin
+      # tarball replaces the unsigned one from build, so the manifest hashes
+      # the signed bytes, and its app package is added. Where it did not, the
+      # unsigned darwin tarball from build stays (mads's own updater verifies
+      # the manifest signature and sha256, not Apple's, so it installs either
+      # way) and that arch has no mac app.
+      - name: Merge the mac artifacts that succeeded
+        run: |
+          set -eu
+          mkdir -p mac
+          : > "$RUNNER_TEMP/mac-status.md"
+          for arch in amd64 arm64; do
+            signed="$(ls mac/mads-services_*_darwin_${arch}.tar.gz 2>/dev/null || true)"
+            if [ -n "$signed" ]; then
+              rm -f out/mads-services_*_darwin_${arch}.tar.gz
+              cp mac/*_darwin_${arch}.* out/
+              echo "- macOS ${arch}: app and signed, notarized services tarball included" >> "$RUNNER_TEMP/mac-status.md"
+            else
+              echo "- macOS ${arch}: **no app** (mac job did not succeed); the unsigned darwin services tarball from build is included instead" >> "$RUNNER_TEMP/mac-status.md"
+            fi
+          done
       - name: Manifest over the services tarballs and app packages
         run: |
           set -eu
@@ -104,6 +267,28 @@ jobs:
           jq -r .notes out/manifest.json > "$RUNNER_TEMP/notes.md"
           go run ./tools/release manifest -dir out -version "$version" -mesh-api "$mesh_api" -notes-file "$RUNNER_TEMP/notes.md"
           cat out/SHA256SUMS
+      - name: Run summary
+        env:
+          MAC_RESULT: ${{ needs.app-mac.result }}
+          LINUX_RESULT: ${{ needs.app-linux.result }}
+        run: |
+          {
+            echo "## Release ${GITHUB_REF_NAME}"
+            echo
+            echo "- Linux (amd64, arm64): app and services tarballs included (app-linux: ${LINUX_RESULT})"
+            cat "$RUNNER_TEMP/mac-status.md"
+            echo
+            case "$MAC_RESULT" in
+              success) echo "macOS: all platforms are in this release." ;;
+              skipped) echo "macOS: **skipped** (repository variable RELEASE_SKIP_MAC is true); no mac app in this release." ;;
+              *) echo "macOS: app-mac ended **${MAC_RESULT}**. This release is incomplete for mac: re-run the failed jobs and re-publish, or ship a follow-up tag." ;;
+            esac
+            echo
+            echo "Files in the manifest:"
+            echo '```'
+            sed 's/^[0-9a-f]*  //' out/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: release-final

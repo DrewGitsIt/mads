@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType }
 import { useMeshLive } from "./router/mesh";
 import { Banner } from "./components/Banner/Banner";
 import { UpdateBanner } from "./features/update/UpdateBanner";
+import { UpdateAvailableToast } from "./features/update/UpdateAvailableToast";
 import { switchInFlight } from "./features/update/updateBannerState";
 import { useUpdateStatusSnapshot } from "./features/settings/state/updateStore";
 import { ErrorBoundary } from "./components/ErrorBoundary/ErrorBoundary";
@@ -174,13 +175,14 @@ export function App() {
     };
   }, [setActiveId]);
 
-  // A staged update (or a pending switch) puts a dot on Settings. One local
-  // status read on load, then whatever Settings learns; no network check.
+  // An available update (info dot), or a staged one or a pending switch (accent
+  // dot), puts a dot on Settings. One local status read on load and on window
+  // focus, then whatever Settings learns; no network check.
   const updateHint = useUpdateIndicator();
   // The services restarting for an update drop the event stream by design: the update banner says so, once.
   const updating = switchInFlight(useUpdateStatusSnapshot());
   const railItems = useMemo(
-    () => (updateHint ? RAIL_ITEMS.map((i) => (i.id === "settings" ? { ...i, badge: updateHint } : i)) : RAIL_ITEMS),
+    () => (updateHint ? RAIL_ITEMS.map((i) => (i.id === "settings" ? { ...i, badge: updateHint.hint, badgeTone: updateHint.tone === "available" ? ("info" as const) : undefined } : i)) : RAIL_ITEMS),
     [updateHint],
   );
 
@@ -283,6 +285,7 @@ export function App() {
             </ErrorBoundary>
             {/* A device asking to pair waits on this one's user, whichever surface shows. */}
             <PairRequestWatcher />
+            <UpdateAvailableToast />
           </ToastViewport>
         </div>
       </div>

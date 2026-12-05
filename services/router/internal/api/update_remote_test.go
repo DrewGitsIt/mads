@@ -25,6 +25,7 @@ import (
 type stubUpdateService struct {
 	mu      sync.Mutex
 	dev     bool
+	bare    bool // no `mads up`
 	applied []map[string]any
 }
 
@@ -34,7 +35,7 @@ func (s *stubUpdateService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	check := map[string]any{"latest_version": "v1.1.0", "update_available": !s.dev, "dev_build": s.dev, "checked_at": time.Now()}
 	switch r.Method + " " + r.URL.Path {
 	case "GET /update/status":
-		_ = json.NewEncoder(w).Encode(map[string]any{"check": check, "stage": map[string]any{"phase": "staged", "version": "v1.1.0"}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"check": check, "stage": map[string]any{"phase": "staged", "version": "v1.1.0"}, "supervisor": map[string]any{"present": !s.bare}})
 	case "POST /update/check":
 		_ = json.NewEncoder(w).Encode(check)
 	case "POST /update/stage":
@@ -194,6 +195,13 @@ func TestRemoteUpdateConflicts(t *testing.T) {
 	code, v = e.call(t, thinkpad, contracts.GrantAdmin, "POST", "/update/remote", map[string]string{"version": "v1.1.0"})
 	if code != http.StatusConflict || v["code"] != "dev_build" {
 		t.Errorf("a dev host = %d %v", code, v)
+	}
+	e.stub.mu.Lock()
+	e.stub.dev, e.stub.bare = false, true
+	e.stub.mu.Unlock()
+	code, v = e.call(t, thinkpad, contracts.GrantAdmin, "POST", "/update/remote", map[string]string{"version": "v1.1.0"})
+	if code != http.StatusConflict || v["code"] != "not_supervised" {
+		t.Errorf("a host mads up didn't start = %d %v", code, v)
 	}
 }
 

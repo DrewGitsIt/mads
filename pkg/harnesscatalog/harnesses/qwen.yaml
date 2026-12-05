@@ -1,0 +1,18 @@
+# Qwen Code: detect-only. Sources: research §1-4
+# (install-qwen-standalone.sh:171-182,1306-1353; storage.ts:193-200).
+schema: 1
+id: qwen
+display_name: Qwen Code
+bin: qwen
+locations:
+  - ~/.local/bin/qwen            # standalone installer
+  - /opt/homebrew/bin/qwen
+version:
+  args: [--version]
+  parse: semverish
+config:
+  home: ${QWEN_HOME:-~/.qwen}
+channels:
+  - { match: /.local/lib/qwen-code/, channel: qwen-standalone }
+  - { match: /node_modules/@qwen-code/qwen-code, channel: npm }
+  - { match: /Cellar/qwen-code/, channel: homebrew }

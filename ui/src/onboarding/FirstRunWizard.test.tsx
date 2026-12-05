@@ -1,7 +1,15 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FakeEventSource } from "../router/testFakeEventSource";
+import { resetDevicesForTests } from "../router/devices";
 import { FirstRunWizard } from "./FirstRunWizard";
 import { fixtureConfig, fixturePreflightChecks, fixtureProviders } from "../router/fixtures";
+
+// The Installed agents card reads the live paired-devices list (All devices), which follows the event stream.
+beforeEach(() => {
+  vi.stubGlobal("EventSource", FakeEventSource);
+  resetDevicesForTests();
+});
 
 function routedFetch(routes: Record<string, unknown>) {
   return vi.fn().mockImplementation((input: URL | string, init?: RequestInit) => {

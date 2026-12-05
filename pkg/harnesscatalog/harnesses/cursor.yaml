@@ -1,0 +1,16 @@
+# Cursor CLI: detect-only. Sources: research §1-4 (cursor.sh:78,110-140).
+# The installer also links ~/.local/bin/agent, a name too generic to look
+# up. Its docs now redirect to Grok Build, so the binary may change.
+schema: 1
+id: cursor
+display_name: Cursor CLI
+bin: cursor-agent
+locations:
+  - ~/.local/bin/cursor-agent
+version:
+  args: [--version]              # probably "YYYY.MM.DD-<sha>" (unverified)
+  parse: raw
+config:
+  home: ${CURSOR_CONFIG_DIR:-~/.cursor}
+channels:
+  - { match: /.local/share/cursor-agent/versions/, channel: cursor-installer }

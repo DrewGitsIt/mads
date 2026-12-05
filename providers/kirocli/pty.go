@@ -20,12 +20,12 @@ import (
 // interface.
 func (p *Provider) startPTY(opts provider.StartOptions) (provider.Session, error) {
 	args := p.ptyArgs(opts)
-	cmd := exec.Command(p.cfg.Bin, args...)
+	cmd := exec.Command(p.bin(), args...)
 	cmd.Dir = opts.Cwd
 	cmd.Env = p.env(opts.Env)
 	master, err := pty.Start(cmd)
 	if err != nil {
-		return nil, fmt.Errorf("start %s on a pty: %w", p.cfg.Bin, err)
+		return nil, fmt.Errorf("start %s on a pty: %w", p.bin(), err)
 	}
 	// kiro-cli's chat REPL does not print its session id on exit
 	// (kirodotdev/Kiro#7788) — the same limitation claude-code's PTY

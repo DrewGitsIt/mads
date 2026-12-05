@@ -11,7 +11,7 @@ describe("describeUpdateBanner: services only", () => {
     ["pending, idle", { kind: "pending", version: "0.5.0", working: 0, supervised: true }, { tone: "warn", title: "Updating mads to v0.5.0", steps: [["Services", "Restarts when idle", "warn", ["restart_now", "later"]]], dismissible: true }],
     ["pending, busy", { kind: "pending", version: "v0.5.0", working: 2, supervised: true }, { tone: "warn", title: "Updating mads to v0.5.0", steps: [["Services", "Restarts when idle (2 working)", "warn", ["restart_now", "later"]]], dismissible: true }],
     ["pending, started from a device", { kind: "pending", version: "v0.5.0", working: 1, supervised: true, by: "laptop" }, { tone: "warn", title: "Updating mads to v0.5.0", description: "Started from laptop.", steps: [["Services", "Restarts when idle (1 working)", "warn", ["restart_now", "later"]]], dismissible: true }],
-    ["pending, no mads up", { kind: "pending", version: "v0.5.0", working: 0, supervised: false }, { tone: "warn", title: "Updating mads to v0.5.0", steps: [["Services", "Restart mads to finish. Its services weren't started by mads up.", "warn", ["later"]]], dismissible: true }],
+    ["pending, no mads up", { kind: "pending", version: "v0.5.0", working: 0, supervised: false }, { tone: "warn", title: "Updating mads to v0.5.0", steps: [["Services", "Can't switch here: these services weren't started by mads up. Quit, then open the installed mads app to finish.", "warn", ["later"]]], dismissible: true }],
     ["restarting", { kind: "restarting", version: "v0.5.0" }, { tone: "info", title: "Updating mads to v0.5.0", steps: [["Services", "Restarting…", "info", []]], dismissible: false }],
     ["restarting, unknown target", { kind: "restarting", version: "" }, { tone: "info", title: "Updating mads", steps: [["Services", "Restarting…", "info", []]], dismissible: false }],
     ["switched", { kind: "switched", version: "v0.5.0" }, { tone: "ok", title: "Updated to v0.5.0", steps: [["Services", "Updated. Reloading this window…", "ok", []]], dismissible: false }],
@@ -21,6 +21,7 @@ describe("describeUpdateBanner: services only", () => {
     ["rolled back", { kind: "rolled_back", version: "v0.5.0", reason: "health check failed" }, { tone: "bad", title: "The update to v0.5.0 didn't work", steps: [["Services", "Didn't start, so mads went back to the old version: health check failed.", "bad", []]], dismissible: true }],
     ["rolled back, no reason, by", { kind: "rolled_back", version: "v0.5.0", by: "laptop" }, { tone: "bad", title: "The update to v0.5.0 didn't work", description: "Started from laptop.", steps: [["Services", "Didn't start, so mads went back to the old version.", "bad", []]], dismissible: true }],
     ["confirmed", { kind: "confirmed", version: "v0.5.0" }, { tone: "ok", title: "Updated to v0.5.0", steps: [["Services", "Updated.", "ok", []]], dismissible: false }],
+    ["confirmed with What's new", { kind: "confirmed", version: "v0.5.0", whatsNew: true }, { tone: "ok", title: "Updated to v0.5.0", steps: [["Services", "Updated.", "ok", ["whats_new"]]], dismissible: false }],
   ];
   it.each(rows)("%s", (_n, state, want) => {
     const got = describeUpdateBanner(state);
@@ -62,6 +63,11 @@ describe("describeUpdateBanner: the app is the second step", () => {
     expect(describeUpdateBanner({ kind: "none" }, { kind: "available", version: "v" })).toBeNull();
   });
   it("the app alone, when it has something to do", () => {
+    // An app the services installed for (no bridge to relaunch with): quit and reopen it.
+    expect(describeUpdateBanner({ kind: "none" }, { kind: "reopen", version: "v0.2.0" })).toMatchObject({
+      title: "Reopen mads to finish updating the app",
+      steps: [{ name: "App", text: "v0.2.0 is installed. Quit and reopen mads to finish.", tone: "warn", actions: [] }],
+    });
     expect(describeUpdateBanner({ kind: "none" }, relaunch)).toMatchObject({ title: "Updating the mads app", tone: "warn", dismissible: true });
     expect(describeUpdateBanner({ kind: "none" }, needed)).toMatchObject({ title: "This version of mads needs a newer app", dismissible: false });
     expect(describeUpdateBanner({ kind: "none" }, { kind: "installing", version: "v" })).toMatchObject({ dismissible: false, tone: "info" });

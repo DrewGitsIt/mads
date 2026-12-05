@@ -519,6 +519,10 @@ func TestUpStartsAnInstallWithoutTheUpdateService(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds seven programs")
 	}
+	// pidOf reads linux /proc to see which services run.
+	if _, err := os.Stat("/proc/self/exe"); err != nil {
+		t.Skip("needs /proc")
+	}
 	home := t.TempDir()
 	buildInstall(t, home, "v9.9.9-test")
 	instDir, err := installdir.New(home).CurrentDir()

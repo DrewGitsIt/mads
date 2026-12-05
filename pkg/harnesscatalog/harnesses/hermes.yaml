@@ -1,0 +1,30 @@
+# Hermes Agent. The adapter spawns hermes-acp, not the `hermes` CLI.
+# Sources: research §1-4 (setup-hermes.sh:216-221, hermes_constants.py).
+# Preflight also runs pkg/hermesinstall's readiness check before any probe.
+schema: 1
+id: hermes
+display_name: Hermes Agent
+adapter: hermes
+bin: hermes-acp
+locations:
+  - ~/.local/bin/hermes-acp      # the installer links entry points here
+version:
+  args: [--version]              # bare "0.22.2" (acp_adapter/entry.py)
+  parse: semverish
+  avoid: "`hermes --version` prints several lines and makes a network update check"
+config:
+  home: ${HERMES_HOME:-~/.hermes}
+auth:
+  - file: auth.json
+    means: signed_in
+channels:
+  - { match: /.hermes/, channel: hermes-installer }
+install:
+  url: https://hermes-agent.nousresearch.com/docs/getting-started/installation
+  command: curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash
+  hint: install Hermes Agent and ensure `hermes-acp` is on PATH (the installer puts it in ~/.local/bin)
+updates:
+  latest: { github: NousResearch/hermes-agent }   # verified 2026-12-02; canary builds are prereleases
+  # `hermes update` (a git pull of the checkout) is hermes-acp's sibling.
+  channels:
+    hermes-installer: { run: [update], bin: hermes }

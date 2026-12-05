@@ -210,6 +210,50 @@ func TestUpdateCheckUsesConfiguredManifestURL(t *testing.T) {
 	}
 }
 
+// With the developer flag off the stored URL is kept but ignored: the
+// injected/default manifest is used, and the newest-known record (keyed by
+// URL) follows whichever feed is in force.
+func TestStoredManifestURLNeedsDeveloperFlag(t *testing.T) {
+	rc := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
+	stable := updatetest.Serve(t, "v1.0.5", updatetest.Options{})
+	e := newUpdateEnv(t, "v1.0.0", stable.ManifestURL, append(stable.Keys, rc.Keys...), stable.Client)
+	// Flag off (the default), stored rc URL: the injected (stable) feed wins.
+	setUpdateFeed(t, e.base, rc.ManifestURL, false)
+	if st := e.status(t); st.ManifestURL != stable.ManifestURL {
+		t.Fatalf("flag off: manifest_url = %q, want %q", st.ManifestURL, stable.ManifestURL)
+	}
+	if c := e.check(t); c.LatestVersion != "v1.0.5" {
+		t.Fatalf("flag off: check = %+v", c)
+	}
+	if nk := e.newest(t); nk == nil || nk.Version != "v1.0.5" {
+		t.Fatalf("flag off: newest known = %+v", nk)
+	}
+	// Flag on: the stored URL is used; the stable feed's record is not shown.
+	setUpdateFeed(t, e.base, rc.ManifestURL, true)
+	if st := e.status(t); st.ManifestURL != rc.ManifestURL {
+		t.Fatalf("flag on: manifest_url = %q, want %q", st.ManifestURL, rc.ManifestURL)
+	}
+	if nk := e.newest(t); nk != nil {
+		t.Fatalf("flag on: another feed's record leaked: %+v", nk)
+	}
+	if c := e.check(t); c.LatestVersion != "v1.1.0" {
+		t.Fatalf("flag on: check = %+v", c)
+	}
+	// Flag off again: the stored value is still there, unused. The one saved
+	// record belongs to the rc feed, so it is hidden until the next check
+	// re-learns the stable one.
+	setUpdateFeed(t, e.base, rc.ManifestURL, false)
+	if nk := e.newest(t); nk != nil {
+		t.Fatalf("flag off again: rc record shown for the stable feed: %+v", nk)
+	}
+	if c := e.check(t); c.LatestVersion != "v1.0.5" {
+		t.Fatalf("flag off again: check = %+v", c)
+	}
+	if nk := e.newest(t); nk == nil || nk.Version != "v1.0.5" {
+		t.Fatalf("flag off again: newest known = %+v", nk)
+	}
+}
+
 func TestUpdateStatusFresh(t *testing.T) {
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	st := newReleaseEnv(t, "v1.0.0", rel).status(t)
@@ -376,7 +420,14 @@ func TestUpdateStatusFailsWhenBusyUnknown(t *testing.T) {
 	}
 }
 
+// setUpdateFeedURL stores feedURL with the developer flag on, the only state
+// in which the Update Service reads it.
 func setUpdateFeedURL(t *testing.T, baseURL, feedURL string) {
+	t.Helper()
+	setUpdateFeed(t, baseURL, feedURL, true)
+}
+
+func setUpdateFeed(t *testing.T, baseURL, feedURL string, developer bool) {
 	t.Helper()
 	getResp, err := http.Get(baseURL + "/config") //nolint:noctx // local httptest server
 	if err != nil {
@@ -384,6 +435,7 @@ func setUpdateFeedURL(t *testing.T, baseURL, feedURL string) {
 	}
 	cfg := decodeJSON[contracts.Config](t, getResp)
 	cfg.UpdateFeedURL = feedURL
+	cfg.FeatureFlags.Developer = developer
 	putResp := putJSON(t, baseURL+"/config", cfg)
 	if putResp.StatusCode != http.StatusOK {
 		t.Fatalf("set update feed url: status %d", putResp.StatusCode)

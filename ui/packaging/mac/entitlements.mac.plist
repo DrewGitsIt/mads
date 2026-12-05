@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Hardened-runtime entitlements for the mads app and its Electron helpers
+  (ui/electron-builder.yml: entitlements and entitlementsInherit). This is
+  @electron/osx-sign's own default set for a non-sandboxed Developer ID app,
+  minus the device entitlements mads has no use for.
+
+  allow-jit: V8 maps its JIT code pages with MAP_JIT; hardened runtime
+  refuses that without this key, and every Electron process needs it.
+
+  Left out on purpose: allow-unsigned-executable-memory and
+  disable-library-validation (electron-builder's template grants both).
+  node-pty's addon is signed with the same identity as the app, so library
+  validation passes. If a notarized build ever crashes at launch with a
+  code-signing or memory-protection error, these are the two to try.
+  The Go binaries under Resources/services are signed separately, with no
+  entitlements at all.
+-->
+<plist version="1.0">
+  <dict>
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+  </dict>
+</plist>

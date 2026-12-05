@@ -198,8 +198,10 @@ func pack(args []string) error {
 var servicesName = regexp.MustCompile(`^mads-services_(.+)_([a-z0-9]+)_([a-z0-9]+)\.tar\.gz$`)
 
 // appName matches the Electron packages (ui/electron-builder.yml's
-// artifactName): mads-app_<v>_linux_<arch>.AppImage or .deb.
-var appName = regexp.MustCompile(`^mads-app_(.+)_([a-z0-9]+)_([a-z0-9]+)\.(?:AppImage|deb)$`)
+// artifactName): mads-app_<v>_linux_<arch>.AppImage or .deb, and
+// mads-app_<v>_darwin_<arch>.dmg (first install) or .zip (what the app's update
+// installs).
+var appName = regexp.MustCompile(`^mads-app_(.+)_([a-z0-9]+)_([a-z0-9]+)\.(?:AppImage|deb|dmg|zip)$`)
 
 // manifest builds manifest.json and SHA256SUMS from the services tarballs
 // and app packages in -dir. At least one services tarball must be there; the

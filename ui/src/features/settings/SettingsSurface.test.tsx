@@ -160,7 +160,7 @@ describe("SettingsSurface", () => {
       hidden_models: ["providers-card"],
       allow_sleep_during_pipelines: ["prevent-sleep"],
       env_passthrough: ["env-passthrough-input"],
-      feature_flags: ["feature-flag-multi_repo", "feature-flag-linked_sessions", "feature-flag-remote_registry"],
+      feature_flags: ["feature-flag-multi_repo", "feature-flag-linked_sessions", "feature-flag-remote_registry", "feature-flag-developer"],
     };
     const LAUNCHPAD_ONLY: (keyof Config)[] = ["default_model", "default_agent", "default_isolation"];
     const idsFor = (field: keyof Config) => ID_ALIASES[field] ?? [field.replaceAll("_", "-")];

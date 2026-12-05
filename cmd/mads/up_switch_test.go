@@ -411,3 +411,53 @@ func TestSwitchStatesCarryTheRequest(t *testing.T) {
 		t.Error("sameRequest")
 	}
 }
+
+// TestInstallApplyThroughMadsUp: `mads versions install DIR --apply` with a
+// live mads up writes a when_idle request instead of moving current, and
+// mads up switches to the new version once nothing is working.
+func TestInstallApplyThroughMadsUp(t *testing.T) {
+	home, env, dataAddr, routerAddr := switchEnv(t)
+	t.Setenv("MADS_HOME", home)
+	buildInstall(t, home, "v0.0.1-a")
+	st := installdir.New(home)
+	a, _ := st.Current()
+	p := startUp(t, home, env, "--exit-on-stdin-close")
+	p.waitReady(t)
+	pid := p.cmd.Process.Pid
+	waitState(t, home, func(s *upctl.State) bool { return s.PID == pid })
+
+	// What install-local does after building: install the dist, applying it.
+	// A second build is installed first, without switching, to get a dist
+	// to hand to the command.
+	b := installVersion(t, home, "v0.0.2-b", false, nil)
+	var out strings.Builder
+	if err := versionsApply(st, b, false, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "will switch to it when idle") {
+		t.Errorf("output: %q", out.String())
+	}
+	if got, want := p.waitReady(t), "mads up: ready http://"+routerAddr; got != want {
+		t.Fatalf("ready line = %q", got)
+	}
+	cur, _ := st.Current()
+	if cur.Name != b {
+		t.Errorf("current = %s, want %s", cur.Name, b)
+	}
+	s := waitState(t, home, func(s *upctl.State) bool { return s.Switch != nil && s.Switch.Phase == upctl.PhaseDone })
+	if s.PID != pid || s.Switch.To != b || s.Switch.From != a.Name {
+		t.Errorf("done state: %+v %+v", s, s.Switch)
+	}
+	for _, addr := range []string{dataAddr, routerAddr} {
+		if v := healthVersion(t, addr, home); v != "v0.0.2-b" {
+			t.Errorf("%s runs %q", addr, v)
+		}
+	}
+	// Installing what already runs is a no-op.
+	out.Reset()
+	if err := versionsApply(st, b, false, &out); err != nil || !strings.Contains(out.String(), "already runs") {
+		t.Errorf("reapply: %q %v", out.String(), err)
+	}
+	_ = p.stdin.Close()
+	_ = p.waitExit(t)
+}

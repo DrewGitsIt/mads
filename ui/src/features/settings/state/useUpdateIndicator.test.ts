@@ -13,7 +13,7 @@ describe("useUpdateIndicator", () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(staged), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const { result } = renderHook(() => useUpdateIndicator());
-    await waitFor(() => expect(result.current).toBe("Update v0.5.0 is ready"));
+    await waitFor(() => expect(result.current).toEqual({ tone: "pending", hint: "Update v0.5.0 is ready" }));
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/update\/status$/);
   });
@@ -31,7 +31,7 @@ describe("useUpdateIndicator", () => {
     const { result } = renderHook(() => useUpdateIndicator());
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     setUpdateStatus({ ...fixtureUpdateStatus, pending_request: { name: "v0.5.0", mode: "when_idle", requested_at: "" } });
-    await waitFor(() => expect(result.current).toBe("Update v0.5.0 restarts when idle"));
+    await waitFor(() => expect(result.current).toEqual({ tone: "pending", hint: "Update v0.5.0 restarts when idle" }));
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

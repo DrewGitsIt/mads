@@ -21,9 +21,10 @@ export type UpdateBannerState =
   /** `reloadKey` is set once the window failed to reload itself: the user finishes it with that key. */
   | { kind: "switched"; version: string; by?: string; reloadKey?: string }
   | { kind: "rolled_back"; version: string; reason?: string; by?: string }
-  | { kind: "confirmed"; version: string };
+  /** `whatsNew`: the release notes are known and haven't been offered for this version yet. */
+  | { kind: "confirmed"; version: string; whatsNew?: boolean };
 
-export type UpdateBannerAction = "restart_now" | "later" | AppUpdateAction;
+export type UpdateBannerAction = "restart_now" | "later" | "whats_new" | AppUpdateAction;
 
 type Tone = "warn" | "bad" | "info" | "ok";
 
@@ -56,7 +57,7 @@ function servicesStep(state: UpdateBannerState): UpdateStep | null {
     case "pending":
       return state.supervised
         ? step(capitalize(restartsWhenIdleText(state.working)), "warn", ["restart_now", "later"])
-        : step("Restart mads to finish. Its services weren't started by mads up.", "warn", ["later"]);
+        : step("Can't switch here: these services weren't started by mads up. Quit, then open the installed mads app to finish.", "warn", ["later"]);
     case "restarting":
       return step("Restarting…", "info");
     case "switched":
@@ -66,7 +67,7 @@ function servicesStep(state: UpdateBannerState): UpdateStep | null {
     case "rolled_back":
       return step(`Didn't start, so mads went back to the old version${state.reason ? `: ${state.reason}` : ""}.`, "bad");
     case "confirmed":
-      return step("Updated.", "ok");
+      return step("Updated.", "ok", state.whatsNew ? ["whats_new"] : []);
   }
 }
 
@@ -87,6 +88,8 @@ function appStep(app: AppUpdateState, servicesInPlay: boolean): UpdateStep | nul
       return step(`${app.version ? `${showVersion(app.version)} is installed. ` : ""}Relaunch to finish.`, "warn");
     case "relaunching":
       return step("Relaunching…", "info");
+    case "reopen":
+      return step(`${app.version ? `${showVersion(app.version)} is installed. ` : ""}Quit and reopen mads to finish.`, "warn");
     case "failed":
       return step(`Didn't install: ${app.message}`, "bad");
     case "legacy":
@@ -127,6 +130,7 @@ function title(state: UpdateBannerState, app: AppUpdateState, tone: Tone): strin
   if (state.kind === "none") {
     // The app alone: a services update isn't part of the story.
     if (app.kind === "needs_newer" || (app.kind === "legacy" && app.needed)) return "This version of mads needs a newer app";
+    if (app.kind === "reopen") return "Reopen mads to finish updating the app";
     return "Updating the mads app";
   }
   const v = "version" in state && state.version ? ` to ${showVersion(state.version)}` : "";

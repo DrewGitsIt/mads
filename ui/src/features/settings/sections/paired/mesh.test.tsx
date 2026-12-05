@@ -908,7 +908,8 @@ describe("update available (R5)", () => {
     // The peer and this device, one badge each; the dirty build gets none.
     expect(document.querySelectorAll("[data-update-available]")).toHaveLength(1);
     expect(document.querySelector("[data-self-update]")?.textContent).toBe("Update available: v0.2.0");
-    expect(document.querySelector("[data-version-tag][data-tone=warn]")?.textContent).toBe("Different mads");
+    // The update badge stands in for "Different mads" on the same row.
+    expect(document.querySelector("[data-version-tag][data-tone=warn]")).toBeNull();
     const asked = calls.find((c) => c.path.startsWith("/update/behind"))!;
     expect(new URLSearchParams(asked.path.split("?")[1]).getAll("v").sort()).toEqual(["v0.1.0", "v0.1.0-dirty"]);
     fireEvent.click(document.querySelector(`tr[data-device="${old.name}"]`)!);

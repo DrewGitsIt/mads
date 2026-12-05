@@ -26,6 +26,15 @@ It owns:
   this service never does. `POST /update/apply` is refused (409) while the
   staged release's `shell_api` exceeds the running shell's, until the app
   package is installed. See `app.go`.
+- **Apps from before the update bridge** (rc.3 and earlier AppImages): they
+  can't introduce themselves or install anything. `mads up` finds the AppImage
+  file from outside (`pkg/appdiscover`: the parent's `APPIMAGE`/`APPDIR`, the
+  FUSE mount, the AppImage magic, ownership, a writable folder) and records it in
+  `up.json`'s `app` with `installer: "services"`. Staging is unchanged; on the
+  person's click `POST /update/app/install` (here, `appinstall.go`) replaces the
+  file like the shell would (temp file beside it, one `.previous`, success by
+  sha256) and `app.action` becomes `relaunch`; the window then says to quit and
+  reopen mads, since such an app can't relaunch itself. Linux AppImage only.
 - **Apply requests**: `POST /update/apply` writes the request file
   (`pkg/upctl`: switch to this version, now or when idle); `DELETE /update/apply`
   withdraws it. It also reports the switch's progress and `mads up`'s state in

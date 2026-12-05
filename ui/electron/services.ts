@@ -373,13 +373,36 @@ export async function bootstrapServices(
   return startUp(madsHome(env), env, { log });
 }
 
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+const PAGE_HEAD = `<!doctype html><meta charset="utf-8"><title>mads</title>
+<body style="font:15px system-ui,sans-serif;background:#1A1713;color:#e8e2d8;max-width:42rem;margin:4rem auto;padding:0 1rem">`;
+
 /** The page shown when the services won't start. */
 export function errorPageHtml(reason: string, logDir: string): string {
-  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  return `<!doctype html><meta charset="utf-8"><title>mads</title>
-<body style="font:15px system-ui,sans-serif;background:#1A1713;color:#e8e2d8;max-width:42rem;margin:4rem auto;padding:0 1rem">
+  return `${PAGE_HEAD}
 <h1 style="font-size:1.3rem">mads couldn't start its services</h1>
 <pre style="white-space:pre-wrap;background:#0003;padding:.8rem;border-radius:6px">${esc(reason)}</pre>
 <p>Logs are in <code>${esc(logDir)}</code>. Close this window and start mads again once that is fixed.</p>
+</body>`;
+}
+
+/** What the "Start mads again" button on the stopped page navigates to; main intercepts it. */
+export const RESTART_HREF = "mads-shell:restart-services";
+
+/** The page shown when `mads up` has gone away while the app was running. */
+export function stoppedPageHtml(reason: string, logDir: string): string {
+  return `${PAGE_HEAD}
+<h1 style="font-size:1.3rem">mads's services stopped</h1>
+<pre style="white-space:pre-wrap;background:#0003;padding:.8rem;border-radius:6px">${esc(reason)}</pre>
+<p>Logs are in <code>${esc(logDir)}</code>.</p>
+<p><a href="${RESTART_HREF}" data-restart style="display:inline-block;padding:.5rem 1rem;border-radius:6px;background:#e8e2d8;color:#1A1713;text-decoration:none;font-weight:600">Start mads again</a></p>
+</body>`;
+}
+
+/** The page shown while the services are starting again. */
+export function startingPageHtml(): string {
+  return `${PAGE_HEAD}
+<h1 style="font-size:1.3rem">Starting mads's services\u2026</h1>
 </body>`;
 }

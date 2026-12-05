@@ -117,7 +117,14 @@ const (
 	EnvAppVersion  = "MADS_APP_VERSION"
 	EnvAppShellAPI = "MADS_SHELL_API"
 	EnvAppPath     = "MADS_APP_PATH" // $APPIMAGE, or the .app bundle's path
+	// EnvAppInstaller is set to InstallerServices for a shell `mads up` found
+	// for itself (see AppInfo.Installer); a switch carries it across.
+	EnvAppInstaller = "MADS_APP_INSTALLER"
 )
+
+// InstallerServices: the app has no update bridge (a shell from before it),
+// so the Update Service installs the new app file for it.
+const InstallerServices = "services"
 
 // AppInfo says what app is running the services: the shell's own identity,
 // not anything the services can learn for themselves.
@@ -126,6 +133,10 @@ type AppInfo struct {
 	Version  string `json:"version,omitempty"` // the app's own version, e.g. 0.1.0-rc.3
 	ShellAPI int    `json:"shell_api,omitempty"`
 	Path     string `json:"path,omitempty"`
+	// Installer is "services" when the shell didn't introduce itself: `mads up`
+	// found its AppImage from outside (pkg/appdiscover) and the Update Service,
+	// not the shell, replaces the file. Empty: the shell installs itself.
+	Installer string `json:"installer,omitempty"`
 }
 
 // HasApp reports whether there is a shell to update.
@@ -141,7 +152,7 @@ func AppFromEnv(getenv func(string) string) *AppInfo {
 	if kind == "" {
 		return nil
 	}
-	a := &AppInfo{Kind: kind, Version: getenv(EnvAppVersion), Path: getenv(EnvAppPath)}
+	a := &AppInfo{Kind: kind, Version: getenv(EnvAppVersion), Path: getenv(EnvAppPath), Installer: getenv(EnvAppInstaller)}
 	if n, err := strconv.Atoi(getenv(EnvAppShellAPI)); err == nil && n > 0 {
 		a.ShellAPI = n
 	}
@@ -164,13 +175,16 @@ func AppEnv(a *AppInfo) []string {
 	if a.Path != "" {
 		env = append(env, EnvAppPath+"="+a.Path)
 	}
+	if a.Installer != "" {
+		env = append(env, EnvAppInstaller+"="+a.Installer)
+	}
 	return env
 }
 
 // IsAppEnv reports whether an environment entry ("K=V") is one of the
 // shell's. The services and the agent CLIs they start must not inherit them.
 func IsAppEnv(entry string) bool {
-	for _, k := range []string{EnvAppKind, EnvAppVersion, EnvAppShellAPI, EnvAppPath} {
+	for _, k := range []string{EnvAppKind, EnvAppVersion, EnvAppShellAPI, EnvAppPath, EnvAppInstaller} {
 		if strings.HasPrefix(entry, k+"=") {
 			return true
 		}

@@ -130,6 +130,7 @@ describe("the progress line", () => {
 describe("refusals", () => {
   it("words each of the host's codes", () => {
     expect(refusalText("dev_build", "", "spark")).toBe("spark runs a development build, which isn't updated this way.");
+    expect(refusalText("not_supervised", "", "spark")).toMatch(/^spark can't switch versions: its services weren't started by mads up/);
     expect(refusalText("not_offered", "", "spark")).toContain("spark's own check doesn't offer that release");
     expect(refusalText("update_in_progress", "", "spark")).toBe("Another device is already updating spark.");
     expect(refusalText("not_admin", "", "spark")).toBe("This device may no longer administer spark.");

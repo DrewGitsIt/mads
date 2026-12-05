@@ -273,9 +273,31 @@ describe("update available (docs/RELEASES-DESIGN.md R5)", () => {
     expect([updateBadge(null, "x"), selfUpdateNote(null, "y")]).toEqual([null, null]);
   });
 
-  it("stays beside the different-mads warning, never replacing it", () => {
+  it("replaces the different-mads warning when both would show", () => {
     const r = row({ ...MAC, mads_version: "v0.1.0", version_compare: "different" });
+    const offer = updateOffer(r.mads_version, behind);
+    expect(versionNote(r, "computer", offer)).toBeNull();
+    expect(updateBadge(offer, r.name)).toMatchObject({ text: "Update available" });
+    // No update to offer (already the newest, or nothing known): the warning stays.
+    expect(versionNote(r, "computer", null)).toMatchObject({ text: "Different mads" });
     expect(versionNote(r, "computer")).toMatchObject({ text: "Different mads" });
-    expect(updateBadge(updateOffer(r.mads_version, behind), r.name)).toMatchObject({ text: "Update available" });
+  });
+});
+
+describe("harness actions in the activity log", () => {
+  const dev = "device:mac/ABCD-EFGH";
+  it("names the device and the agent", () => {
+    expect(text(env("harness.update_requested", { harness: "goose", command: "/u/goose update" }, dev))).toBe("mac asked to update goose (/u/goose update)");
+    expect(text(env("harness.update_done", { harness: "codex", from_version: "0.172.0", to_version: "0.173.0" }, dev))).toBe(
+      "mac updated Codex (ChatGPT) 0.172.0 → 0.173.0",
+    );
+    expect(text(env("harness.update_done", { harness: "goose", from_version: "1.45.0", to_version: "1.45.0" }, dev))).toBe("mac updated goose: still 1.45.0");
+    expect(text(env("harness.update_failed", { harness: "goose", error: "cancelled: This device's access here changed" }, dev))).toBe(
+      "mac couldn't update goose: cancelled: This device's access here changed",
+    );
+    expect(text(env("harness.pin_changed", { harness: "goose", path: "/usr/lib/goose/resources/bin/goose" }, dev))).toBe(
+      "mac chose which copy of goose runs: /usr/lib/goose/resources/bin/goose",
+    );
+    expect(activityLine(env("harness.update_failed", { harness: "goose" }, dev), [MAC]).chip).toEqual({ tone: "bad", label: "Agents" });
   });
 });

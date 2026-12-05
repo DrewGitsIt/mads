@@ -1,0 +1,22 @@
+# GitHub Copilot CLI: detect-only. Sources: research §1-4
+# (copilot.sh:128-132, docs.github.com).
+schema: 1
+id: copilot
+display_name: GitHub Copilot CLI
+bin: copilot
+locations:
+  - ~/.local/bin/copilot         # gh.io/copilot-install
+  - /opt/homebrew/bin/copilot
+  - /usr/local/bin/copilot
+version:
+  args: [--version]              # "GitHub Copilot CLI 1.0.88." (trailing period)
+  parse: semverish
+config:
+  home: ${COPILOT_HOME:-~/.copilot}
+auth:
+  - file: config.json
+    means: configured
+    note: a token here only when the OS credential store isn't used
+channels:
+  - { match: /node_modules/@github/copilot, channel: npm }
+  - { match: /Cellar/copilot-cli/, channel: homebrew }

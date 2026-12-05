@@ -329,3 +329,29 @@ func TestValidateConfigStreamSpeed(t *testing.T) {
 		}
 	}
 }
+
+// A stored config, or a client's PUT, that predates update_auto_check reads
+// as ON; only an explicit false turns the automatic update check off.
+func TestUpdateAutoCheckDefaultsOn(t *testing.T) {
+	var absent Config
+	if err := json.Unmarshal([]byte(`{}`), &absent); err != nil {
+		t.Fatal(err)
+	}
+	if !absent.UpdateAutoCheckOn() {
+		t.Error("absent update_auto_check should read as on")
+	}
+	if cfg := DefaultConfig(); !cfg.UpdateAutoCheckOn() {
+		t.Error("the default config should check automatically")
+	}
+	var off Config
+	if err := json.Unmarshal([]byte(`{"update_auto_check":false}`), &off); err != nil {
+		t.Fatal(err)
+	}
+	if off.UpdateAutoCheckOn() {
+		t.Error("an explicit false should turn the check off")
+	}
+	b, err := json.Marshal(off)
+	if err != nil || !strings.Contains(string(b), `"update_auto_check":false`) {
+		t.Errorf("false must survive a round trip, got %s (%v)", b, err)
+	}
+}

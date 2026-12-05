@@ -1,0 +1,178 @@
+.card {
+  padding-bottom: var(--space-1);
+}
+
+.lede {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-4) var(--space-2);
+  color: var(--text3);
+  font-size: var(--fs-sm);
+}
+
+.harness {
+  border-top: 1px solid var(--line-soft);
+}
+
+/* Paths are the one place the exact binary is shown: mono, wrap anywhere. */
+.path {
+  display: block;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: var(--fs-chip);
+  color: var(--text2);
+}
+
+.origin {
+  font-family: var(--sans);
+  color: var(--text3);
+}
+
+.detail {
+  display: block;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: var(--fs-chip);
+}
+
+.notice {
+  display: block;
+  color: var(--warn-fg);
+}
+
+/* "3 copies ▾": a link, not a button. */
+.link {
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.copies {
+  margin: 0;
+  padding: 0 var(--space-4) var(--space-3);
+  list-style: none;
+}
+
+.copy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-1) 0;
+  border-top: 1px dashed var(--line-soft);
+}
+
+.copyText {
+  min-width: 0;
+}
+
+.detected {
+  padding: var(--space-2) var(--space-4) var(--space-2);
+  border-top: 1px solid var(--line-soft);
+  font-size: var(--fs-sm);
+}
+
+.detected ul {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.detectedTitle {
+  color: var(--text3);
+  font-size: var(--fs-chip);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.detectedName {
+  color: var(--text);
+}
+
+.actions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.job_ok {
+  display: block;
+  color: var(--ok-fg);
+}
+
+.job_bad {
+  display: block;
+  color: var(--bad-fg);
+}
+
+.job_muted {
+  display: block;
+  color: var(--text3);
+}
+
+.output pre {
+  max-height: 12rem;
+  overflow: auto;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2);
+  background: var(--bg1);
+  border-radius: var(--r-sm);
+  font: var(--fs-chip) var(--mono);
+  white-space: pre-wrap;
+}
+
+.confirmLine {
+  display: block;
+}
+
+.confirmLine + .confirmLine {
+  margin-top: var(--space-2);
+}
+
+/* Device chips: All devices, This device, each paired device. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: var(--space-2) var(--space-4) var(--space-2);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: none;
+  color: var(--text2);
+  font: 500 var(--fs-sm) var(--sans);
+  cursor: pointer;
+}
+
+.chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.chipDim {
+  opacity: 0.55;
+}
+
+.chipCount {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn-fg);
+  font: 650 var(--fs-chip) var(--sans);
+}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
-import { getAppBridge, inAppShell, type AppInfo } from "../../platform/appBridge";
+import { getAppBridge, inAppShell, type AppInfo, type AppInstallOutcome } from "../../platform/appBridge";
 import { router } from "../../router/client";
 import type { UpdateStatus } from "../../router/types";
 import { setUpdateStatus } from "../settings/state/updateStore";
@@ -86,13 +86,24 @@ async function refreshStatus(): Promise<void> {
   }
 }
 
-async function installStaged(version: string): Promise<void> {
+/** An app without the bridge: the Update Service replaces its file (the answer's error is the reason). */
+async function installViaServices(): Promise<AppInstallOutcome> {
+  try {
+    const s = await router.installAppUpdate();
+    if (s?.stage && s.supervisor) setUpdateStatus(s);
+    return { ok: true, version: s?.app?.staged_version ?? "" };
+  } catch (e) {
+    return { ok: false, reason: "failed", message: e instanceof Error ? e.message : "The install didn't start." };
+  }
+}
+
+async function installStaged(version: string, viaServices: boolean): Promise<void> {
   const bridge = getAppBridge();
-  if (!bridge || local.installing) return;
+  if ((!bridge && !viaServices) || local.installing) return;
   local = { ...local, installing: true, error: null };
   emit();
   try {
-    const out = await bridge.installStaged();
+    const out = bridge ? await bridge.installStaged() : await installViaServices();
     local = { ...local, installing: false, error: out.ok ? null : { reason: out.reason, message: installFailureMessage(out.reason, out.message), version } };
   } catch (e) {
     local = { ...local, installing: false, error: { reason: "failed", message: e instanceof Error ? e.message : "The install didn't start.", version } };
@@ -166,7 +177,7 @@ export function useAppUpdate(status: UpdateStatus | null): UseAppUpdate {
   useEffect(() => {
     if (!key || !shouldAutoInstall({ state, app, servicesVersion, alreadyTried: tried.has(key) })) return;
     tried.add(key);
-    void installStaged(key);
+    void installStaged(key, false);
   });
 
   const act = useCallback(
@@ -174,7 +185,7 @@ export function useAppUpdate(status: UpdateStatus | null): UseAppUpdate {
       switch (a) {
         case "install_app":
           tried.add(app?.staged_version ?? "");
-          void installStaged(app?.staged_version ?? "");
+          void installStaged(app?.staged_version ?? "", app?.installer === "services");
           break;
         case "relaunch":
           void relaunch();
@@ -190,7 +201,7 @@ export function useAppUpdate(status: UpdateStatus | null): UseAppUpdate {
         }
       }
     },
-    [app?.staged_version, app?.release_url],
+    [app?.staged_version, app?.release_url, app?.installer],
   );
 
   return { shell: snap.shell, state, view, act };

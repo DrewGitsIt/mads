@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/drewkidwell/mads/pkg/upctl"
 	"github.com/drewkidwell/mads/pkg/update"
 )
 
@@ -141,6 +142,37 @@ func TestManifestListsAppPackages(t *testing.T) {
 	sums, _ := os.ReadFile(filepath.Join(out, "SHA256SUMS"))
 	if n := bytes.Count(sums, []byte("\n")); n != 3 {
 		t.Errorf("SHA256SUMS has %d lines, want 3", n)
+	}
+}
+
+func TestManifestListsMacPackages(t *testing.T) {
+	out := t.TempDir()
+	for _, a := range []string{"amd64", "arm64"} {
+		if err := pack([]string{"-o", filepath.Join(out, "mads-services_v1.0.0_darwin_"+a+".tar.gz"), stage(t)}); err != nil {
+			t.Fatal(err)
+		}
+		for _, ext := range []string{"dmg", "zip"} {
+			if err := os.WriteFile(filepath.Join(out, "mads-app_v1.0.0_darwin_"+a+"."+ext), []byte(a+ext), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := manifest([]string{"-dir", out, "-version", "v1.0.0", "-mesh-api", "2"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(out, "manifest.json"))
+	var m update.Manifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []string{"amd64", "arm64"} {
+		z, err := update.PickApp(&m, "darwin", a, upctl.AppMac)
+		if err != nil || z.Name != "mads-app_v1.0.0_darwin_"+a+".zip" || z.OS != "darwin" {
+			t.Errorf("%s: picked %+v, %v", a, z, err)
+		}
+	}
+	if len(m.Artifacts) != 6 {
+		t.Fatalf("want 2 services + 4 app artifacts, got %d", len(m.Artifacts))
 	}
 }
 

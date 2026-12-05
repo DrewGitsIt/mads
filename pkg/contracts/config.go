@@ -211,6 +211,9 @@ type FeatureFlags struct {
 	MultiRepo      bool `json:"multi_repo"`
 	LinkedSessions bool `json:"linked_sessions"`
 	RemoteRegistry bool `json:"remote_registry"`
+	// Developer shows settings for testing mads itself (the update manifest
+	// URL). The stored UpdateFeedURL is only used while this is on.
+	Developer bool `json:"developer"`
 }
 
 // Config is the single-row global application configuration (MADS-UX §3.7
@@ -360,8 +363,17 @@ type Config struct {
 	// UpdateFeedURL is the update manifest URL (the stored name predates the
 	// signed manifest; docs/RELEASES-DESIGN.md decision 17). Empty means the
 	// default, the latest release's manifest.json; point it at one release's
-	// manifest.json to try a prerelease.
+	// manifest.json to try a prerelease. Used only while feature_flags.developer
+	// is on; otherwise stored but ignored.
 	UpdateFeedURL string `json:"update_feed_url,omitempty"`
+
+	// UpdateAutoCheck is Settings' "Check for updates automatically"
+	// (docs/RELEASES-DESIGN.md decision 15): the Update Service checks its
+	// manifest at start and about daily. Absent (nil) means ON, so every
+	// stored config that predates the field, and every client that PUTs a
+	// config without it, keeps checking; a pointer because the zero value of
+	// a plain bool would read as OFF. Read it through UpdateAutoCheckOn.
+	UpdateAutoCheck *bool `json:"update_auto_check,omitempty"`
 
 	// ActiveProfileID is the currently active profile, empty if none
 	// (profiles-v2). Install state, not itself part of any profile snapshot —
@@ -398,6 +410,12 @@ var RestartRequiredFields = map[string]bool{
 // retention (docs/SHADOW-GIT-DIFFS-ADR.md, Resolutions), applied when
 // ShadowRetentionDays is 0/absent.
 const DefaultShadowRetentionDays = 30
+
+// UpdateAutoCheckOn reports whether the automatic update check is enabled:
+// on unless UpdateAutoCheck is explicitly false.
+func (c *Config) UpdateAutoCheckOn() bool {
+	return c.UpdateAutoCheck == nil || *c.UpdateAutoCheck
+}
 
 // DefaultPipelineStageTimeoutMinutes is applied when PipelineStageTimeoutMinutes
 // is 0/absent — see its doc comment for why 30m (the pre-existing CLI

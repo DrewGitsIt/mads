@@ -96,6 +96,15 @@ func (f *feed) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 	}()
 	for {
+		// A drop first, so a stream that wakes to both a drop and the append
+		// that followed it (select picks at random among ready cases) still
+		// ends before it sends that append: a dropped stream never delivers
+		// what came after its drop.
+		select {
+		case <-drop:
+			return
+		default:
+		}
 		f.mu.Lock()
 		// The log's seqs are 1..n, so what follows since starts at index since.
 		var batch []contracts.Envelope

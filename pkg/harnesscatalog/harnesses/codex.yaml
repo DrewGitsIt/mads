@@ -1,0 +1,58 @@
+# Codex CLI, shown as "Codex (ChatGPT)". Sources: research §1-4 and
+# §"ChatGPT / Codex"; observed on 0.172.0/0.173.0. The ChatGPT desktop app
+# (renamed from Codex.app, bundle id com.openai.codex), the CLI and the IDE
+# extension share one sign-in under $CODEX_HOME, so an app-only user needs
+# no codex login.
+schema: 1
+id: codex
+display_name: Codex (ChatGPT)
+adapter: codex
+bin: codex
+locations:
+  - ~/.local/bin/codex                                         # install.sh's link
+  - ${CODEX_HOME:-~/.codex}/packages/standalone/current/bin/codex
+  # The CLI inside the ChatGPT app: codex-cli/bin/codex since ~26.924
+  # (Sept 2026, openai/codex#48214); Contents/Resources/codex before.
+  - /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex
+  - ~/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex
+  - /Applications/Codex.app/Contents/Resources/codex-cli/bin/codex
+  - ~/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex
+  - /Applications/ChatGPT.app/Contents/Resources/codex
+  - ~/Applications/ChatGPT.app/Contents/Resources/codex
+  - /opt/homebrew/bin/codex                                    # brew cask codex
+  - /usr/local/bin/codex
+copies:
+  # The app-server daemon's private copy. It updates itself hourly, ahead
+  # of the user's CLI, so it's reported rather than chosen: as a candidate
+  # it would flag "different versions" on every machine running the daemon.
+  - glob: ${CODEX_HOME:-~/.codex}/packages/app-server-daemon/current/bin/codex
+    role: codex-daemon
+  - glob: ~/.vscode/extensions/openai.chatgpt-*/bin/*/codex
+    role: vscode-extension
+version:
+  args: [--version]              # "codex-cli 0.172.0"; app copies "0.171.0-alpha.13"
+  parse: semverish
+config:
+  home: ${CODEX_HOME:-~/.codex}
+auth:
+  - file: auth.json
+    means: signed_in
+    note: absent when cli_auth_credentials_store=keyring (keyring service "Codex Auth")
+channels:
+  - { match: /packages/standalone/, channel: codex-standalone }
+  - { match: /packages/app-server-daemon/, channel: codex-daemon }
+  - { match: ChatGPT.app/, channel: chatgpt-app }
+  - { match: Codex.app/, channel: chatgpt-app }
+  - { match: /node_modules/@openai/codex/, channel: npm }
+  - { match: /Caskroom/codex/, channel: homebrew-cask }
+install:
+  url: https://github.com/openai/codex
+  command: npm install -g @openai/codex
+  hint: install the Codex CLI and ensure `codex` is on PATH (signing in with ChatGPT happens in codex itself)
+updates:
+  latest: { npm: "@openai/codex" }   # verified 2026-12-02
+  # `codex update` detects its own install method (CODEX_MANAGED_BY_*, the
+  # standalone dir, brew prefix) and runs npm/brew/install.sh (research §4).
+  channels:
+    chatgpt-app: { manual: "The ChatGPT app keeps its own copy of codex up to date: update the app." }
+    "*": { run: [update] }

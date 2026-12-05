@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { router } from "../../router/client";
 import { fixtureUpdateStatus } from "../../router/fixtures";
 import type { BusHealth } from "../../router/events";
-import { setUpdateStatus } from "../settings/state/updateStore";
+import { consumeNotesFocus, setUpdateStatus } from "../settings/state/updateStore";
+import { WHATS_NEW_KEY } from "./updateToast";
 import { RELOAD_DELAY_MS, RELOAD_STUCK_MS, TYPING_QUIET_MS } from "./reloadPolicy";
 import { PRELOAD_RELOAD_KEY, resetBootVersionForTests, UPDATED_FLAG_KEY, useUpdateBanner } from "./useUpdateBanner";
 
@@ -166,6 +167,47 @@ describe("useUpdateBanner", () => {
     expect(window.sessionStorage.getItem(UPDATED_FLAG_KEY)).toBeNull();
     await act(async () => void (await vi.advanceTimersByTimeAsync(7000)));
     expect(result.current.state.kind).toBe("none");
+  });
+
+  describe("What's new after an update", () => {
+    const known = { version: "v2", checked_at: "", manifest_url: "u", notes: "- a\n- b" };
+
+    it("is offered once per version, from the saved check's notes", async () => {
+      window.localStorage.clear();
+      window.sessionStorage.setItem(UPDATED_FLAG_KEY, "v2");
+      routerVersion = "v2";
+      const { result } = await boot();
+      expect(result.current.state).toEqual({ kind: "confirmed", version: "v2" }); // no notes known yet
+      act(() => setUpdateStatus({ ...structuredClone(fixtureUpdateStatus), current_version: "v2", newest_known: known }));
+      expect(result.current.state).toEqual({ kind: "confirmed", version: "v2", whatsNew: true });
+      expect(window.localStorage.getItem(WHATS_NEW_KEY)).toBe("v2");
+      // The action stays through the longer window, then the banner clears.
+      await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)));
+      expect(result.current.state.kind).toBe("confirmed");
+      await act(async () => void (await vi.advanceTimersByTimeAsync(11_000)));
+      expect(result.current.state.kind).toBe("none");
+    });
+
+    it("is not offered again for a version already offered", async () => {
+      window.localStorage.setItem(WHATS_NEW_KEY, "v2");
+      window.sessionStorage.setItem(UPDATED_FLAG_KEY, "v2");
+      routerVersion = "v2";
+      const { result } = await boot();
+      act(() => setUpdateStatus({ ...structuredClone(fixtureUpdateStatus), current_version: "v2", newest_known: known }));
+      expect(result.current.state).toEqual({ kind: "confirmed", version: "v2" });
+    });
+
+    it("acting on it opens About at the notes and clears the confirmation", async () => {
+      window.localStorage.clear();
+      window.sessionStorage.setItem(UPDATED_FLAG_KEY, "v2");
+      routerVersion = "v2";
+      const { result } = await boot();
+      act(() => setUpdateStatus({ ...structuredClone(fixtureUpdateStatus), current_version: "v2", newest_known: known }));
+      act(() => result.current.act("whats_new"));
+      expect(window.location.hash).toBe("#about");
+      expect(consumeNotesFocus()).toBe(true);
+      expect(result.current.state.kind).toBe("none");
+    });
   });
 
   it("shows a pending switch from the shared status", async () => {

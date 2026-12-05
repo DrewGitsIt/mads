@@ -69,6 +69,11 @@ import type {
   PipelinePickup,
   PipelineRun,
   PreflightCheck,
+  HarnessInventory,
+  Harness,
+  HarnessLatest,
+  HarnessUpdateAction,
+  HarnessUpdateJob,
   Profile,
   Proposal,
   Provider,
@@ -2231,6 +2236,62 @@ export class FakeRouterClient implements RouterClient {
     return fixturePreflightChecks;
   }
 
+  // --- Harness inventory ---
+  // Pins change the choice the way the Router does: a pinned copy is
+  // chosen; clearing goes back to the copy on PATH.
+  private harnessPins = new Map<string, string>();
+
+  async getHarnesses(): Promise<HarnessInventory> {
+    return applyHarnessPins(fixtureHarnessInventory, this.harnessPins);
+  }
+
+  async rescanHarnesses(): Promise<HarnessInventory> {
+    return this.getHarnesses();
+  }
+
+  async pinHarness(id: string, path: string): Promise<HarnessInventory> {
+    const h = fixtureHarnessInventory.harnesses.find((x) => x.id === id);
+    if (!h) throw new Error(`unknown harness: "${id}"`);
+    const copy = h.copies.find((c) => c.path === path);
+    if (!copy || copy.desktop_app || copy.unusable) throw new Error(`not a usable copy of this harness: ${path}`);
+    this.harnessPins.set(id, path);
+    return this.getHarnesses();
+  }
+
+  async clearHarnessPin(id: string): Promise<HarnessInventory> {
+    this.harnessPins.delete(id);
+    return this.getHarnesses();
+  }
+
+  async getHarnessLatest(): Promise<Record<string, HarnessLatest>> {
+    return fixtureHarnessLatest;
+  }
+
+  // An update "finishes" at once, landing on the latest version.
+  private harnessJobs = new Map<string, HarnessUpdateAction>();
+
+  async startHarnessUpdate(id: string): Promise<HarnessUpdateAction> {
+    const h = fixtureHarnessInventory.harnesses.find((x) => x.id === id);
+    if (!h?.update?.argv) throw new Error("no update command for this copy");
+    const from = h.copies.find((c) => c.chosen)?.version;
+    const job: HarnessUpdateJob = { harness: id, argv: h.update.argv, state: "running", started_at: new Date().toISOString(), from_version: from };
+    const action = { id: `act-${id}`, version: 1, ended: false, job };
+    this.harnessJobs.set(id, {
+      ...action,
+      version: 2,
+      ended: true,
+      job: { ...job, state: "succeeded", to_version: fixtureHarnessLatest[id]?.version ?? from, output: "updated" },
+    });
+    return action;
+  }
+
+  async getHarnessUpdate(id: string): Promise<HarnessUpdateAction> {
+    const j = this.harnessJobs.get(id);
+    if (!j) throw new Error("no such action");
+    return j;
+  }
+
+
   // --- Update (W7.5 §14.3) ---
   async getVersion(): Promise<VersionInfo> {
     return fixtureVersionInfo;
@@ -2253,6 +2314,10 @@ export class FakeRouterClient implements RouterClient {
   }
 
   async cancelUpdate(): Promise<UpdateStatus> {
+    return structuredClone(fixtureUpdateStatus);
+  }
+
+  async installAppUpdate(): Promise<UpdateStatus> {
     return structuredClone(fixtureUpdateStatus);
   }
 
@@ -2604,7 +2669,7 @@ export const fixtureConfig: Config = {
   concurrency_limit: 3,
   synthesis_debounce_ms: 2000,
   log_retention_days: 30,
-  feature_flags: { multi_repo: false, linked_sessions: false, remote_registry: false },
+  feature_flags: { multi_repo: false, linked_sessions: false, remote_registry: false, developer: false },
   onboarding_complete: true,
   platform: "linux",
   fallback_dir: "/home/dev/src/mads",
@@ -2708,6 +2773,119 @@ export const fixtureConversationImportScan: ConversationImportScan = {
   already_imported: 0,
   looked_for: ["/home/dev/.claude/projects", "/home/dev/.claude/sessions"],
 };
+
+/**
+ * A device modelled on a real one: Claude Code with Claude Desktop's own
+ * copy beside it, codex with its daemon's private copy, goose twice (an old
+ * CLI on PATH and Goose Desktop's bundled CLI) plus the Desktop app itself,
+ * Kiro and Hermes absent, Gemini CLI detect-only, a leftover Copilot config.
+ */
+/** GET /harnesses/updates for the fixture device: goose and claude are behind, codex current. */
+export const fixtureHarnessLatest: Record<string, HarnessLatest> = {
+  "claude-code": { version: "2.1.334", checked_at: "2026-12-02T09:00:00Z", source: "npm @anthropic-ai/claude-code" },
+  codex: { version: "0.172.0", checked_at: "2026-12-02T09:00:00Z", source: "npm @openai/codex" },
+  goose: { version: "1.61.1", checked_at: "2026-12-02T09:00:00Z", source: "GitHub aaif-goose/goose" },
+};
+
+export const fixtureHarnessInventory: HarnessInventory = {
+  scanned_at: "2026-12-01T22:00:00Z",
+  harnesses: [
+    {
+      id: "claude-code",
+      display_name: "Claude Code",
+      adapter: "claude-code",
+      bin: "claude",
+      chosen: "/home/u/.local/bin/claude",
+      chosen_by: "path",
+      config_home: "/home/u/.claude",
+      config_found: true,
+      auth: [{ file: ".credentials.json", means: "signed_in", found: true }],
+      update: { argv: ["/home/u/.local/bin/claude", "update"] },
+      copies: [
+        { path: "/home/u/.local/bin/claude", realpath: "/home/u/.local/share/claude/versions/2.1.322", source: "path", channel: "claude-native", size: 1, mod_time: "2026-11-30T10:00:00Z", version: "2.1.322", chosen: true },
+        { path: "/home/u/.config/Claude/claude-code/2.1.215/claude", realpath: "/home/u/.config/Claude/claude-code/2.1.215/claude", source: "copy", role: "claude-desktop", size: 1, mod_time: "2026-10-01T10:00:00Z", version: "2.1.215" },
+      ],
+    },
+    {
+      id: "codex",
+      display_name: "Codex (ChatGPT)",
+      adapter: "codex",
+      bin: "codex",
+      chosen: "/home/u/.local/bin/codex",
+      chosen_by: "path",
+      config_home: "/home/u/.codex",
+      config_found: true,
+      auth: [{ file: "auth.json", means: "signed_in", found: true }],
+      copies: [
+        { path: "/home/u/.local/bin/codex", realpath: "/home/u/.codex/packages/standalone/releases/0.172.0/bin/codex", source: "path", channel: "codex-standalone", size: 1, mod_time: "2026-11-30T10:00:00Z", version: "0.172.0", chosen: true },
+        { path: "/home/u/.codex/packages/app-server-daemon/current/bin/codex", realpath: "/home/u/.codex/packages/app-server-daemon/releases/0.173.0/bin/codex", source: "copy", role: "codex-daemon", channel: "codex-daemon", size: 1, mod_time: "2026-12-01T09:00:00Z", version: "0.173.0" },
+      ],
+    },
+    {
+      id: "goose",
+      display_name: "goose",
+      adapter: "goose",
+      bin: "goose",
+      chosen: "/home/u/.local/bin/goose",
+      chosen_by: "path",
+      config_home: "/home/u/.config/goose",
+      config_found: true,
+      auth: [{ file: "config.yaml", means: "configured", found: true }],
+      copies: [
+        { path: "/home/u/.local/bin/goose", realpath: "/home/u/.local/bin/goose", source: "path", channel: "goose-installer", size: 1, mod_time: "2026-06-01T10:00:00Z", version: "1.45.0", chosen: true },
+        { path: "/usr/bin/goose", realpath: "/usr/lib/goose/Goose", source: "path", channel: "goose-desktop", desktop_app: true, size: 1, mod_time: "2026-10-31T10:00:00Z" },
+        { path: "/usr/lib/goose/resources/bin/goose", realpath: "/usr/lib/goose/resources/bin/goose", source: "location", channel: "goose-desktop", size: 1, mod_time: "2026-10-31T10:00:00Z", version: "1.57.1" },
+      ],
+      notices: [{ code: "versions_differ", text: "2 copies at different versions (1.45.0, 1.57.1); mads uses /home/u/.local/bin/goose" }],
+      update: { argv: ["/home/u/.local/bin/goose", "update"] },
+    },
+    { id: "hermes", display_name: "Hermes Agent", adapter: "hermes", bin: "hermes-acp", copies: [], config_home: "/home/u/.hermes", config_found: false, auth: [{ file: "auth.json", means: "signed_in", found: false }] },
+    { id: "kiro-cli", display_name: "Kiro CLI", adapter: "kiro-cli", bin: "kiro-cli", copies: [], config_home: "/home/u/.kiro", config_found: false },
+    {
+      id: "gemini",
+      display_name: "Gemini CLI",
+      bin: "gemini",
+      chosen: "/home/u/.nvm/versions/node/v24.18.0/bin/gemini",
+      chosen_by: "path",
+      config_home: "/home/u/.gemini",
+      config_found: true,
+      auth: [{ file: "oauth_creds.json", means: "signed_in", found: true }],
+      copies: [
+        { path: "/home/u/.nvm/versions/node/v24.18.0/bin/gemini", realpath: "/home/u/.nvm/versions/node/v24.18.0/lib/node_modules/@google/gemini-cli/dist/index.js", source: "path", channel: "npm", size: 1, mod_time: "2026-11-20T10:00:00Z", version: "0.30.1", chosen: true },
+      ],
+    },
+    {
+      id: "copilot",
+      display_name: "GitHub Copilot CLI",
+      bin: "copilot",
+      copies: [],
+      config_home: "/home/u/.copilot",
+      config_found: true,
+      notices: [{ code: "config_without_binary", text: "/home/u/.copilot exists but no copilot was found: uninstalled, or installed somewhere mads doesn't look" }],
+    },
+  ],
+};
+
+/** The inventory with pins applied the way the Router applies them. */
+export function applyHarnessPins(inv: HarnessInventory, pins: Map<string, string>): HarnessInventory {
+  return {
+    ...inv,
+    harnesses: inv.harnesses.map((h): Harness => {
+      const pin = pins.get(h.id);
+      if (!pin) return h;
+      return {
+        ...h,
+        pin,
+        chosen: pin,
+        chosen_by: "pin",
+        copies: h.copies.map((c) => ({ ...c, chosen: c.path === pin })),
+        notices: (h.notices ?? []).map((n) =>
+          n.code === "versions_differ" ? { ...n, text: n.text.replace(/mads uses .*$/, `mads uses ${pin}`) } : n,
+        ),
+      };
+    }),
+  };
+}
 
 export const fixturePreflightChecks: PreflightCheck[] = [
   { name: "git", healthy: true, detail: "git version 2.43.0" },

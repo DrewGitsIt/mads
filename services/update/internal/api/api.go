@@ -53,7 +53,7 @@ const (
 // the default manifest URL, the built-in release keys, the default HTTP
 // client. Tests set all three so nothing reaches GitHub.
 type UpdateOptions struct {
-	ManifestURL string // used when Config.UpdateFeedURL is empty
+	ManifestURL string // used unless the developer flag is on and Config.UpdateFeedURL is set
 	Keys        []ed25519.PublicKey
 	HTTP        *http.Client
 	// AppInstalled replaces the check of whether a staged app package is
@@ -62,6 +62,14 @@ type UpdateOptions struct {
 	// WatchEvery is how often Watch reads run/up.json (DefaultWatchEvery
 	// when zero); tests shorten it.
 	WatchEvery time.Duration
+	// The automatic check's clock (autocheck.go). The zero values are
+	// production: a gap of DefaultAutoCheckEvery with DefaultAutoCheckJitter
+	// either side, time.After to wait, and math/rand to jitter. Tests inject
+	// all three so no real time passes.
+	AutoCheckEvery  time.Duration
+	AutoCheckJitter time.Duration
+	AutoCheckAfter  func(time.Duration) <-chan time.Time
+	AutoCheckRand   func() float64 // uniform in [0, 1)
 }
 
 // updateCheck is the last POST /update/check, kept in memory for
@@ -107,7 +115,12 @@ type updateStatus struct {
 	Check          *updateCheck `json:"check"`
 	// NewestKnown is the last verified check, kept across restarts; nil
 	// until one has verified (or when the manifest URL has changed since).
-	NewestKnown    *NewestKnown     `json:"newest_known"`
+	NewestKnown *NewestKnown `json:"newest_known"`
+	// NewestNewer: this is a release build and the newest known release is
+	// newer than it. The one place that ordering is applied for the UI, so
+	// the Settings dot can say "available" from the saved check alone (a dev
+	// build never reads as behind).
+	NewestNewer    bool             `json:"newest_newer"`
 	Stage          updateStage      `json:"stage"`
 	Supervisor     updateSupervisor `json:"supervisor"`
 	PendingRequest *upctl.Request   `json:"pending_request"`
@@ -129,6 +142,8 @@ type Server struct {
 
 	upd    *updater
 	hashes fileHashes
+
+	appInstall sync.Mutex // one install of the old shell's app file at a time
 }
 
 // appFailure is why the app package for a version could not be staged.
@@ -172,6 +187,7 @@ func (s *Server) Handler(health http.HandlerFunc) *http.ServeMux {
 	mux.HandleFunc("POST /update/stage", s.handleUpdateStage)
 	mux.HandleFunc("POST /update/apply", s.handleUpdateApply)
 	mux.HandleFunc("DELETE /update/apply", s.handleUpdateCancel)
+	mux.HandleFunc("POST /update/app/install", s.handleAppInstall)
 	return mux
 }
 
@@ -182,15 +198,18 @@ func (s *Server) store() *installdir.Store {
 	return installdir.New(s.home)
 }
 
-// manifestURL: the Settings value wins, then the injected one, then the
-// default. Read fresh each time so a Settings edit needs no restart.
+// manifestURL: the Settings value wins, but only while the developer feature
+// flag is on (every stable device follows the one releases source; a value
+// stored while testing a prerelease is kept, just not used). Then the injected
+// one (-manifest-url), then the default. Read fresh each time so a Settings
+// edit needs no restart.
 func (s *Server) manifestURL(ctx context.Context) (string, error) {
 	cfg, err := s.data.Config(ctx)
 	if err != nil {
 		return "", err
 	}
 	switch {
-	case cfg.UpdateFeedURL != "":
+	case cfg.FeatureFlags.Developer && cfg.UpdateFeedURL != "":
 		return cfg.UpdateFeedURL, nil
 	case s.opts.ManifestURL != "":
 		return s.opts.ManifestURL, nil
@@ -205,13 +224,25 @@ func (s *Server) trustedKeys() ([]ed25519.PublicKey, error) {
 	return update.TrustedKeys()
 }
 
-// handleUpdateCheck is a user-initiated network call (decision 15): once per
-// click or Settings open, never on a timer.
+// handleUpdateCheck is a click or a Settings open: a check on request. The
+// service also runs one on its own schedule (autocheck.go).
 func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
-	url, err := s.manifestURL(r.Context())
+	res, err := s.runCheck(r.Context())
 	if err != nil {
 		writeErrMsg(w, http.StatusInternalServerError, "update check: ", err)
 		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// runCheck fetches and verifies the manifest at the URL now in force, records
+// what it said (newest known, the last check), and returns it. An unreachable
+// or untrusted manifest is data in the result; only not knowing the URL is an
+// error. Both the click path and the scheduled check come through here.
+func (s *Server) runCheck(ctx context.Context) (updateCheck, error) {
+	url, err := s.manifestURL(ctx)
+	if err != nil {
+		return updateCheck{}, err
 	}
 	s.pruneApps(s.appInfo()) // packages the running app has caught up with
 	res := updateCheck{CurrentVersion: s.version, CheckedAt: time.Now().UTC()}
@@ -221,7 +252,7 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	if keys, kerr := s.trustedKeys(); kerr != nil {
 		res.Detail = "could not load the release keys: " + kerr.Error()
 	} else {
-		ctx, cancel := context.WithTimeout(r.Context(), checkTimeout)
+		ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 		m, signed, err = update.FetchManifest(ctx, s.opts.HTTP, url, keys)
 		cancel()
 		switch {
@@ -256,7 +287,7 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		u.manifest, u.signed = nil, update.SignedManifest{}
 	}
 	u.mu.Unlock()
-	writeJSON(w, http.StatusOK, res)
+	return res, nil
 }
 
 // judgeManifest fills in what a verified manifest means for this Router.
@@ -363,6 +394,11 @@ func (s *Server) updateStatus(ctx context.Context) (updateStatus, error) {
 		return updateStatus{}, err
 	}
 	st := updateStatus{CurrentVersion: s.version, ManifestURL: url, Busy: b, NewestKnown: s.newestKnown(url)}
+	if nk := st.NewestKnown; nk != nil && update.IsRelease(s.version) {
+		if cmp, err := update.CompareVersions(nk.Version, s.version); err == nil && cmp > 0 {
+			st.NewestNewer = true
+		}
+	}
 
 	u := s.upd
 	u.mu.Lock()

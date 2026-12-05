@@ -6,6 +6,8 @@ import { needsPolling } from "../settings/state/updateView";
 import { UPDATE_POLL_MS } from "../settings/state/useUpdateCheck";
 import { getAppBridge } from "../../platform/appBridge";
 import { isEditingText, RELOAD_STUCK_MS, reloadKeyHint, reloadReason, reloadWaitMs, servicesChanged, type ReloadReason } from "./reloadPolicy";
+import { openUpdateNotes } from "./openUpdateNotes";
+import { readKey, whatsNewOffered, WHATS_NEW_KEY, writeKey } from "./updateToast";
 import { useAppUpdate } from "./useAppUpdate";
 import type { AppUpdateState } from "./appUpdateView";
 import { askedBy, fromUpdateStatus, switchInFlight, type UpdateBannerAction, type UpdateBannerState } from "./updateBannerState";
@@ -16,6 +18,8 @@ export const UPDATED_FLAG_KEY = "mads.updatedTo";
 export const PRELOAD_RELOAD_KEY = "mads.preloadReloadAt";
 const PRELOAD_LOOP_GUARD_MS = 30_000;
 const CONFIRMED_MS = 6000;
+/** With "What's new" on offer the confirmation stays long enough to reach for it. */
+const WHATS_NEW_MS = 20_000;
 const RECHECK_THROTTLE_MS = 3000;
 
 // The Router version this window booted against. Module-level so a remount
@@ -80,6 +84,8 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
   const [switched, setSwitched] = useState<Switched | null>(null);
   const [reloadStuck, setReloadStuck] = useState(false);
   const [confirmed, setConfirmed] = useState<string | null>(null);
+  // The version whose "What's new" this confirmation offers (once per version).
+  const [whatsNewFor, setWhatsNewFor] = useState<string | null>(null);
   const sawInFlight = useRef(false);
   const sawSupervised = useRef(false);
   const restartingRef = useRef(false);
@@ -140,12 +146,24 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
     if (flagged) {
       window.sessionStorage.removeItem(UPDATED_FLAG_KEY);
       setConfirmed(flagged);
-      const t = window.setTimeout(() => setConfirmed(null), CONFIRMED_MS);
-      void checkVersion();
-      return () => window.clearTimeout(t);
     }
     void checkVersion();
   }, [checkVersion]);
+
+  // The confirmation clears itself; longer when it carries "What's new".
+  useEffect(() => {
+    if (!confirmed) return;
+    const t = window.setTimeout(() => setConfirmed(null), whatsNewFor === confirmed ? WHATS_NEW_MS : CONFIRMED_MS);
+    return () => window.clearTimeout(t);
+  }, [confirmed, whatsNewFor]);
+
+  // Offer "What's new" once per version, as soon as the status says what the notes are.
+  useEffect(() => {
+    if (!confirmed || whatsNewFor === confirmed) return;
+    if (!whatsNewOffered(confirmed, status, readKey(WHATS_NEW_KEY))) return;
+    writeKey(WHATS_NEW_KEY, confirmed);
+    setWhatsNewFor(confirmed);
+  }, [confirmed, status, whatsNewFor]);
 
   // The re-read triggers: the stream coming back, the window coming back, a dead chunk.
   useEffect(() => {
@@ -256,6 +274,10 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
   const appAct = appUpdate.act;
   const act = useCallback(
     (a: UpdateBannerAction) => {
+      if (a === "whats_new") {
+        setConfirmed(null);
+        return openUpdateNotes();
+      }
       if (a !== "restart_now" && a !== "later") return appAct(a);
       const run = a === "restart_now" ? router.applyUpdate("now") : router.cancelUpdate();
       run.then((s) => s?.stage && setUpdateStatus(s)).catch(() => {});
@@ -272,7 +294,7 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
     };
   else {
     state = fromUpdateStatus(status, { restarting, sawInFlight: sawInFlight.current, sawSupervised: sawSupervised.current });
-    if (state.kind === "none" && confirmed) state = { kind: "confirmed", version: confirmed };
+    if (state.kind === "none" && confirmed) state = { kind: "confirmed", version: confirmed, ...(whatsNewFor === confirmed ? { whatsNew: true } : {}) };
   }
   return { state, app: appUpdate.state, act };
 }

@@ -139,3 +139,23 @@ test("settings: the save bar coming and going doesn't move the page", async ({ p
   await expect(discard).toHaveCount(0);
   expect(await measure()).toEqual(before);
 });
+
+// Settings › Agents & models › Installed agents: the Router's live harness
+// inventory. The shared topology's stand-in dir is empty, so every harness
+// mads drives is listed as not installed; Rescan round-trips.
+test("settings journey: installed agents card lists harnesses and rescans", async ({ page, routerURL }) => {
+  await page.goto(routerURL);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Agents & models" }).click();
+
+  const card = page.locator("#harnesses-card");
+  await expect(card).toBeVisible();
+  for (const id of ["claude-code", "codex", "goose", "hermes", "kiro-cli"]) {
+    await expect(card.locator(`[data-harness="${id}"]`)).toContainText("not installed");
+  }
+  await Promise.all([
+    page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/harnesses/rescan") && r.ok()),
+    card.getByTestId("harnesses-rescan").click(),
+  ]);
+  await expect(card.locator('[data-harness="codex"]')).toContainText("not installed");
+});

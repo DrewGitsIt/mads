@@ -2,10 +2,10 @@ package preflight
 
 import (
 	"context"
-	"os"
 
 	"github.com/drewkidwell/mads/pkg/binlocate"
-	"github.com/drewkidwell/mads/pkg/hermesinstall"
+	"github.com/drewkidwell/mads/pkg/harnesscatalog"
+	"github.com/drewkidwell/mads/pkg/harnessinv"
 )
 
 // providerBinary describes how to detect and version-probe one provider's
@@ -33,63 +33,34 @@ type providerBinary struct {
 	Ready func(path string) error
 }
 
-// knownProviderBinaries is deliberately small and honest: one entry per
-// provider adapter this repo actually ships (providers/claudecode,
-// providers/kirocli, providers/goosecli, providers/hermescli,
-// providers/codexcli).
-var knownProviderBinaries = map[string]providerBinary{
-	"claude-code": {
-		Bin:            "claude",
-		VersionArgs:    []string{"--version"},
-		ParseVersion:   parseSemverish,
-		InstallHint:    "install Claude Code and ensure `claude` is on PATH",
-		InstallURL:     "https://code.claude.com/docs/en/setup",
-		InstallCommand: "curl -fsSL https://claude.ai/install.sh | bash",
-	},
-	"kiro-cli": {
-		Bin:            "kiro-cli",
-		VersionArgs:    []string{"--version"},
-		ParseVersion:   parseSemverish,
-		InstallHint:    "install Kiro CLI and ensure `kiro-cli` is on PATH",
-		InstallURL:     "https://kiro.dev/docs/cli/",
-		InstallCommand: "curl -fsSL https://cli.kiro.dev/install | bash",
-	},
-	"goose": {
-		Bin:         "goose",
-		VersionArgs: []string{"--version"},
-		// `goose --version` prints the bare version with a leading space
-		// (" 1.46.0" / " 1.48.0" / " 1.50.1" — docs/GOOSE-ADAPTER-DESIGN.md);
-		// parseSemverish tolerates that.
-		ParseVersion:   parseSemverish,
-		InstallHint:    "install goose Desktop, or the goose CLI with `goose` on PATH",
-		InstallURL:     "https://goose-docs.ai/docs/getting-started/installation",
-		InstallCommand: "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash",
-	},
-	"hermes": {
-		// The adapter spawns hermes-acp, not the `hermes` CLI, so that is
-		// the binary probed. `hermes-acp --version` prints the bare version
-		// ("0.22.2", acp_adapter/entry.py _print_version).
-		Bin:            "hermes-acp",
-		VersionArgs:    []string{"--version"},
-		ParseVersion:   parseSemverish,
-		InstallHint:    "install Hermes Agent and ensure `hermes-acp` is on PATH (the installer puts it in ~/.local/bin)",
-		InstallURL:     "https://hermes-agent.nousresearch.com/docs/getting-started/installation",
-		InstallCommand: "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash",
-		Ready: func(path string) error {
-			return hermesinstall.Check(path, os.Environ())
-		},
-	},
-	"codex": {
-		Bin:         "codex",
-		VersionArgs: []string{"--version"},
-		// `codex --version` prints "codex-cli 0.154.0" (the ChatGPT app's
-		// bundled copy "codex-cli 0.154.0-alpha.6.2"); parseSemverish takes
-		// the first N.N.N.
-		ParseVersion:   parseSemverish,
-		InstallHint:    "install the Codex CLI and ensure `codex` is on PATH (signing in with ChatGPT happens in codex itself)",
-		InstallURL:     "https://github.com/openai/codex",
-		InstallCommand: "npm install -g @openai/codex",
-	},
+// knownProviderBinaries has one entry per shipped adapter, keyed by its
+// provider.Registry name, built from pkg/harnesscatalog: the binary, its
+// version probe and the vendor's install guidance all come from the
+// catalog's YAML (docs/HARNESS-DETECTION-DESIGN.md D2). What YAML can't
+// express stays here: readyChecks.
+var knownProviderBinaries = fromCatalog()
+
+// readyChecks are the Go-side Ready hooks, by adapter name: the same ones
+// pkg/harnessinv runs before probing (hermes's dependency-install guard).
+var readyChecks = harnessinv.ReadyChecks
+
+func fromCatalog() map[string]providerBinary {
+	out := map[string]providerBinary{}
+	for _, h := range harnesscatalog.All() {
+		if h.Adapter == "" {
+			continue
+		}
+		out[h.Adapter] = providerBinary{
+			Bin:            h.Bin,
+			VersionArgs:    h.Version.Args,
+			ParseVersion:   h.Version.ParseVersion,
+			InstallHint:    h.Install.Hint,
+			InstallURL:     h.Install.URL,
+			InstallCommand: h.Install.Command,
+			Ready:          readyChecks[h.Adapter],
+		}
+	}
+	return out
 }
 
 func checkProviderBinary(ctx context.Context, name string, spec providerBinary) Check {
@@ -120,11 +91,6 @@ func checkProviderBinary(ctx context.Context, name string, spec providerBinary) 
 	if !ok {
 		return Check{Name: checkName, Healthy: true, Detail: "found at " + path + "; version could not be parsed from output"}
 	}
-	if compat, known := compatMatrix[name]; known {
-		if ok, unproven, guidance := compat.evaluate(version); !ok {
-			return Check{Name: checkName, Healthy: false, Warning: unproven, Detail: name + " v" + version + " detected", FixHint: guidance, Version: version}
-		}
-	}
 	return Check{Name: checkName, Healthy: true, Detail: name + " v" + version, Version: version}
 }
 
@@ -150,4 +116,61 @@ func ProviderInstalled(name string) (installed bool, detail string) {
 		}
 	}
 	return true, ""
+}
+
+// checkFromInventory is checkProviderBinary's answer read from the
+// harness inventory instead of a fresh probe: the same rows, with the
+// chosen copy's path, version and the inventory's notices.
+func checkFromInventory(name string, spec providerBinary, inv harnessinv.Inventory) Check {
+	checkName := "provider:" + name
+	notInstalled := Check{
+		Name: checkName, Healthy: false, NotInstalled: true,
+		Detail:     spec.Bin + " not found on PATH or in known install locations",
+		FixHint:    spec.InstallHint,
+		InstallURL: spec.InstallURL, InstallCommand: spec.InstallCommand,
+	}
+	var h *harnessinv.Harness
+	for i := range inv.Harnesses {
+		if inv.Harnesses[i].Adapter == name {
+			h = &inv.Harnesses[i]
+		}
+	}
+	if h == nil {
+		return notInstalled
+	}
+	var chosen *harnessinv.Copy
+	for i := range h.Copies {
+		if h.Copies[i].Chosen {
+			chosen = &h.Copies[i]
+		}
+	}
+	if chosen == nil {
+		for _, c := range h.Copies {
+			if c.DesktopApp {
+				notInstalled.Detail += " (" + c.Path + " is the desktop app, not the CLI)"
+				break
+			}
+		}
+		return notInstalled
+	}
+	path := chosen.Path
+	if chosen.Unusable != "" {
+		notInstalled.Detail = "found at " + path + " but not usable here: " + chosen.Unusable
+		return notInstalled
+	}
+	if chosen.Version == "" {
+		if chosen.VersionError == harnessinv.NoVersionInOutput {
+			return Check{Name: checkName, Healthy: true, Detail: "found at " + path + "; version could not be parsed from output", Path: path}
+		}
+		return Check{Name: checkName, Healthy: false, Detail: "found at " + path + " but version check failed: " + chosen.VersionError, FixHint: spec.InstallHint, Path: path}
+	}
+	version := chosen.Version
+	// Learned compatibility (decision 6): a version that has never started a
+	// session on this device, when an earlier one has, is a caution.
+	for _, n := range h.Notices {
+		if n.Code == harnessinv.NoticeVersionUntried || n.Code == harnessinv.NoticeVersionFailing {
+			return Check{Name: checkName, Healthy: false, Warning: true, Detail: name + " v" + version + " detected", FixHint: n.Text, Version: version, Path: path}
+		}
+	}
+	return Check{Name: checkName, Healthy: true, Detail: name + " v" + version, Version: version, Path: path}
 }

@@ -540,9 +540,62 @@ export function activityLine(env: Envelope, rows: DeviceRow[], now?: Date, prev?
       return line("ok", "Update", [...updateBy(p), `this device now runs ${showVersion(p.to)}`]);
     case "update.rolled_back":
       return line("bad", "Update", [...updateBy(p), `${showVersion(p.to)} didn't come up, so this device went back to ${showVersion(p.from)}${p.reason ? `: ${p.reason}` : ""}`]);
+    case "harness.update_requested":
+    case "harness.update_done":
+    case "harness.update_failed":
+    case "harness.pin_changed":
+      return harnessLine(env.type, p as HarnessActionPayload, actor, line);
     default:
       return line("neutral", "Action", [...actor, humanize(env.type)]);
   }
+}
+
+/**
+ * A paired device's harness action on this device (pkg/contracts
+ * HarnessActionPayload, docs/HARNESS-DETECTION-DESIGN.md increment 4): named
+ * by the device, as Drew asked.
+ */
+function harnessLine(
+  type: string,
+  p: HarnessActionPayload,
+  actor: ActivityPart[],
+  line: (tone: ActivityTone, label: string, parts: ActivityPart[]) => ActivityLine,
+): ActivityLine {
+  const agent = { bold: harnessName(p.harness) };
+  switch (type) {
+    case "harness.update_requested":
+      return line("info", "Agents", [...actor, "asked to update ", agent, p.command ? ` (${p.command})` : ""]);
+    case "harness.update_done":
+      return p.to_version && p.to_version !== p.from_version
+        ? line("ok", "Agents", [...actor, "updated ", agent, ` ${p.from_version ?? "?"} → ${p.to_version}`])
+        : line("neutral", "Agents", [...actor, "updated ", agent, `: still ${p.to_version ?? p.from_version ?? "the same version"}`]);
+    case "harness.update_failed":
+      return line("bad", "Agents", [...actor, "couldn't update ", agent, p.error ? `: ${p.error}` : ""]);
+    default:
+      return line("neutral", "Agents", p.path ? [...actor, "chose which copy of ", agent, " runs: ", p.path] : [...actor, "set ", agent, " back to the copy its terminal runs"]);
+  }
+}
+
+/** HarnessActionPayload (pkg/contracts/harness.go). */
+interface HarnessActionPayload {
+  harness?: string;
+  command?: string;
+  from_version?: string;
+  to_version?: string;
+  error?: string;
+  path?: string;
+}
+
+const HARNESS_NAMES: Record<string, string> = {
+  "claude-code": "Claude Code",
+  codex: "Codex (ChatGPT)",
+  goose: "goose",
+  hermes: "Hermes Agent",
+  "kiro-cli": "Kiro CLI",
+};
+
+function harnessName(id: string | undefined): string {
+  return (id && HARNESS_NAMES[id]) || id || "an agent";
 }
 
 /** "Asked for by mac: " before an update milestone the log says a device asked for (an admin reads who). */
@@ -586,11 +639,16 @@ export interface VersionNote {
  * (decision 5). A custom build (uncommitted changes, decision 7) is shown,
  * never compared, never warned about. This device's own custom build isn't
  * repeated on every row; the bar at the top says it.
+ *
+ * A row with an update waiting (`offer`) shows only "Update available": the
+ * update is the way to make the versions match, so "Different mads" on top of
+ * it is the same news twice. Without an update to offer, "Different mads" stays.
  */
-export function versionNote(row: DeviceRow, host: string): VersionNote | null {
+export function versionNote(row: DeviceRow, host: string, offer: UpdateOffer | null = null): VersionNote | null {
   const v = row.mads_version;
   switch (row.version_compare) {
     case "different":
+      if (offer) return null;
       return {
         text: "Different mads",
         tone: "warn",
@@ -682,7 +740,7 @@ function checkedAt(offer: UpdateOffer): string {
   return when ? ` Last checked ${when}.` : "";
 }
 
-/** The badge beside a row's version tag; additional to "Different mads", never instead. */
+/** The badge beside a row's name. It stands in for "Different mads" (versionNote) when both would show. */
 export function updateBadge(offer: UpdateOffer | null, deviceName: string): UpdateBadge | null {
   if (!offer) return null;
   return {

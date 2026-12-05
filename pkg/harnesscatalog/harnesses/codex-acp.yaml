@@ -1,0 +1,11 @@
+# The official ACP adapter for Codex: detect-only.
+# Source: research §5 (npm @agentclientprotocol/codex-acp).
+schema: 1
+id: codex-acp
+display_name: Codex ACP adapter
+bin: codex-acp
+version:
+  args: [--version]
+  parse: semverish
+channels:
+  - { match: /node_modules/@agentclientprotocol/codex-acp/, channel: npm }

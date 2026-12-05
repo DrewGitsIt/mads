@@ -1,0 +1,23 @@
+# Gemini CLI: detect-only (ACP-native; attachable once declarative
+# providers land). Sources: research §1-4 (README:41-105, paths.ts:19-27).
+schema: 1
+id: gemini
+display_name: Gemini CLI
+bin: gemini
+locations:
+  - /opt/homebrew/bin/gemini     # brew gemini-cli
+  - /usr/local/bin/gemini
+  - /home/linuxbrew/.linuxbrew/bin/gemini
+version:
+  args: [--version]              # bare semver
+  parse: semverish
+config:
+  home: ${GEMINI_CLI_HOME:-~}/.gemini   # GEMINI_CLI_HOME replaces the home dir (paths.ts:19-27)
+auth:
+  - file: oauth_creds.json
+    means: signed_in
+channels:
+  - { match: /node_modules/@google/gemini-cli, channel: npm }
+  - { match: /Cellar/gemini-cli/, channel: homebrew }
+install:
+  url: https://github.com/google-gemini/gemini-cli

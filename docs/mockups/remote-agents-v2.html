@@ -1,0 +1,370 @@
+<!doctype html>
+<!--
+  mads: agents on all my devices (v2). Mockup for Drew's review.
+  ================================================================
+  v1 (remote-agents.html) is kept. Drew's review of v1:
+    - Lean into B (Installed agents works on other devices), but the dropdown is tedious, and there
+      is no "All": the job is "make sure the agents are updated on all my machines, when I want".
+    - Stopping a remote update from the host side: not a concern (narrow window). Dropped.
+    - The host names who asked with the paired device's own name ("drew-mbp").
+
+  v2:
+    - Installed agents gets device chips, not a dropdown: All devices · This device · each paired
+      device that hosts sessions and lets this one control or administer it. A chip's count is how
+      many agents are behind there that this device may update.
+    - All devices (the default once anything is paired) is a grid: agents × devices, each cell the
+      version that device runs, coloured against the newest release. Per agent, "Update N"; for the
+      grid, "Update all (N)". Both confirm with the exact list first; nothing runs without that click.
+    - Cells it can't update are shown but never counted: control-only devices (read-only), copies
+      that update themselves (Goose Desktop, the ChatGPT app), offline devices (last known).
+    - A device chip opens the existing single-device card (copies, "Use this copy") for that device.
+
+  Open from disk. The striped bar is mockup-only.
+
+  Block → TSX
+  -----------
+    .Chips / .Chip ..... NEW HarnessesCard device chips (components/Chip-like, aria-pressed)
+    .Grid / .Cell ...... NEW sections/harnesses/AllDevicesGrid.tsx
+    .Plan .............. NEW sections/harnesses/UpdateAllDialog.tsx (ConfirmDialog body)
+    single device ...... existing HarnessesCard, data source switched to /peers/<device>/harnesses
+-->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<title>mads: agents on all my devices (mockup v2)</title>
+<style>
+:root {
+  --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --sans: -apple-system, "SF Pro Text", BlinkMacSystemFont, "Segoe UI", Ubuntu, Roboto, sans-serif;
+  --r: 8px; --r-sm: 6px; --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px;
+  --fs-chip: 10.5px; --fs-sm: 12.5px; --fs-body: 13px; --fs-ui: 14px;
+}
+[data-theme="dark"] {
+  --bg0: #161107; --bg1: #1c160c; --bg2: #241e14; --bg3: #2b261b; --bg4: #332d22;
+  --line: #3d372c; --line-soft: #2f2a1f; --text: #efeadf; --text2: #bdb8ae; --text3: #878175;
+  --accent: #c18b60; --accent-hover: #cc966a; --accent-soft: rgba(193,139,96,0.16); --accent-ink: #15110d;
+  --ok-soft: #141911; --ok-fg: #aabf9f; --warn-soft: #1e150c; --warn-fg: #d7b287;
+  --bad-soft: #20140f; --bad-fg: #e7aa92; --info-soft: #182029; --info-fg: #a8b9ca;
+  --shadow: 0 12px 28px rgba(0,0,0,.5); color-scheme: dark;
+}
+[data-theme="light"] {
+  --bg0: #fffbf4; --bg1: #fef6e8; --bg2: #f4ecde; --bg3: #eae2d4; --bg4: #dfd7c9;
+  --line: #d3cbbd; --line-soft: #e5ddcf; --text: #26211a; --text2: #6e6961; --text3: #746f66;
+  --accent: #a1642f; --accent-hover: #925c2c; --accent-soft: rgba(161,100,47,.14); --accent-ink: #fdf9f7;
+  --ok-soft: #f2faef; --ok-fg: #59724c; --warn-soft: #fff6ec; --warn-fg: #8f6024;
+  --bad-soft: #fff5f1; --bad-fg: #a15537; --info-soft: #e3effb; --info-fg: #132537;
+  --shadow: 0 12px 28px rgba(38,33,26,.16); color-scheme: light;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--bg0); color: var(--text); font: 13px/1.5 var(--sans); }
+button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+code { font-family: var(--mono); }
+
+/* ===== MOCKUP-ONLY control bar ===== */
+.Mock_bar { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 12px;
+  background: repeating-linear-gradient(135deg, #0b0b0b 0 10px, #141414 10px 20px); border-bottom: 2px dashed #e0b400; color: #ddd; font: 12px -apple-system, sans-serif; }
+.Mock_tag { font-weight: 800; letter-spacing: .08em; color: #111; background: #e0b400; padding: 4px 6px; border-radius: 3px; }
+.Mock_group { display: flex; align-items: center; gap: 4px; }
+.Mock_group > span { color: #999; margin-right: 2px; }
+.Mock_btn { border: 1px solid #555; background: #1d1d1d; color: #ddd; padding: 4px 8px; border-radius: 4px; }
+.Mock_btn[aria-pressed="true"] { background: #e0b400; color: #111; border-color: #e0b400; font-weight: 650; }
+.Mock_note { flex-basis: 100%; color: #bbb; }
+
+/* ===== page ===== */
+.Page { max-width: 860px; margin: 0 auto; padding: var(--space-5) var(--space-4) 80px; }
+.Page h2 { font: 650 18px var(--sans); margin: 0 0 4px; }
+.Page .crumb { color: var(--text3); font-size: var(--fs-sm); margin-bottom: var(--space-4); }
+.Section { margin-bottom: var(--space-5); }
+.Section_title { font: 650 var(--fs-sm) var(--sans); color: var(--text2); text-transform: uppercase; letter-spacing: .04em; margin: 0 0 var(--space-2); }
+
+/* ===== existing components ===== */
+.SettingsCard_card { border: 1px solid var(--line-soft); border-radius: var(--r); background: var(--bg1); }
+.SettingsCard_title { padding: var(--space-3) var(--space-4) 0; font: 650 var(--fs-sm) var(--sans); color: var(--text2); text-transform: uppercase; letter-spacing: .04em; }
+.SettingRow_row { display: grid; grid-template-columns: 1fr auto; gap: var(--space-4); align-items: center; padding: var(--space-3) var(--space-4); }
+.SettingRow_row + .SettingRow_row { border-top: 1px solid var(--line-soft); }
+.SettingRow_labelLine { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.SettingRow_label { font: 500 var(--fs-ui) var(--sans); }
+.SettingRow_help { margin-top: 2px; color: var(--text3); font-size: var(--fs-sm); }
+.SettingRow_dim { opacity: .5; }
+.Tag { white-space: nowrap; padding: 2px 6px; border-radius: 4px; font: 600 var(--fs-chip) var(--sans); text-transform: uppercase; letter-spacing: .05em; }
+.Tag_ok { background: var(--ok-soft); color: var(--ok-fg); } .Tag_bad { background: var(--bad-soft); color: var(--bad-fg); }
+.Tag_warn { background: var(--warn-soft); color: var(--warn-fg); } .Tag_info { background: var(--info-soft); color: var(--info-fg); }
+.Tag_muted { background: var(--bg3); color: var(--text3); }
+.Button { display: inline-flex; align-items: center; gap: 6px; font: 650 var(--fs-sm) var(--sans); border-radius: var(--r-sm); padding: 5px 10px; border: 1px solid transparent; white-space: nowrap; }
+.Button:disabled { opacity: .4; cursor: default; }
+.Button_primary { background: var(--accent); color: var(--accent-ink); }
+.Button_secondary { color: var(--text2); border-color: var(--line); }
+.Button_ghost { color: var(--text2); }
+.path { font: var(--fs-chip) var(--mono); color: var(--text2); overflow-wrap: anywhere; }
+.muted { color: var(--text3); }
+.line_ok { color: var(--ok-fg); } .line_bad { color: var(--bad-fg); } .line_warn { color: var(--warn-fg); } .line_info { color: var(--info-fg); }
+
+/* Paired devices table (abridged from paired-devices-v3) */
+.Paired_table { width: 100%; border-collapse: collapse; }
+.Paired_table th { text-align: left; font: 600 var(--fs-chip) var(--sans); color: var(--text3); text-transform: uppercase; letter-spacing: .05em; padding: var(--space-2) var(--space-4); }
+.Paired_table td { padding: var(--space-3) var(--space-4); border-top: 1px solid var(--line-soft); }
+.Paired_open td { background: var(--bg2); }
+.Paired_detail td { background: var(--bg0); padding: var(--space-4); }
+.Paired_detailTitle { font: 650 var(--fs-chip) var(--sans); color: var(--text3); text-transform: uppercase; letter-spacing: .05em; margin: var(--space-3) 0 var(--space-2); }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok-fg); margin-right: 6px; }
+
+/* ===== NEW DeviceAgents (option A) ===== */
+.Agents_row { display: grid; grid-template-columns: 1fr auto; gap: var(--space-3); align-items: center; padding: var(--space-2) var(--space-4); }
+.Agents_row + .Agents_row { border-top: 1px solid var(--line-soft); }
+.Agents_name { font: 500 var(--fs-body) var(--sans); }
+.Agents_line { font-size: var(--fs-sm); color: var(--text3); }
+.Agents_foot { display: flex; justify-content: space-between; align-items: center; padding: var(--space-2) var(--space-4); border-top: 1px solid var(--line-soft); font-size: var(--fs-sm); color: var(--text3); }
+.Agents_also { padding: var(--space-2) var(--space-4); border-top: 1px solid var(--line-soft); font-size: var(--fs-sm); color: var(--text3); }
+.link { color: var(--accent); }
+.link:hover { text-decoration: underline; }
+
+/* ===== NEW host picker (option B) ===== */
+.HostPick { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg0); font-size: var(--fs-sm); }
+.Lede { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-4) var(--space-2); color: var(--text3); font-size: var(--fs-sm); }
+.Copies { margin: 0; padding: 0 var(--space-4) var(--space-3); list-style: none; }
+.Copies li { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: var(--space-1) 0; border-top: 1px dashed var(--line-soft); }
+
+/* ===== dialog ===== */
+.Dialog_backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; align-items: center; justify-content: center; z-index: 20; }
+.Dialog_backdrop[data-open] { display: flex; }
+.Dialog { width: 460px; background: var(--bg1); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); padding: var(--space-4); }
+.Dialog h3 { font: 650 15px var(--sans); margin: 0 0 var(--space-2); }
+.Dialog p { color: var(--text2); margin: 0 0 var(--space-2); font-size: var(--fs-body); }
+.Dialog_actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-3); }
+
+/* ===== activity ===== */
+.Activity { list-style: none; margin: 0; padding: 0; }
+.Activity li { display: grid; grid-template-columns: 70px 1fr; gap: var(--space-3); padding: var(--space-2) var(--space-4); font-size: var(--fs-sm); }
+.Activity li + li { border-top: 1px solid var(--line-soft); }
+.Activity time { color: var(--text3); }
+.Note { border-left: 3px solid var(--accent); padding: var(--space-2) var(--space-3); background: var(--bg1); color: var(--text2); font-size: var(--fs-sm); margin: var(--space-3) 0; }
+
+/* ===== v2: device chips (no dropdown) ===== */
+.Chips { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 var(--space-4) var(--space-3); }
+.Chip { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--text2); font: 500 var(--fs-sm) var(--sans); display: inline-flex; gap: 6px; align-items: center; }
+.Chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+.Chip_count { font: 650 var(--fs-chip) var(--sans); background: var(--warn-soft); color: var(--warn-fg); border-radius: 999px; padding: 0 6px; }
+.Chip_off { opacity: .55; }
+
+/* ===== v2: All devices grid ===== */
+.Grid { width: 100%; border-collapse: collapse; }
+.Grid th { text-align: left; font: 600 var(--fs-chip) var(--sans); color: var(--text3); text-transform: uppercase; letter-spacing: .05em; padding: var(--space-2) var(--space-3); vertical-align: bottom; }
+.Grid th .sub { display: block; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.Grid td { padding: var(--space-2) var(--space-3); border-top: 1px solid var(--line-soft); vertical-align: middle; }
+.Grid td:first-child, .Grid th:first-child { padding-left: var(--space-4); }
+.Grid td:last-child, .Grid th:last-child { padding-right: var(--space-4); text-align: right; }
+.Grid_agent { font: 500 var(--fs-body) var(--sans); }
+.Grid_latest { font-size: var(--fs-chip); color: var(--text3); }
+.Cell { font: var(--fs-sm) var(--mono); white-space: nowrap; }
+.Cell_ok { color: var(--ok-fg); }
+.Cell_behind { color: var(--warn-fg); }
+.Cell_none { color: var(--text3); }
+.Cell_dim { opacity: .5; }
+.Cell_note { font: var(--fs-chip) var(--sans); color: var(--text3); display: block; }
+.Cell_run { color: var(--info-fg); }
+.Cell_bad { color: var(--bad-fg); }
+.Head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4) var(--space-2); }
+.Head_title { font: 650 var(--fs-sm) var(--sans); color: var(--text2); text-transform: uppercase; letter-spacing: .04em; }
+.Foot { padding: var(--space-2) var(--space-4) var(--space-3); color: var(--text3); font-size: var(--fs-sm); border-top: 1px solid var(--line-soft); }
+.Plan { list-style: none; margin: var(--space-2) 0; padding: 0; max-height: 260px; overflow: auto; border: 1px solid var(--line-soft); border-radius: var(--r-sm); }
+.Plan li { display: grid; grid-template-columns: 20px 1fr; gap: 6px; padding: 6px 10px; font-size: var(--fs-sm); }
+.Plan li + li { border-top: 1px solid var(--line-soft); }
+.Plan code { font-size: var(--fs-chip); color: var(--text3); }
+.Dialog { width: 520px; }
+</style>
+
+</head>
+<body>
+<div class="Mock_bar">
+  <span class="Mock_tag">MOCKUP v2</span>
+  <div class="Mock_group"><span>View</span>
+    <button class="Mock_btn" data-k="view" data-v="all">All devices</button>
+    <button class="Mock_btn" data-k="view" data-v="spark">one device (spark)</button>
+    <button class="Mock_btn" data-k="view" data-v="host">on spark, afterwards</button></div>
+  <div class="Mock_group"><span>Run</span>
+    <button class="Mock_btn" data-k="run" data-v="idle">idle</button>
+    <button class="Mock_btn" data-k="run" data-v="running">updating</button>
+    <button class="Mock_btn" data-k="run" data-v="done">done</button>
+    <button class="Mock_btn" data-k="run" data-v="mixed">done, 1 failed</button></div>
+  <div class="Mock_group"><span>Theme</span>
+    <button class="Mock_btn" data-k="theme" data-v="dark">dark</button>
+    <button class="Mock_btn" data-k="theme" data-v="light">light</button></div>
+  <div class="Mock_note" id="note"></div>
+</div>
+<div class="Page" id="page"></div>
+
+<div class="Dialog_backdrop" id="dlg"><div class="Dialog" role="alertdialog" id="dlgBody"></div></div>
+
+<script>
+const S = { view: "all", run: "idle", theme: "dark", dialog: null };
+
+// This laptop is "drew-mbp". Levels: what each device lets drew-mbp do.
+const DEVICES = [
+  { id: "self", name: "This device", sub: "drew-mbp", level: "self" },
+  { id: "spark", name: "spark", sub: "administer", level: "admin" },
+  { id: "pop-os", name: "pop-os", sub: "administer", level: "admin" },
+  { id: "nuc", name: "nuc", sub: "control: view only", level: "control" },
+  { id: "pi", name: "pi", sub: "offline · as of 3 h", level: "admin", offline: true },
+];
+const LATEST = { "claude-code": "2.1.334", codex: "0.173.0", goose: "1.61.1", hermes: "0.23.6" };
+const AGENTS = [
+  { id: "claude-code", name: "Claude Code" },
+  { id: "codex", name: "Codex (ChatGPT)" },
+  { id: "goose", name: "goose" },
+  { id: "hermes", name: "Hermes Agent" },
+];
+// version per agent per device; {v, cmd} or {v, manual} or null (not installed)
+const V = {
+  "claude-code": { self: { v: "2.1.334", cmd: "claude update" }, spark: { v: "2.1.322", cmd: "claude update" }, "pop-os": { v: "2.1.334", cmd: "claude update" }, nuc: { v: "2.1.299", cmd: "claude update" }, pi: { v: "2.1.322", cmd: "claude update" } },
+  codex: { self: { v: "0.173.0", manual: "ChatGPT app" }, spark: { v: "0.172.0", cmd: "codex update" }, "pop-os": { v: "0.170.0", cmd: "codex update" }, nuc: null, pi: null },
+  goose: { self: { v: "1.61.1", cmd: "goose update" }, spark: { v: "1.45.0", cmd: "goose update" }, "pop-os": { v: "1.57.1", manual: "Goose Desktop" }, nuc: { v: "1.52.0", cmd: "goose update" }, pi: null },
+  hermes: { self: null, spark: null, "pop-os": { v: "0.22.2", cmd: "hermes update" }, nuc: null, pi: null },
+};
+const FAILS = "pop-os/codex"; // the one that fails in "done, 1 failed"
+
+function cmp(a, b) { const p = (x) => x.split(".").map(Number); const [x, y] = [p(a), p(b)]; for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1; return 0; }
+// Can drew-mbp update this cell with a click? (behind, a command, admin or self, online)
+function updatable(agent, dev) {
+  const c = V[agent][dev.id];
+  return !!c && !!c.cmd && cmp(c.v, LATEST[agent]) < 0 && (dev.level === "admin" || dev.level === "self") && !dev.offline;
+}
+function plan(agent) {
+  const out = [];
+  for (const a of agent ? AGENTS.filter((x) => x.id === agent) : AGENTS)
+    for (const d of DEVICES) if (updatable(a.id, d)) out.push({ a, d, c: V[a.id][d.id] });
+  return out;
+}
+function countFor(dev) { return AGENTS.filter((a) => updatable(a.id, dev)).length; }
+
+function cell(agent, dev) {
+  const c = V[agent][dev.id];
+  if (!c) return `<span class="Cell Cell_none">—</span>`;
+  const key = `${dev.id}/${agent}`;
+  const inRun = S.run !== "idle" && updatable(agent, dev);
+  if (inRun && S.run === "running") return `<span class="Cell Cell_run">${c.v} → ${LATEST[agent]}…</span><span class="Cell_note">running ${c.cmd}</span>`;
+  if (inRun && S.run === "mixed" && key === FAILS) return `<span class="Cell Cell_bad">${c.v} ✗</span><span class="Cell_note">update failed · <a class="link" href="#" onclick="return false">output</a></span>`;
+  if (inRun) return `<span class="Cell Cell_ok">${LATEST[agent]} ✓</span><span class="Cell_note">updated just now</span>`;
+  const behind = cmp(c.v, LATEST[agent]) < 0;
+  let note = "";
+  if (behind && c.manual) note = `${c.manual} updates it`;
+  else if (behind && dev.level === "control") note = "view only";
+  else if (dev.offline) note = "last known";
+  return `<span class="Cell ${behind ? "Cell_behind" : "Cell_ok"} ${dev.offline ? "Cell_dim" : ""}">${c.v}</span>${note ? `<span class="Cell_note">${note}</span>` : ""}`;
+}
+
+function chips() {
+  return `<div class="Chips">
+    <button class="Chip" aria-pressed="${S.view === "all"}" onclick="set('view','all')">All devices ${plan().length && S.run === "idle" ? `<span class="Chip_count">${plan().length}</span>` : ""}</button>
+    ${DEVICES.map((d) => {
+      const n = countFor(d);
+      return `<button class="Chip ${d.offline ? "Chip_off" : ""}" aria-pressed="${S.view === "spark" && d.id === "spark"}" onclick="set('view','${d.id === "spark" ? "spark" : "all"}')">${d.name}${n && S.run === "idle" ? `<span class="Chip_count">${n}</span>` : ""}</button>`;
+    }).join("")}
+  </div>`;
+}
+
+function allView() {
+  const p = plan();
+  const running = S.run === "running";
+  const total = p.length;
+  const headBtn = S.run === "idle"
+    ? `<button class="Button Button_primary" ${total ? "" : "disabled"} onclick="ask(null)">Update all (${total})</button>`
+    : running ? `<span class="line_info">Updating ${total} agents on 3 devices…</span>` : S.run === "mixed" ? `<span class="line_bad">${total - 1} updated · 1 failed</span>` : `<span class="line_ok">All ${total} updated</span>`;
+  return `
+  <h2>Agents &amp; models</h2><div class="crumb">Settings › Agents &amp; models</div>
+  <div class="SettingsCard_card">
+    <div class="Head"><span class="Head_title">Installed agents</span><span>${headBtn} <button class="Button Button_ghost">Rescan all</button></span></div>
+    ${chips()}
+    <table class="Grid">
+      <tr><th>Agent</th>${DEVICES.map((d) => `<th>${d.name}<span class="sub">${d.sub}</span></th>`).join("")}<th></th></tr>
+      ${AGENTS.map((a) => {
+        const n = plan(a.id).length;
+        const btn = S.run === "idle" && n ? `<button class="Button Button_secondary" onclick="ask('${a.id}')">Update ${n}</button>` : "";
+        return `<tr><td><div class="Grid_agent">${a.name}</div><div class="Grid_latest">newest ${LATEST[a.id]}</div></td>${DEVICES.map((d) => `<td>${cell(a.id, d)}</td>`).join("")}<td>${btn}</td></tr>`;
+      }).join("")}
+    </table>
+    <div class="Foot">Counts include only agents this device may update: behind the newest release, on a device that lets <b>drew-mbp</b> administer it, with an update command for how that copy was installed. nuc only lets drew-mbp control it: its versions show, but it isn't counted. pi is offline: last known versions.
+    ${S.run === "mixed" ? `<br><span class="line_bad">codex on pop-os: <code>codex update</code> exited 1 (npm EACCES).</span> <a class="link" href="#" onclick="return false">Show output</a> · <a class="link" href="#" onclick="return false">Retry</a>` : ""}</div>
+  </div>
+  <div class="Note">Also on these devices (mads can't run them yet): Gemini CLI on drew-mbp and spark · OpenCode on pop-os.</div>`;
+}
+
+function sparkView() {
+  return `
+  <h2>Agents &amp; models</h2><div class="crumb">Settings › Agents &amp; models</div>
+  <div class="SettingsCard_card">
+    <div class="Head"><span class="Head_title">Installed agents</span><span><button class="Button Button_ghost">Rescan</button></span></div>
+    ${chips()}
+    <div class="Lede"><span>The agent CLIs on <b>spark</b>, and the copy it runs. spark lets drew-mbp administer it.</span></div>
+    <div class="SettingRow_row"><div>
+      <div class="SettingRow_labelLine"><span class="SettingRow_label">goose</span><span class="Tag Tag_ok">v1.45.0</span><span class="Tag Tag_ok">configured</span><span class="Tag Tag_warn">v1.61.1 available</span></div>
+      <div class="SettingRow_help"><span class="path">/home/drew/.local/bin/goose</span> · goose installer</div>
+      <div class="SettingRow_help">2 copies at different versions (1.45.0, 1.57.1); spark uses /home/drew/.local/bin/goose</div>
+      <div class="SettingRow_help"><span class="link">3 copies ▴</span></div></div>
+      <div><button class="Button Button_primary" onclick="ask('goose','spark')">Update to v1.61.1</button></div></div>
+    <ul class="Copies">
+      <li><span><span class="path">/home/drew/.local/bin/goose</span><br><span class="muted">v1.45.0 · goose installer</span></span><span class="Tag Tag_ok">in use</span></li>
+      <li><span><span class="path">/usr/bin/goose</span><br><span class="muted">desktop app, not the CLI</span></span><span></span></li>
+      <li><span><span class="path">/usr/lib/goose/resources/bin/goose</span><br><span class="muted">v1.57.1 · Goose Desktop</span></span><button class="Button Button_secondary">Use this copy</button></li>
+    </ul>
+    <div class="SettingRow_row"><div><div class="SettingRow_labelLine"><span class="SettingRow_label">Codex (ChatGPT)</span><span class="Tag Tag_ok">v0.172.0</span><span class="Tag Tag_ok">signed in</span><span class="Tag Tag_warn">v0.173.0 available</span></div>
+      <div class="SettingRow_help"><span class="path">/home/drew/.local/bin/codex</span> · standalone installer</div></div>
+      <div><button class="Button Button_primary" onclick="ask('codex','spark')">Update to v0.173.0</button></div></div>
+    <div class="SettingRow_row"><div><div class="SettingRow_labelLine"><span class="SettingRow_label">Claude Code</span><span class="Tag Tag_ok">v2.1.322</span><span class="Tag Tag_ok">signed in</span><span class="Tag Tag_warn">v2.1.334 available</span></div>
+      <div class="SettingRow_help"><span class="path">/home/drew/.local/bin/claude</span> · native installer</div></div>
+      <div><button class="Button Button_primary" onclick="ask('claude-code','spark')">Update to v2.1.334</button></div></div>
+  </div>
+  <div class="Note">The same card as This device, reading spark through <code>/peers/spark/harnesses</code>. A device that only lets drew-mbp <b>control</b> it (nuc) shows the same card read-only: no Update, no Use this copy.</div>`;
+}
+
+function hostView() {
+  return `
+  <h2>On spark, afterwards</h2><div class="crumb">What spark's own user sees after drew-mbp's "Update all". Nothing is pushed; it's in places they already look.</div>
+  <div class="Section"><div class="Section_title">spark · Settings › Agents &amp; models › Installed agents (This device chip)</div>
+  <div class="SettingsCard_card"><div class="SettingRow_row"><div>
+    <div class="SettingRow_labelLine"><span class="SettingRow_label">goose</span><span class="Tag Tag_ok">v1.61.1</span><span class="Tag Tag_info">updated by drew-mbp</span></div>
+    <div class="SettingRow_help"><span class="path">/home/drew/.local/bin/goose</span> · goose installer</div></div><div></div></div></div></div>
+  <div class="Section"><div class="Section_title">A goose session running on spark (the existing banner)</div>
+  <div class="SettingsCard_card" style="padding:10px 14px;border-color:var(--info-fg)"><b>goose was updated to 1.61.1 by drew-mbp</b> · This session started on goose 1.45.0 and keeps running it until the agent restarts. <button class="Button Button_ghost">Restart agent</button></div></div>
+  <div class="Section"><div class="Section_title">spark · Settings › Paired devices › drew-mbp › Activity</div>
+  <div class="SettingsCard_card"><ul class="Activity">
+    <li><time>now</time><span>drew-mbp updated <b>Claude Code</b> 2.1.322 → 2.1.334</span></li>
+    <li><time>now</time><span>drew-mbp updated <b>Codex (ChatGPT)</b> 0.172.0 → 0.173.0</span></li>
+    <li><time>now</time><span>drew-mbp updated <b>goose</b> 1.45.0 → 1.61.1</span></li>
+    <li><time>1 min</time><span>drew-mbp asked to update <b>3 agents</b></span></li>
+  </ul></div></div>`;
+}
+
+function ask(agent, only) {
+  let p = plan(agent);
+  if (only) p = p.filter((x) => x.d.id === only);
+  const devs = new Set(p.map((x) => x.d.id)).size;
+  const title = only ? `Update ${p[0].a.name} on ${only} to v${LATEST[p[0].a.id]}?` : agent ? `Update ${p[0].a.name} on ${devs} ${devs === 1 ? "device" : "devices"}?` : `Update ${p.length} agents on ${devs} devices?`;
+  document.getElementById("dlgBody").innerHTML = `
+    <h3>${title}</h3>
+    <p>Each device runs its own update command now. Untick any you want to leave.</p>
+    <ul class="Plan">${p.map((x) => `<li><input type="checkbox" checked><span><b>${x.a.name}</b> on ${x.d.id === "self" ? "this device" : x.d.name}: ${x.c.v} → ${LATEST[x.a.id]}<br><code>${x.c.cmd}</code></span></li>`).join("")}</ul>
+    <p class="muted">3 running sessions use these agents (2 on spark, 1 on pop-os): they keep their version until their agent restarts. Each device's activity log records the update as asked by drew-mbp.</p>
+    <div class="Dialog_actions"><button class="Button Button_ghost" onclick="closeDlg()">Cancel</button>
+      <button class="Button Button_primary" onclick="closeDlg(); set('run','running')">Update ${p.length}</button></div>`;
+  document.getElementById("dlg").setAttribute("data-open", "");
+}
+function closeDlg() { document.getElementById("dlg").removeAttribute("data-open"); }
+function set(k, v) { S[k] = v; render(); }
+
+const NOTES = {
+  all: "All devices: agents × devices. Amber = behind the newest release. \"Update N\" per agent, \"Update all\" for the whole grid; both confirm with the list first.",
+  spark: "One device: click a device chip. The existing card (copies, Use this copy) for that device.",
+  host: "Host side: spark's user afterwards. Names the paired device (drew-mbp), per Drew's review.",
+};
+function render() {
+  document.documentElement.dataset.theme = S.theme;
+  for (const b of document.querySelectorAll(".Mock_btn")) b.setAttribute("aria-pressed", String(S[b.dataset.k] === b.dataset.v));
+  document.getElementById("note").textContent = NOTES[S.view];
+  document.getElementById("page").innerHTML = S.view === "all" ? allView() : S.view === "spark" ? sparkView() : hostView();
+}
+for (const b of document.querySelectorAll(".Mock_btn")) b.addEventListener("click", () => set(b.dataset.k, b.dataset.v));
+document.addEventListener("keydown", (e) => e.key === "Escape" && closeDlg());
+render();
+</script>
+</body>
+</html>

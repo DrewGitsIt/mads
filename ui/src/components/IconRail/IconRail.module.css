@@ -105,6 +105,11 @@
   box-shadow: 0 0 0 2px var(--bg1);
 }
 
+/* a heads-up rather than a thing to finish (an update is available, not yet downloaded). */
+.badgeInfo {
+  background: var(--info);
+}
+
 .label {
   font: 600 var(--fs-sm) var(--sans);
 }
