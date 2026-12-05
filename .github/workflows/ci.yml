@@ -172,8 +172,9 @@ jobs:
   # dispatch only, never pull_request — macOS minutes cost ~10x Linux. The
   # Linux jobs above keep running on every trigger. No ui-smoke here until
   # the on-device confirmation (B2') lands.
+  # On pull requests too: PR #1's macOS-only test failures (/var vs
+  # /private/var) reached main because this job didn't run on them.
   macos:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
