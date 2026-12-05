@@ -332,6 +332,165 @@ Open, to settle while building:
 
 Mockup: `docs/mockups/update-one-click.html`.
 
+### As built (one-click mechanism, 2026-12-05)
+
+The backend and the Electron main process, not the new React screens (the
+Update card, the countdown panel and the "Updated" notice are the next step).
+The existing About card and banner keep working, with "Restart now" gone.
+
+- **Background download (decision 27).** `update_auto_download` (a `*bool`;
+  absent means on; `UpdateAutoDownloadOn()`; not part of a profile) sits
+  beside `update_auto_check`, with a "Download updates automatically" switch
+  under it in About. After every check, scheduled or clicked, the Update
+  Service stages what is left of the release (the services, and the package
+  for the shell's kind) through the same `beginStage` that
+  `POST /update/stage` uses, so "already staged" means one thing and nothing
+  is fetched twice. (`services/update/internal/api/autostage.go`)
+  - A dev build never stages: its check records no manifest.
+  - **Decided: it stages only while a live `mads up` supervises the device.**
+    Without one nothing could carry out the switch (the same device a remote
+    request refuses as `not_supervised`), so about 200 MB would sit on disk
+    for nothing. Staging by hand (`POST /update/stage`, `mads update stage`)
+    still works there; only the switch is gated.
+  - `mads up` writes `run/up.json` when it is ready, and the shell's identity
+    is in it. The Update Service's first check can come before that, so its
+    watcher looks again every tick (config read at most every 10 s while the
+    switch is off): the offer is acted on once per (check, shell kind), and
+    the shell's package is fetched when the shell shows up after the services
+    were staged.
+  - A failed download is not retried until the next check, a manual one
+    included. The status says it failed.
+  - A stage request that arrives while a download runs (the automatic one,
+    when a paired device's request comes in) joins it: 200, not 409. A paired
+    device that joined is named in `update.staged`.
+  - `update.requested` moved from stage to apply: a background download has
+    no requester yet. It is written once per pending request (a repeat of the
+    same pending request says nothing; withdrawn and asked again is a new
+    one). A paired device's was always the Router's runner's.
+- **An update always waits (decision 29).** `POST /update/apply` takes
+  `when_idle` only; `now` is a 400, for the UI and for a paired device. The
+  busy count is in `GET /update/status` as `busy` (`turns`, `pipeline_tasks`)
+  and, while waiting, `supervisor.switch.busy`, which is what "Waiting for N
+  sessions" reads. `mads update apply` lost `--now`; `mads versions install
+  DIR --apply --now` still works (it writes the request file itself, for a
+  developer at a terminal), and `scripts/release-upgrade-test.sh` applies
+  `when_idle` (its test device is idle). The UI's About and banner offer
+  *Restart when idle* and *Later* only; `pending_request.mode == "now"` from
+  that CLI still reads as "Restarting…".
+- **The countdown (decisions 30 and 32).** With a shell attached
+  (`up.json.app`), an idle device does not stop its services at once. `mads
+  up` writes phase `countdown` (`deadline`, `countdown_seconds`: 3) and waits
+  for the window's answer, then re-checks idle (work that started meanwhile
+  puts it back to waiting) and switches. (`cmd/mads/up_countdown.go`)
+  - The window answers `POST /update/countdown {"action":"proceed"|"cancel"}`
+    (Router route, `Deny` over the mesh; `RouterClient.answerUpdateCountdown`).
+    Proceed writes `run/update-proceed.json` naming the request, so a stale
+    answer releases nothing. Cancel withdraws the request, as *Later* does.
+  - **No answer is the bound:** `mads up` goes ahead at the deadline, 3 s plus
+    4 s of grace for the window to notice (`MADS_UP_COUNTDOWN` and
+    `MADS_UP_COUNTDOWN_GRACE` shorten it for tests). That covers a host nobody
+    is looking at, a closed window, an older shell and a remote update. Headless
+    (no shell) and a developer's `--now` skip it.
+  - **Why the shell cannot quit early:** the shell acts only on `done`. A
+    countdown that is cancelled never reaches `done`, and one nobody answers
+    is released by `mads up` itself, so no separate "hold" IPC was needed in
+    main. It blocks `mads up`'s loop for at most those 7 s.
+- **One restart: option A, with the spike's conditions.** The order is: the
+  click (prompts, below), *wait for idle*, countdown, `mads up` switches in
+  place as before, the new `mads up` records the outcome, the shell puts the
+  new app file in place and relaunches once.
+  - **Decided: the AppImage is swapped after the services switch, not before
+    it** (spike option D, "swap ordered after done"). Before it, a services
+    rollback would leave the new app on disk over old services, and every later
+    start would try the failed version again (the spike's B finding). The
+    gate on an app that must come first is unchanged: a release that needs a
+    newer shell is refused until its package is installed, which the existing
+    auto-install does before the apply; at `done` the file is then already in
+    place and the shell only relaunches. If the file can't be replaced the
+    services stay switched and the old window reloads itself as today.
+  - **The event ordering (spike finding b), fixed by the writer, not a timer.**
+    Quitting clears `run/up.json` before the watcher's 2 s poll reads it, so
+    a relaunch on `done` lost `update.switched` 3 of 3. Now the new `mads up`
+    asks the Update Service to write the outcome's milestone
+    (`POST /update/milestones/flush`, direct, not through the Router) the
+    moment it is ready, retrying for up to 30 s, and marks the switch
+    `recorded` in `up.json` once the Update Service says it is in the log.
+    The shell relaunches on `done` and `recorded`, and goes on anyway after
+    15 s (logging that it did). The flush and the watcher take one lock for
+    check, append and marker, so the event is still written once however they
+    race (tested with eight writers). Rejected: waiting a fixed time (guess),
+    polling a milestones field in the status (the shell would need the token and
+    a Router that is restarting). Known gap: if the Update Service is down for
+    those 15 s the event can still be lost, as it could before.
+  - `UpdateCoordinator` (`ui/electron/updateFlow.ts`) polls `up.json` every
+    250 ms. A switch already finished when the shell started is not acted on.
+    It acts only if the staged app is for the release the services just
+    switched to (a developer's `versions install --apply` is not the app's
+    moment), once per request.
+- **Prompts at the click (task 4).** `window.mads.app.prepareUpdate()`
+  (`app:prepare-update`): a deb runs `pkexec` now, a mac bundle the user can't
+  write runs the admin dialog now; a cancelled prompt aborts the update and
+  nothing has changed. An AppImage never prompts, a writable mac bundle
+  doesn't either (both are replaced after the switch), and an AppImage in a
+  read-only folder answers `blocked` up front (the services still update).
+  After the countdown only unprivileged steps remain.
+  - **Remote updates never prompt.** On a deb or an admin-only mac host the app
+    update is left pending for the local user (logged); the services switch
+    and the window reloads itself. An AppImage or writable mac host relaunches
+    after a remote update, after the same countdown, which the host's user can
+    cancel. This is the product call the spike asked for, made the cautious way.
+  - For a deb, and a mac with the admin dialog, the new app is on disk while
+    the old services run through the wait (the spike's catch). The startup
+    safety net it asked for (back up and switch at app start) is not built.
+- **The watchdog (task 5).** The AppImage relaunch helper
+  (`ui/electron/relaunchWatch.ts`) stays alive after starting the new app in
+  its own session. The new shell writes `run/shell-ready.json
+  {version,pid,at}` after its window first loads the app. If a file newer than
+  the helper's start naming the expected version doesn't appear in 30 s, or the
+  app exits first, the helper kills the new app's session, renames
+  `<app>.previous` over the AppImage, starts it with the same flags, and logs
+  to `logs/relaunch.log`. Services, database and `current` are left on the new
+  version; the old app never downgrades them. Tested with the helper script
+  run for real against stand-in apps (ready, hung, crashed at once, stale file,
+  wrong version, no `.previous`, plain `sh`).
+  - **Mac and deb would need:** a mac relaunch is `app.relaunch()` with no
+    helper, so it needs one (a detached shell outside the bundle, waiting for the
+    pid) and a restore from `<name>.previous`, a `ditto` of the kept bundle,
+    through the admin dialog if the bundle isn't writable. A deb has no kept
+    previous at all (`apt` replaced it), so a restore would mean keeping the old
+    `.deb` and a root helper to reinstall it: that is a prompt in a failure path,
+    so for a deb the answer is probably to say what happened and offer the
+    release page.
+- **Remote updates (decisions 25 and 26).** The five milestones are still
+  written once each. `requested` for a paired device is the Router's runner's,
+  for a local one the apply's; `staged` the download's; `waiting` and
+  `switched`/`rolled_back` from `up.json`, the last two now also by the flush.
+
+End to end on Linux (`scripts/oneclickupdate`, `go test ./scripts/oneclickupdate`):
+two real builds stamped v9.1.0 and v9.1.1, a real headless `mads up` in a temp
+home on free ports, a signed release on 127.0.0.1, then the same with a shell
+attached. On this machine (pop-os, 16 cores, warm cache, no sessions, no
+mesh network, tiny database): the check 8 ms; the download 0.7 s after it with
+no stage call; headless, apply to `done` and `recorded` 2.2 s (up to 2 s of
+that is `mads up` picking the request up on its 2 s poll; the switch itself is
+about 0.9 s); with a shell, the countdown (3 s) answered 4.3 s after the
+click (the pick-up lag again, then the 3 s) and `done` 1.0 s after that, 5.3 s
+from the click in all. The quit then takes 0.09 s, and the `update.switched` event is in
+the log once after it. Not run: a real Electron relaunch (the coordinator needs
+a packaged app; the AppImage is not built here, and a visible window would sit
+on the live desktop), a deb, a Mac.
+
+Not done:
+- the new React UI (countdown panel with the 3, 2, 1 and *Cancel*, the single
+  *Update* button, the "Updated to vX" notice);
+- the request pick-up lag (`upPollEvery`, 2 s): the shell could write the
+  request and nudge `mads up`;
+- the startup safety net (option B's mechanism), the watchdog for deb and mac,
+  clearing a consumed `<app>.previous`;
+- relaunching while a dock shell is busy still asks first (the QuitGuard's
+  dialog), which on an unattended host holds the relaunch, with the services
+  already switched.
+
 ## The problem today
 
 - **Every build reports `"dev"`** (`cmd/mads/version.go`). Two devices on
