@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ChatRenderer, type ChatRendererProps } from "./ChatRenderer";
 import type { PermissionRequest, ToolStatus, ToolUse } from "../../router/types";
 import type { KeyedRow } from "../keyed/conversation";
@@ -195,20 +195,24 @@ describe("ChatRenderer — a streamed delta re-renders only what it changed", ()
     expect(seen.rows).toEqual(["t2"]);
   });
 
-  it("still finds and counts matches in memoized groups when a query arrives, and steps between them", () => {
+  it("still finds and counts matches in memoized groups when a query arrives, and steps between them", async () => {
     const onFindStatus = vi.fn();
     const c = setup({ onFindStatus });
     const find: FindRequest = { query: " out", matchCase: false, skipTools: false, step: 0, dir: 1 };
     c.update({ find });
-    expect(onFindStatus.mock.calls.at(-1)?.[0]).toMatchObject({ count: 2, current: 0 });
+    // The transcript's matches are found in 4 ms slices between frames, so on a busy machine they land
+    // after the render: wait for the status they produce, not for the render itself.
+    const status = () => onFindStatus.mock.calls.at(-1)?.[0];
+    await waitFor(() => expect(status()).toMatchObject({ count: 2, current: 0 }), { timeout: 10_000 });
     const current = () =>
       screen.getAllByTestId("activity-row").findIndex((r) => r.hasAttribute("data-find-row-current"));
-    expect(current()).toBe(0);
+    // The current row is marked by a render after the status (a transition), so it can land later still.
+    await waitFor(() => expect(current()).toBe(0), { timeout: 10_000 });
     // The other group's row counts its hit.
     expect(screen.getByLabelText("1 match")).toBeTruthy();
     c.update({ find: { ...find, step: 1 } });
-    expect(onFindStatus.mock.calls.at(-1)?.[0]).toMatchObject({ count: 2, current: 1 });
-    expect(current()).toBe(1);
+    await waitFor(() => expect(status()).toMatchObject({ count: 2, current: 1 }), { timeout: 10_000 });
+    await waitFor(() => expect(current()).toBe(1), { timeout: 10_000 });
     c.update({ find: undefined });
     expect(screen.queryByLabelText("1 match")).toBeNull();
     expect(current()).toBe(-1);

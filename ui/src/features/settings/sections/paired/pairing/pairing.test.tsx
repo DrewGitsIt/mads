@@ -11,8 +11,12 @@ import { fp, MAC, row, SELF, stubRouter, type Call } from "../testRouter";
 
 const SPARK_FP = fp("K");
 
+// Fixed once: a test comparing the code it typed with the one it posted would
+// otherwise fail when the clock ticks over a second in between.
+const EXPIRES = Math.floor(Date.now() / 1000) + 300;
+
 function code(over: Record<string, unknown> = {}): string {
-  const body = { n: "spark", u: "http://spark.ts.net:17380", f: SPARK_FP, e: Math.floor(Date.now() / 1000) + 300, s: btoa("x".repeat(32)).replace(/=+$/, ""), ...over };
+  const body = { n: "spark", u: "http://spark.ts.net:17380", f: SPARK_FP, e: EXPIRES, s: btoa("x".repeat(32)).replace(/=+$/, ""), ...over };
   return `mads-pair-1:${btoa(JSON.stringify(body)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
 }
 

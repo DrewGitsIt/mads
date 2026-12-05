@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { ChatRenderer } from "../ChatRenderer/ChatRenderer";
 import { HeldUpdates } from "../HeldUpdates/HeldUpdates";
 import type { TranscriptMessage } from "../../router/types";
@@ -49,19 +49,24 @@ function setup(msgs: TranscriptMessage[], find: Partial<FindRequest>) {
   };
 }
 
+/** The transcript's matches arrive in 4 ms slices between frames (useTranscriptMatches), and the status only follows once they're in. On a loaded machine a slice runs out before the work does, so a search's status is waited for, never read straight after render. Long: it's only a ceiling. */
+const settled = (status: () => FindStatus | undefined, match: object) =>
+  waitFor(() => expect(status()).toMatchObject(match), { timeout: 20_000 });
+
 const groupHead = () => screen.getByTestId("activity-group").querySelector("button")!;
 
 describe("find in conversation", () => {
-  it("counts matches in prose and in a collapsed group's input and output, in stream order", () => {
+  it("counts matches in prose and in a collapsed group's input and output, in stream order", async () => {
     const f = setup(messages, { query: "worktree" });
-    expect(f.status()).toMatchObject({ count: 4, current: 0 });
+    await settled(f.status, { count: 4, current: 0 });
     // Closed, the group says how many it holds.
     expect(groupHead().getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByLabelText("2 matches")).toBeTruthy();
   });
 
-  it("opens the group on its match, shows it in context, and closes it again on moving on", () => {
+  it("opens the group on its match, shows it in context, and closes it again on moving on", async () => {
     const f = setup(messages, { query: "worktree" });
+    await settled(f.status, { count: 4, current: 0 });
     f.step();
     expect(f.status()).toMatchObject({ current: 1 });
     expect(groupHead().getAttribute("aria-expanded")).toBe("true");
@@ -85,20 +90,20 @@ describe("find in conversation", () => {
     expect(f.status()).toMatchObject({ current: 3 });
   });
 
-  it("leaves tool calls and output out when asked", () => {
+  it("leaves tool calls and output out when asked", async () => {
     const f = setup(messages, { query: "worktree", skipTools: true });
-    expect(f.status()).toMatchObject({ count: 2 });
+    await settled(f.status, { count: 2 });
     expect(screen.queryByLabelText("2 matches")).toBeNull();
   });
 
-  it("matches case only when asked", () => {
+  it("matches case only when asked", async () => {
     const f = setup(messages, { query: "Worktree" });
-    expect(f.status()).toMatchObject({ count: 4 });
+    await settled(f.status, { count: 4 });
     f.set({ matchCase: true });
-    expect(f.status()).toMatchObject({ count: 0, current: -1 });
+    await settled(f.status, { count: 0, current: -1 });
   });
 
-  it("searches a compaction summary behind its disclosure, and opens it on its match", () => {
+  it("searches a compaction summary behind its disclosure, and opens it on its match", async () => {
     const f = setup(
       [
         { role: "compact", text: "We set up a worktree and ran setup.", compact: { trigger: "auto" } },
@@ -106,7 +111,7 @@ describe("find in conversation", () => {
       ],
       { query: "worktree" },
     );
-    expect(f.status()).toMatchObject({ count: 2, current: 0 });
+    await settled(f.status, { count: 2, current: 0 });
     // Current is in the summary: it shows.
     expect(screen.getByRole("button", { name: "Hide summary" })).toBeTruthy();
     f.step();
@@ -114,7 +119,7 @@ describe("find in conversation", () => {
     expect(screen.getByText("1 match")).toBeTruthy();
   });
 
-  it("doesn't count chrome: the Copy button, timestamps, the not-delivered line", () => {
+  it("doesn't count chrome: the Copy button, timestamps, the not-delivered line", async () => {
     const f = setup(
       [
         { role: "user", text: "copy this" },
@@ -123,12 +128,12 @@ describe("find in conversation", () => {
       ],
       { query: "copy" },
     );
-    expect(f.status()).toMatchObject({ count: 2 });
+    await settled(f.status, { count: 2 });
     const f2 = setup([{ role: "user", text: "hi", timestamp: "2026-10-12T10:00:00Z" }], { query: "10" });
-    expect(f2.status()).toMatchObject({ count: 0 });
+    await settled(f2.status, { count: 0 });
   });
 
-  it("measures a group once however many matches it holds, and ticks it once", () => {
+  it("measures a group once however many matches it holds, and ticks it once", async () => {
     const output = Array.from({ length: 500 }, (_, i) => `line ${i}: worktree`).join("\n");
     const msgs: TranscriptMessage[] = [
       { role: "tool", tool: { id: "tu1", name: "Bash", input: { command: "ls" } } },
@@ -136,7 +141,7 @@ describe("find in conversation", () => {
     ];
     const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
     const f = setup(msgs, { query: "worktree" });
-    expect(f.status()).toMatchObject({ count: 500, ticks: [expect.any(Number)] });
+    await settled(f.status, { count: 500, ticks: [expect.any(Number)] });
     // A few for the scroller and the reveal; never one (or three) per match.
     expect(rect.mock.calls.length).toBeLessThan(50);
     rect.mockRestore();
@@ -157,14 +162,15 @@ describe("find in conversation", () => {
       return mark.previousSibling?.textContent?.match(/line (\d+): $/)?.[1];
     };
 
-    it("counts up to the cap exactly", () => {
+    it("counts up to the cap exactly", async () => {
       const f = setup(lines(FIND_CAP), { query: "worktree" });
-      expect(f.status()).toMatchObject({ count: FIND_CAP, capped: false, current: 0 });
+      await settled(f.status, { count: FIND_CAP, capped: false, current: 0 });
     });
 
-    it("says there are more, and steps over every match, wrapping at the ends", () => {
+    // 1,200 steps over a 1,500-line render: ~2 s alone, several times that on a busy runner.
+    it("says there are more, and steps over every match, wrapping at the ends", { timeout: 60_000 }, async () => {
       const f = setup(lines(1500), { query: "worktree" });
-      expect(f.status()).toMatchObject({ count: FIND_CAP, capped: true, current: -1 });
+      await settled(f.status, { count: FIND_CAP, capped: true, current: -1 });
       f.step();
       expect(line()).toBe("1");
       f.step(-1);
@@ -179,14 +185,15 @@ describe("find in conversation", () => {
     });
   });
 
-  it("reports nothing, and paints nothing, with no query", () => {
+  it("reports nothing, and paints nothing, with no query", async () => {
     const f = setup(messages, { query: "worktree" });
+    await settled(f.status, { count: 4 });
     f.set({ query: "" });
     expect(f.status()).toEqual({ count: 0, capped: false, current: -1, ticks: [], currentTick: -1 });
     expect(screen.queryByLabelText("2 matches")).toBeNull();
   });
 
-  it("searches the held updates list at the stream's tail, but not its times or buttons", () => {
+  it("searches the held updates list at the stream's tail, but not its times or buttons", async () => {
     const onStatus = vi.fn<(s: FindStatus) => void>();
     const held = [1, 2].map((id) => ({
       id,
@@ -215,6 +222,6 @@ describe("find in conversation", () => {
       />,
     );
     // The transcript's 4, then one per held row.
-    expect(onStatus.mock.calls.at(-1)?.[0]).toMatchObject({ count: 6 });
+    await settled(() => onStatus.mock.calls.at(-1)?.[0], { count: 6 });
   });
 });

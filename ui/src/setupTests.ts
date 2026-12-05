@@ -1,7 +1,13 @@
 import { afterEach, beforeEach } from "vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { clearAllStagedAttachments } from "./components/Attachments/stagedAttachments";
 import { clearLaunchpadDraft } from "./features/sessions/launchpad/launchpadDraft";
+
+// waitFor / findBy* give up after 1 s by default. A render that takes 100 ms
+// alone takes seconds when the suite's workers share a busy (or small) CPU,
+// so a 1 s ceiling fails tests that are right. It is only a ceiling: a passing
+// wait returns as soon as it holds, and a wait that should fail still does.
+configure({ asyncUtilTimeout: 5000 });
 
 // Node >= 25 defines global localStorage/sessionStorage accessors that
 // return undefined unless --localstorage-file is passed, and — because

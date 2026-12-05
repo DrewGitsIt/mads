@@ -138,8 +138,11 @@ describe("SettingsSurface", () => {
     stubRouter();
     render(<SettingsSurface />);
     await waitFor(() => expect(screen.getByText("Palette")).toBeTruthy());
+    // The hash is acted on from an effect once the config has loaded, and the sheet opens on the render
+    // that effect's setState schedules: after "Palette" is on screen, not with it. Wait for the last
+    // thing it does rather than read each straight after the first.
+    await waitFor(() => expect(screen.getByRole("complementary", { name: "Shells" })).toBeTruthy(), { timeout: 10_000 });
     expect(document.getElementById("system-shells")!.scrollIntoView).toHaveBeenCalled();
-    expect(screen.getByRole("complementary", { name: "Shells" })).toBeTruthy();
     expect(window.location.hash).toBe("#system");
   });
 

@@ -272,7 +272,8 @@ describe("SessionsSurface", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start session" }));
 
     await waitFor(() => expect(screen.getByLabelText("Workspace actions")).toBeTruthy());
-    expect(screen.getByPlaceholderText(/message the agent/i)).toBeTruthy();
+    // The composer mounts a render after the workspace's header does (it waits on the session's own fetch).
+    expect(await screen.findByPlaceholderText(/message the agent/i)).toBeTruthy();
 
     // The rail itself only updates via the session.created SSE event (as in the
     // "shows a new session in the rail" test above) — simulate it to confirm the

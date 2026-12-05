@@ -43,6 +43,8 @@ describe("useTranscriptMatches", () => {
   });
 
   it("keeps the same result when content adds no matches, so the stream needn't re-render", () => {
+    // A clock that never advances: the work always fits its first slice, however busy the machine.
+    vi.spyOn(performance, "now").mockReturnValue(0);
     const { result, rerender } = renderHook(({ s }) => useTranscriptMatches(s, opts("worktree")), {
       initialProps: { s: sources },
     });
