@@ -143,6 +143,104 @@ spec, with test vectors); the card's agent mark and `HostMark`; the key in
 `useFit`); the frame. The phone app hasn't drawn sigils yet: it should use
 `sigil.ts`'s algorithm and vectors as they are.
 
+## Reachability: a device coming and going, in seconds (planned 2026-12-03)
+
+**What happened.** pop-os's log against the MacBook's sleep log
+(`pmset -g log`), 2026-12-02:
+
+| MacBook | pop-os saw it |
+|---|---|
+| lid closed, asleep 17:58:48 | unreachable 17:59:12 (24 s) |
+| background wakes (~1 min each, every 15–20 min) | connected ~15–20 s in, unreachable ~25–35 s after |
+| lid opened 18:49:12 | connected 18:49:52 (40 s) |
+
+On top of the Router's time, the window re-reads remote cards on its 10 s
+poll, and an open remote conversation's stream retries on a backoff that
+grows to 30 s. Getting back into the MacBook's sessions took close to a
+minute.
+
+Where the Router's time goes: every 5 s it says hello to each device
+(`ProbeInterval`; 4 s timeout, 6 s for a path race) and a new state must hold
+for 10 s (`Debounce`) before it counts. Only the first connect skips it.
+Every outcome waits the same, though some can't be a blip.
+
+**The shape.** Keep the pull heartbeat (each Router's hello to each device:
+it proves *this* side can reach the device, and carries its palette, access
+and version) and add three rules:
+
+1. **Hearing from a device is a reason to check it now** (the refutation
+   rule of SWIM-style membership). The devices already say hello to each
+   other every 5 s, so a device back from sleep or a restart rings the
+   doorbell with the hello it sends anyway: no new mesh route, no
+   `MeshAPI` change. The hello isn't trusted as reachability, which can be
+   one-way (an ACL, NAT): it only prompts this side's own check.
+2. **A certain answer counts at once**, either way. A signed hello is up. A
+   refusal of the connection on every path tried, or a reset, means mads
+   isn't running there. Access denied or a version mismatch is the
+   device's own answer. Only a timeout is ambiguous (a sleeping laptop and
+   a lossy network look the same), and only it is debounced: two timeouts
+   in a row, not 10 s.
+3. **Real traffic is a check too.** A routed request that can't connect
+   (sending a message, opening a session) is a failed check, and one that
+   gets an answer is a good one, so the next request after a device goes
+   away fails fast and says why.
+
+Push alone (a device announcing up and down) was considered and not taken:
+sleep, a lost network or a crash sends nothing, so the poll would still be
+needed, and a goodbye on quit adds nothing over rule 2. A long-lived
+connection with keepalives sees a quit at once but a sleeping laptop no
+sooner than a timeout. Gossip (full SWIM) suits large clusters; here trust is
+per pair (the Spark is meshed with the MacBook only), so no device should
+learn about another through a third. Should the fixed "two timeouts" prove
+too jumpy or too slow, an adaptive detector (phi accrual) is the next step.
+
+**Pieces.**
+
+- **Doorbell, Mesh Service.** It notes the last hello from each paired
+  device. A hello after a quiet spell (none for 15 s, or the first since
+  this service started) tells the local Router "this device was heard", by
+  fingerprint, at most once a second per device. Since a quiet spell is
+  judged here, the Mesh Service needs no copy of the Router's view, and
+  the steady state sends nothing.
+- **Doorbell, Router.** A local-only route takes the note. A device not
+  settled connected is checked at once (also at most once a second); one
+  that is connected is left alone. It can't be reached over the mesh (not
+  in the route table, so refused as not exposed), and the worst a bad call
+  can do is cause one extra check.
+- **Certain answers.** `observe` settles at once on a connected hello,
+  denied, version mismatch, or a dial where every path refused or reset;
+  `dialFailure` passes that distinction on (it's currently folded into
+  "isn't answering"). A timeout sets pending; the next timeout settles it.
+  The settle logs and appends `peer.reachability_changed` as now.
+- **Traffic.** `forward`, the session-list fan-out and the index read
+  report their dial result to `observe` the same way, without logging a
+  line per request.
+- **Window.** On `peer.reachability_changed` for a device the list shows,
+  the session list re-reads at once (today it re-reads only when the scope
+  changes) and that device's bus and lanes retry now (as a wake does) rather
+  than at the end of their backoff. The Router's lane retry
+  (`laneBackoffMax` 30 s) restarts the same way when a device settles
+  connected.
+- **Waking up.** A Router that notices its own clock jumped (it slept) says
+  hello to everyone at once, rather than at the next tick. That saves up to
+  5 s, and its hellos ring the others' doorbells.
+
+**Expected.** A quit shows within one interval (≤5 s); a restart flashes
+offline for a few seconds and back (accepted, 2026-12-03). Back from sleep:
+about 1 s once the device's network is up. Asleep or off the network: two
+timeouts, ≤14 s, down from ~25–35. The MacBook's background wakes will show
+as about a minute online every 15–20 minutes. That's accurate, and shown
+as is for now: if it's a nuisance, the waking device can say it's only half
+awake in its hello (that needs macOS power APIs, cgo).
+
+**Tests.** Router: each certain answer settles on one check; one timeout
+doesn't, two do; a doorbell checks a down device at once and leaves a
+connected one; a failed forward marks the device down. Mesh Service: a
+hello after quiet rings once; steady hellos don't. UI: a reachability event
+re-reads the list and wakes that peer's bus. e2e: stop the stand-in
+device's service and see the key mark it down within one interval, then
+start it and see it back without waiting out a debounce.
+
 ## Context
 
 mads is single-machine by construction.
