@@ -58,7 +58,9 @@ Switching versions: while it runs, mads up polls $MADS_HOME/run for an update
 request (the Router writes it when the user clicks Restart now or Later).
 A request names an installed, clean version under versions/. In mode
 when_idle it waits until no agent is mid-turn and no pipeline task is
-running (asking the Router); in mode now it doesn't wait. It then stops the
+running (asking the Router); in mode now it doesn't wait. With an app
+attached it then counts down (phase countdown, about 3 seconds) for the
+window to answer, and goes ahead at the deadline if nothing does. It then stops the
 services (reused ones too), copies the database to
 $MADS_HOME/backups/<from>-to-<to>-<time>/ (the newest 3 are kept), points
 current at the new version and re-runs itself from there, keeping its
@@ -250,6 +252,11 @@ type upRun struct {
 	meshBefore meshSnapshot
 	warnings   chan []string
 
+	// The countdown before a switch, and the record after one
+	// (up_countdown.go).
+	countdown, countdownGrace time.Duration
+	recorded                  chan upctl.SwitchState
+
 	updateFails int // consecutive quick deaths of the Update Service (its restart backoff)
 	// noUpdateService: the install has no bin/update, so nothing starts or
 	// restarts it.
@@ -324,6 +331,9 @@ func cmdUp(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	_ = os.Unsetenv(envRolledBack)
 	u.meshBefore = readMeshBefore()
 	u.warnings = make(chan []string, 1)
+	u.recorded = make(chan upctl.SwitchState, 1)
+	u.countdown = envDuration(envCountdown, upCountdown)
+	u.countdownGrace = envDuration(envCountdownGrace, upCountdownGrace)
 	u.prior, _ = upctl.ReadState(home)
 	// The shell's identity goes to up.json, not to the services or the agent
 	// CLIs under them. A switch execs us again with it (appEnv).
@@ -436,6 +446,11 @@ func (u *upRun) run(ctx context.Context) error {
 	// The state first: whoever sees the ready line may read it at once.
 	u.writeReadyState()
 	_, _ = fmt.Fprintf(u.stdout, "mads up: ready http://%s\n", u.routerAddr)
+	if u.supervisor && u.sw != nil && (u.sw.Phase == upctl.PhaseDone || u.sw.Phase == upctl.PhaseRolledBack) && !u.noUpdateService {
+		// Not waited for: the outcome is marked recorded once the Update
+		// Service has put its milestone in the log (up_countdown.go).
+		go u.recordOutcome(ctx, *u.sw)
+	}
 	if u.switchedFrom != "" && len(u.meshBefore.Peers) > 0 {
 		// Not waited for: the window is on its way back up meanwhile.
 		go func() {

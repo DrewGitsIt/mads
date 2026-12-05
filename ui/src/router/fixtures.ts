@@ -2317,6 +2317,10 @@ export class FakeRouterClient implements RouterClient {
     return structuredClone(fixtureUpdateStatus);
   }
 
+  async answerUpdateCountdown(_action: "proceed" | "cancel"): Promise<UpdateStatus> {
+    return structuredClone(fixtureUpdateStatus);
+  }
+
   async installAppUpdate(): Promise<UpdateStatus> {
     return structuredClone(fixtureUpdateStatus);
   }

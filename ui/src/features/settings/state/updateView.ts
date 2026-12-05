@@ -72,7 +72,7 @@ export function describeUpdate({ status, check, checking, restarting, sawSupervi
   const pending = status.pending_request;
   const target = showVersion(pending?.name ?? sw?.to ?? status.stage.version);
 
-  if (sw?.phase === "switching") {
+  if (sw?.phase === "switching" || sw?.phase === "countdown") {
     return view({ tone: "muted", text: `Restarting to ${target}…`, actions: [] });
   }
   if (pending && !status.supervisor.present && sawSupervised) {
@@ -159,7 +159,7 @@ export function needsPolling(status: UpdateStatus | null, restarting: boolean): 
   if (restarting) return true;
   if (!status) return false;
   const phase = status.supervisor?.switch?.phase;
-  return status.stage?.phase === "downloading" || Boolean(status.pending_request) || phase === "switching" || phase === "waiting_idle";
+  return status.stage?.phase === "downloading" || Boolean(status.pending_request) || phase === "switching" || phase === "countdown" || phase === "waiting_idle";
 }
 
 /** What the Settings rail's dot says: `pending` (accent) is a staged update or a switch under way; `available` (info) is one that is out but not downloaded. */

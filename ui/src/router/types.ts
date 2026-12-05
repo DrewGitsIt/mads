@@ -2498,7 +2498,7 @@ export interface UpdateBusy {
   pipeline_tasks: number;
 }
 
-export type UpdateSwitchPhase = "waiting_idle" | "switching" | "done" | "rolled_back" | "failed";
+export type UpdateSwitchPhase = "waiting_idle" | "countdown" | "switching" | "done" | "rolled_back" | "failed";
 
 /** mirrors pkg/upctl SwitchState, as `mads up` reports it. */
 export interface UpdateSwitchState {
@@ -2514,6 +2514,14 @@ export interface UpdateSwitchState {
   /** The paired device that asked for this update (decision 25); absent for this device's own user. */
   by?: UpdateBy;
   requested_at?: string;
+  /**
+   * In phase "countdown": the window counts down countdown_seconds and answers
+   * with answerUpdateCountdown; `mads up` goes ahead at deadline regardless.
+   */
+  deadline?: string;
+  countdown_seconds?: number;
+  /** In a done or rolled_back phase: the Update Service has written its milestone event. */
+  recorded?: boolean;
 }
 
 /** mirrors pkg/upctl By: the paired device an update was asked for by. */

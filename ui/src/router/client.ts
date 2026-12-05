@@ -422,6 +422,12 @@ export interface RouterClient {
   applyUpdate(mode: UpdateMode): Promise<UpdateStatus>;
   /** Withdraws a pending switch ("Later"). */
   cancelUpdate(): Promise<UpdateStatus>;
+  /**
+   * The window's answer to the countdown before a switch (supervisor.switch
+   * phase "countdown"): "proceed" when it has counted down, "cancel" to
+   * withdraw the update. With no answer `mads up` goes ahead at the deadline.
+   */
+  answerUpdateCountdown(action: "proceed" | "cancel"): Promise<UpdateStatus>;
   /** Has the Update Service replace the app file of a shell that can't update itself (status.app.installer === "services"). */
   installAppUpdate(): Promise<UpdateStatus>;
 
@@ -1578,6 +1584,10 @@ export class FetchRouterClient implements RouterClient {
 
   async cancelUpdate(): Promise<UpdateStatus> {
     return routerDelete(this.baseUrl, "/update/apply");
+  }
+
+  async answerUpdateCountdown(action: "proceed" | "cancel"): Promise<UpdateStatus> {
+    return routerPost(this.baseUrl, "/update/countdown", { action });
   }
 
   async installAppUpdate(): Promise<UpdateStatus> {

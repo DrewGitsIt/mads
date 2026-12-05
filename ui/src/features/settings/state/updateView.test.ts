@@ -93,6 +93,20 @@ describe("describeUpdate", () => {
     expect(v.text).toBe("v0.5.0 restarts when idle");
   });
 
+  it("the countdown before a switch reads as restarting, with no buttons, and is polled", () => {
+    const counting = status({
+      stage: { phase: "staged", version: "v0.5.0", done: 0, total: 0 },
+      pending_request: { name: "v0.5.0", mode: "when_idle", requested_at: "2026-12-02T00:00:00Z" },
+      supervisor: {
+        present: true,
+        version: "v0.4.0",
+        switch: { phase: "countdown", to: "v0.5.0", at: "2026-12-02T00:00:00Z", deadline: "2026-12-02T00:00:07Z", countdown_seconds: 3 },
+      },
+    });
+    expect(view({ status: counting })).toMatchObject({ text: "Restarting to v0.5.0…", actions: [] });
+    expect(needsPolling(counting, false)).toBe(true);
+  });
+
   it("restart now has been asked: no more buttons", () => {
     expect(view({ status: requested("now") })).toMatchObject({ text: "Restarting to v0.5.0…", actions: [] });
   });

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRequestRoundTrip(t *testing.T) {
@@ -156,5 +157,50 @@ func TestAppInstallerSurvivesTheEnvironment(t *testing.T) {
 	}
 	if got := AppFromEnv(func(k string) string { return env[k] }); got == nil || *got != *a {
 		t.Errorf("round trip = %+v, want %+v", got, a)
+	}
+}
+
+// The countdown's answer names the request it answers; a stale one releases nothing.
+func TestProceedIsPerRequest(t *testing.T) {
+	home := t.TempDir()
+	at := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	if ProceedFor(home, at) {
+		t.Fatal("proceed with no file")
+	}
+	if err := WriteProceed(home, at); err != nil {
+		t.Fatal(err)
+	}
+	if !ProceedFor(home, at) {
+		t.Error("the answer to this request was not seen")
+	}
+	if ProceedFor(home, at.Add(time.Second)) {
+		t.Error("the answer to one request released another")
+	}
+	if err := ClearProceed(home); err != nil || ProceedFor(home, at) {
+		t.Errorf("cleared: %v", err)
+	}
+	if err := ClearProceed(home); err != nil {
+		t.Errorf("clearing nothing: %v", err)
+	}
+}
+
+// The countdown and the recorded flag survive the state file.
+func TestCountdownStateRoundTrip(t *testing.T) {
+	home := t.TempDir()
+	dl := time.Date(2026, 12, 5, 10, 0, 7, 0, time.UTC)
+	in := State{PID: 1, Switch: &SwitchState{Phase: PhaseCountdown, To: "v2", Deadline: dl, CountdownSeconds: 3}}
+	if err := WriteState(home, in); err != nil {
+		t.Fatal(err)
+	}
+	out, err := ReadState(home)
+	if err != nil || out.Switch == nil || out.Switch.Phase != PhaseCountdown || !out.Switch.Deadline.Equal(dl) || out.Switch.CountdownSeconds != 3 || out.Switch.Recorded {
+		t.Fatalf("round trip: %+v %v", out, err)
+	}
+	in.Switch = &SwitchState{Phase: PhaseDone, Recorded: true}
+	if err := WriteState(home, in); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := ReadState(home); out == nil || !out.Switch.Recorded {
+		t.Errorf("recorded lost: %+v", out)
 	}
 }

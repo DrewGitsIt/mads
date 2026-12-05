@@ -148,21 +148,15 @@ func (s *Server) Watch(ctx context.Context) {
 	}
 }
 
-// watchOnce writes the milestone the state file's switch calls for, if it
-// hasn't been written. It returns whether it wrote one.
-func (s *Server) watchOnce(ctx context.Context) bool {
-	st, err := upctl.ReadState(s.home)
-	if err != nil || st == nil || st.Switch == nil {
-		return false
-	}
-	sw := st.Switch
-	var typ contracts.EventType
-	var payload any
+// milestoneFor is the milestone the state file's switch calls for: its key,
+// type and payload. ok is false for a phase that has none (switching, failed
+// to read, a waiting switch whose busy count isn't known yet).
+func milestoneFor(sw *upctl.SwitchState) (key string, typ contracts.EventType, payload any, ok bool) {
 	by := eventBy(sw.By)
 	switch sw.Phase {
 	case upctl.PhaseWaitingIdle:
 		if sw.Busy == nil {
-			return false // couldn't read the busy count: nothing to say yet
+			return "", "", nil, false // couldn't read the busy count: nothing to say yet
 		}
 		typ = contracts.UpdateWaiting
 		payload = contracts.UpdateWaitingPayload{Version: sw.To, Busy: contracts.UpdateBusy{Turns: sw.Busy.Turns, PipelineTasks: sw.Busy.PipelineTasks}, By: by}
@@ -175,26 +169,66 @@ func (s *Server) watchOnce(ctx context.Context) bool {
 		typ = contracts.UpdateRolledBack
 		payload = contracts.UpdateRolledBackPayload{From: sw.From, To: sw.To, Reason: sw.Detail, By: by}
 	default:
+		return "", "", nil, false
+	}
+	return switchKey(sw), typ, payload, true
+}
+
+// watchOnce writes the milestone the state file's switch calls for, if it
+// hasn't been written. It returns whether it wrote one.
+func (s *Server) watchOnce(ctx context.Context) bool {
+	st, err := upctl.ReadState(s.home)
+	if err != nil || st == nil || st.Switch == nil {
 		return false
 	}
-	key := switchKey(sw)
+	wrote, _ := s.recordMilestone(ctx, st.Switch)
+	return wrote
+}
+
+// recordMilestone writes sw's milestone unless the marker says it was
+// already written. wrote: this call appended it; recorded: it is in the log
+// now (by this call or an earlier one), or sw has none to write. The watcher
+// and a flush (FlushMilestone) can both be here, so the check, the append and
+// the marker are one step under a lock: an event is written once.
+func (s *Server) recordMilestone(ctx context.Context, sw *upctl.SwitchState) (wrote, recorded bool) {
+	key, typ, payload, ok := milestoneFor(sw)
+	if !ok {
+		return false, true
+	}
+	s.milestones.Lock()
+	defer s.milestones.Unlock()
 	m := s.loadMarker()
 	for _, k := range m.Emitted {
 		if k == key {
-			return false
+			return false, true
 		}
 	}
 	if err := s.emit(ctx, typ, payload); err != nil {
 		if !errors.Is(err, context.Canceled) {
 			log.Printf("update: write %s (will retry): %v", typ, err)
 		}
-		return false
+		return false, false
 	}
 	m.Emitted = append(m.Emitted, key)
 	if err := s.saveMarker(m); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		log.Printf("update: remember %s: %v", typ, err)
 	}
-	return true
+	return true, true
+}
+
+// FlushMilestone writes the current switch's milestone now, instead of at the
+// watcher's next tick, and says whether it is in the log. `mads up` calls it
+// (POST /update/milestones/flush) the moment a switch is done, so the shell
+// that wants to relaunch has a signal it can trust: quitting clears run/up.json
+// before a 2 s watcher would have read it (the spike measured 0 of 3 events
+// written when the relaunch followed "done" at once).
+func (s *Server) FlushMilestone(ctx context.Context) (recorded bool) {
+	st, err := upctl.ReadState(s.home)
+	if err != nil || st == nil || st.Switch == nil {
+		return false
+	}
+	_, recorded = s.recordMilestone(ctx, st.Switch)
+	return recorded
 }
 
 // WatchOnce is one pass of Watch, for tests: whether it wrote a milestone.

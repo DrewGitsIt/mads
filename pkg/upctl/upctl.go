@@ -33,6 +33,7 @@ const (
 // Switch phases, as `mads up` reports them in State.Switch.Phase.
 const (
 	PhaseWaitingIdle = "waiting_idle" // a request is pending; Busy says why
+	PhaseCountdown   = "countdown"    // idle, with a shell attached: the window counts down to Deadline
 	PhaseSwitching   = "switching"    // services stopped, starting the new version
 	PhaseDone        = "done"         // running To; From is the previous version
 	PhaseRolledBack  = "rolled_back"  // To didn't come up; running From again; Detail says why
@@ -86,6 +87,17 @@ type SwitchState struct {
 	// events are written once per RequestedAt).
 	By          *By       `json:"by,omitempty"`
 	RequestedAt time.Time `json:"requested_at,omitzero"`
+	// Deadline and CountdownSeconds are set in PhaseCountdown: the window
+	// shows a countdown of CountdownSeconds and answers with WriteProceed (or
+	// withdraws the request); `mads up` goes ahead at Deadline whether or not
+	// anything answered, so a host nobody is looking at is not held up.
+	Deadline         time.Time `json:"deadline,omitzero"`
+	CountdownSeconds int       `json:"countdown_seconds,omitempty"`
+	// Recorded is true in a carried PhaseDone or PhaseRolledBack once the
+	// Update Service has put that outcome's milestone event in the log. A
+	// shell that relaunches itself waits for it: quitting clears this file,
+	// and the watcher that reads it would never see the outcome.
+	Recorded bool `json:"recorded,omitempty"`
 }
 
 // State is written by the running `mads up` when its services are ready,
@@ -206,7 +218,37 @@ func (s *State) Alive() bool {
 const (
 	requestFile = "update-request.json"
 	stateFile   = "up.json"
+	proceedFile = "update-proceed.json"
 )
+
+// Proceed is the window's answer to a countdown: go ahead now. It names the
+// request it answers, so a stale file can't release a later one. Cancelling
+// is withdrawing the request (ClearRequest), as "Later" does.
+type Proceed struct {
+	RequestedAt time.Time `json:"requested_at"`
+}
+
+// WriteProceed answers the countdown of the request made at requestedAt.
+func WriteProceed(home string, requestedAt time.Time) error {
+	return writeJSON(home, proceedFile, Proceed{RequestedAt: requestedAt})
+}
+
+// ProceedFor reports whether the countdown of the request made at
+// requestedAt has been answered.
+func ProceedFor(home string, requestedAt time.Time) bool {
+	var p Proceed
+	ok, err := readJSON(home, proceedFile, &p)
+	return ok && err == nil && p.RequestedAt.Equal(requestedAt)
+}
+
+// ClearProceed removes the answer; none is not an error.
+func ClearProceed(home string) error {
+	err := os.Remove(filepath.Join(runDir(home), proceedFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
 
 func runDir(home string) string { return filepath.Join(home, "run") }
 

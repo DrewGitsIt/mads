@@ -102,7 +102,7 @@ export function useUpdateCheck(opts: { checkOnOpen?: boolean } = {}): UseUpdateC
   // Poll only while something is in progress.
   const polling = needsPolling(status, restarting);
   const sawSupervised = useRef(false);
-  if (status?.supervisor?.present && (status.pending_request || status.supervisor.switch?.phase === "switching" || status.supervisor.switch?.phase === "waiting_idle")) sawSupervised.current = true;
+  if (status?.supervisor?.present && (status.pending_request || status.supervisor.switch?.phase === "switching" || status.supervisor.switch?.phase === "countdown" || status.supervisor.switch?.phase === "waiting_idle")) sawSupervised.current = true;
   const wasSwitching = useRef(false);
   wasSwitching.current = Boolean(status?.pending_request) || status?.supervisor.switch?.phase === "switching";
   useEffect(() => {

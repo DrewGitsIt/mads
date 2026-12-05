@@ -245,6 +245,9 @@ func TestUpSwitch(t *testing.T) {
 	// The shell says what it is; up.json records it, and it survives the exec of a switch.
 	app := upctl.AppInfo{Kind: upctl.AppAppImage, Version: "0.0.1", ShellAPI: 1, Path: "/x/mads.AppImage"}
 	env = append(env, upctl.AppEnv(&app)...)
+	// With a shell attached an idle switch counts down first; nobody answers
+	// here, so it goes ahead at the deadline (up_countdown.go).
+	env = append(env, envCountdown+"=200ms", envCountdownGrace+"=300ms")
 	p := startUp(t, home, env, "--exit-on-stdin-close")
 	p.waitReady(t)
 	pid := p.cmd.Process.Pid
@@ -268,9 +271,13 @@ func TestUpSwitch(t *testing.T) {
 		t.Errorf("request not cleared: %+v", r)
 	}
 
-	// When idle, and nothing is working.
+	// When idle, and nothing is working: a countdown, then the switch.
 	if err := upctl.WriteRequest(home, upctl.Request{Name: b, Mode: upctl.ModeWhenIdle}); err != nil {
 		t.Fatal(err)
+	}
+	cd := waitState(t, home, func(s *upctl.State) bool { return s.Switch != nil && s.Switch.Phase == upctl.PhaseCountdown })
+	if cd.Switch.To != b || cd.Switch.Deadline.IsZero() {
+		t.Errorf("countdown state: %+v", cd.Switch)
 	}
 	if got, want := p.waitReady(t), "mads up: ready http://"+routerAddr; got != want {
 		t.Fatalf("ready line = %q", got)
@@ -292,6 +299,18 @@ func TestUpSwitch(t *testing.T) {
 	}
 	if !strings.Contains(s.Switch.Detail, "database backed up to") {
 		t.Errorf("detail: %q", s.Switch.Detail)
+	}
+	// The new Update Service wrote the milestone and `mads up` marked the
+	// outcome recorded: that is what a relaunching shell waits for.
+	rec := waitState(t, home, func(s *upctl.State) bool {
+		return s.Switch != nil && s.Switch.Phase == upctl.PhaseDone && s.Switch.Recorded
+	})
+	if rec.Switch.To != b {
+		t.Errorf("recorded state: %+v", rec.Switch)
+	}
+	marker, err := os.ReadFile(filepath.Join(home, "run", "update-events.json"))
+	if err != nil || strings.Count(string(marker), "done|") != 1 {
+		t.Errorf("update-events.json = %q, %v; want the done milestone once", marker, err)
 	}
 	backups, _ := filepath.Glob(filepath.Join(home, "backups", a.Name+"-to-"+b+"-*", "mads.db"))
 	if len(backups) != 1 {

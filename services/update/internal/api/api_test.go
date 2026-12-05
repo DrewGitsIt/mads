@@ -386,6 +386,10 @@ func TestUpdateStagedSurvivesRestart(t *testing.T) {
 	}
 }
 
+// One download at a time: a second request (the automatic download is already
+// on its way when a click or a paired device's request arrives) joins it
+// rather than failing or starting another, and a paired device's asking is
+// what the staged milestone then names.
 func TestUpdateStageOneAtATime(t *testing.T) {
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{Delay: 400 * time.Millisecond})
 	e := newReleaseEnv(t, "v1.0.0", rel)
@@ -396,8 +400,9 @@ func TestUpdateStageOneAtATime(t *testing.T) {
 	if st := e.status(t); st.Stage.Phase != "downloading" || st.Stage.Version != "v1.1.0" || st.Stage.Total == 0 {
 		t.Errorf("mid-download stage = %+v", st.Stage)
 	}
-	if resp := postJSON(t, e.url+"/update/stage", nil); resp.StatusCode != http.StatusConflict {
-		t.Errorf("second stage while running = %d, want 409", resp.StatusCode)
+	by := &upctl.By{Device: "FP-MAC", Name: "mac"}
+	if resp := postJSON(t, e.url+"/update/stage", map[string]any{"version": "v1.1.0", "by": by}); resp.StatusCode != http.StatusOK {
+		t.Errorf("second stage while running = %d, want 200 (joins)", resp.StatusCode)
 	}
 	deadline := time.Now().Add(30 * time.Second)
 	for e.status(t).Stage.Phase == "downloading" && time.Now().Before(deadline) {
@@ -405,6 +410,11 @@ func TestUpdateStageOneAtATime(t *testing.T) {
 	}
 	if p := e.status(t).Stage.Phase; p != "staged" {
 		t.Fatalf("finished as %q", p)
+	}
+	evs := wantTypes(t, e.base, "update.staged")
+	var staged contracts.UpdateStagedPayload
+	if err := json.Unmarshal(evs[0].Payload, &staged); err != nil || staged.By == nil || staged.By.Device != "FP-MAC" {
+		t.Errorf("staged = %+v, %v; want the joining device named", staged, err)
 	}
 }
 

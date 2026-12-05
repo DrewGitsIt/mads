@@ -161,7 +161,7 @@ export function fromUpdateStatus(
   const pending = status.pending_request;
   const version = pending?.name ?? sw?.to ?? status.stage.version ?? "";
   const by = askedBy(status);
-  if (ctx.restarting || sw?.phase === "switching" || (pending && pending.mode === "now" && status.supervisor.present)) {
+  if (ctx.restarting || sw?.phase === "switching" || sw?.phase === "countdown" || (pending && pending.mode === "now" && status.supervisor.present)) {
     return { kind: "restarting", version, by };
   }
   // A switch `mads up` was carrying out, with no `mads up` to be seen: it is between
@@ -185,5 +185,5 @@ export function fromUpdateStatus(
 /** Whether the status shows a switch pending or under way. */
 export function switchInFlight(status: UpdateStatus | null): boolean {
   const phase = status?.supervisor?.switch?.phase;
-  return Boolean(status?.pending_request) || phase === "switching" || phase === "waiting_idle";
+  return Boolean(status?.pending_request) || phase === "switching" || phase === "countdown" || phase === "waiting_idle";
 }

@@ -153,7 +153,8 @@ func sameSwitch(a, b *upctl.SwitchState) bool {
 	if (a.By == nil) != (b.By == nil) || (a.By != nil && *a.By != *b.By) || !a.RequestedAt.Equal(b.RequestedAt) {
 		return false
 	}
-	return slices.Equal(a.Warnings, b.Warnings) && a.Phase == b.Phase && a.To == b.To && a.From == b.From && a.Mode == b.Mode && a.Detail == b.Detail
+	return slices.Equal(a.Warnings, b.Warnings) && a.Phase == b.Phase && a.To == b.To && a.From == b.From && a.Mode == b.Mode && a.Detail == b.Detail &&
+		a.Recorded == b.Recorded && a.Deadline.Equal(b.Deadline) && a.CountdownSeconds == b.CountdownSeconds
 }
 
 // writeReadyState is the state file for a freshly ready `mads up`: it
@@ -266,6 +267,8 @@ func (u *upRun) supervise(ctx context.Context) error {
 			}
 		case w := <-u.warnings:
 			u.addWarnings(w)
+		case done := <-u.recorded:
+			u.markRecorded(done)
 		case <-tick:
 			if err := u.pollRequest(ctx); err != nil {
 				return err
@@ -357,6 +360,11 @@ func (u *upRun) pollRequest(ctx context.Context) error {
 		}
 	}
 	u.pending = nil
+	if u.wantsCountdown(*req) {
+		if u.runCountdown(ctx, *req) != countdownGo {
+			return nil
+		}
+	}
 	return u.doSwitch(ctx, *req)
 }
 

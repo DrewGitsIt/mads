@@ -308,6 +308,7 @@ var Routes = map[string]Class{
 	"POST /update/stage":       Deny,
 	"POST /update/apply":       Deny,
 	"POST /update/app/install": Deny,
+	"POST /update/countdown":   Deny,
 	"DELETE /update/apply":     Deny,
 	// Admin, not control: it replaces the software this host runs.
 	"POST /update/remote":        Admin,

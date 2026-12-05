@@ -144,6 +144,8 @@ type Server struct {
 	hashes fileHashes
 
 	appInstall sync.Mutex // one install of the old shell's app file at a time
+
+	milestones sync.Mutex // check, append and mark of a milestone are one step (events.go)
 }
 
 // appFailure is why the app package for a version could not be staged.
@@ -158,8 +160,9 @@ type updater struct {
 	stage    updateStage  // idle, downloading or failed; "staged" is derived from disk
 	appErr   *appFailure  // the last app package download that failed
 
-	autoKey  string    // what the automatic download last acted on (autostage.go)
-	autoLast time.Time // when it last looked, to keep its config reads rare
+	by       *contracts.UpdateBy // who asked for the download in flight; nil: a local user, or no one (automatic)
+	autoKey  string              // what the automatic download last acted on (autostage.go)
+	autoLast time.Time           // when it last looked, to keep its config reads rare
 }
 
 // Options builds a Server.
@@ -191,6 +194,8 @@ func (s *Server) Handler(health http.HandlerFunc) *http.ServeMux {
 	mux.HandleFunc("POST /update/apply", s.handleUpdateApply)
 	mux.HandleFunc("DELETE /update/apply", s.handleUpdateCancel)
 	mux.HandleFunc("POST /update/app/install", s.handleAppInstall)
+	mux.HandleFunc("POST /update/countdown", s.handleCountdown)
+	mux.HandleFunc("POST /update/milestones/flush", s.handleFlushMilestone)
 	return mux
 }
 
@@ -522,8 +527,14 @@ func (s *Server) beginStage(body stageBody) (started bool, _ *stageError) {
 	u := s.upd
 	u.mu.Lock()
 	if u.stage.Phase == stageDownloading {
+		// A download is already on its way (the automatic one, or an earlier
+		// click): this request is for the same thing, so it joins it. A paired
+		// device's asking is remembered for the staged milestone.
+		if body.By != nil && u.by == nil {
+			u.by = eventBy(body.By)
+		}
 		u.mu.Unlock()
-		return false, stageErr(http.StatusConflict, errors.New("a download is already running"))
+		return false, nil
 	}
 	m, signed, c := u.manifest, u.signed, u.check
 	u.mu.Unlock()
@@ -572,10 +583,14 @@ func (s *Server) beginStage(body stageBody) (started bool, _ *stageError) {
 	// yet when the download is automatic. A local request's milestone is the
 	// apply (handleUpdateApply); a paired device's was the Router's runner's.
 	u.mu.Lock()
-	if u.stage.Phase == stageDownloading { // lost a race with another request
+	if u.stage.Phase == stageDownloading { // lost a race with another request: join it
+		if body.By != nil && u.by == nil {
+			u.by = eventBy(body.By)
+		}
 		u.mu.Unlock()
-		return false, stageErr(http.StatusConflict, errors.New("a download is already running"))
+		return false, nil
 	}
+	u.by = eventBy(body.By)
 	if services != nil {
 		u.stage = updateStage{Phase: stageDownloading, Part: partServices, Version: m.Version, Total: services.Size}
 	} else {
@@ -583,14 +598,14 @@ func (s *Server) beginStage(body stageBody) (started bool, _ *stageError) {
 	}
 	u.mu.Unlock()
 
-	go s.runStage(st, m, signed, services, app, appKind, eventBy(body.By))
+	go s.runStage(st, m, signed, services, app, appKind)
 	return true, nil
 }
 
 // runStage fetches the services (if any) and then the app package (if any).
 // A services failure ends it; an app failure leaves the staged services
 // alone and is recorded for the status (app.failed).
-func (s *Server) runStage(st *installdir.Store, m *update.Manifest, signed update.SignedManifest, services, app *update.Artifact, appKind string, by *contracts.UpdateBy) {
+func (s *Server) runStage(st *installdir.Store, m *update.Manifest, signed update.SignedManifest, services, app *update.Artifact, appKind string) {
 	ctx, cancel := context.WithTimeout(context.Background(), stageTimeout)
 	defer cancel()
 	u := s.upd
@@ -612,6 +627,9 @@ func (s *Server) runStage(st *installdir.Store, m *update.Manifest, signed updat
 		}
 	}
 	if services != nil {
+		u.mu.Lock()
+		by := u.by // a paired device may have joined the download after it began
+		u.mu.Unlock()
 		s.emitBestEffort(contracts.UpdateStaged, contracts.UpdateStagedPayload{Version: m.Version, By: by})
 	}
 	if app != nil {
