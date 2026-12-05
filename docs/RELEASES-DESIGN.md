@@ -235,6 +235,91 @@ version to send as `clientInfo` (see R1).
     live detail that mustn't reach the log, such as sign-in prompts or a
     download percentage.
 
+### Decisions for one-click updates (Drew, 2026-12-04)
+
+Drew's goal, after updating pop-os, the Spark and the MacBook to v0.1.0
+by hand: "What feels off in the update process: lots." The target flow:
+
+1. A dot on Settings says an update exists.
+2. A quick link, or About, is where you act on it.
+3. About shows this version, the latest, and a preview of the notes.
+4. One *Update* button.
+5. Progress while it works, and a warning (a countdown) before the app
+   restarts.
+6. The app comes back saying it worked, a few seconds after the click.
+
+Today, against that flow:
+- the update is spread over *Download*, *Restart when idle*, *Restart
+  now*, *Later* and, for an app, *Install*;
+- it restarts twice (services, then the app);
+- the multi-step banners can't all be dismissed.
+
+Measured on pop-os, rc.16 to v0.1.0: the services were back 6 s after
+the request. The switch was marked done 27 s after it, because `mads up`
+waited for paired devices to say hello (`upPeerHelloWait` 10 s,
+`upMeshAnswerWait` 20 s). In CI, with no peers, the same switch takes
+about 2 s. The download, 40 MB of services plus about 165 MB of app, comes
+before all of that.
+
+27. **Updates download in the background, on by default.** When a check
+    finds a newer release, the Update Service stages it (services, and the
+    app for this platform) without a click. The dot appears once it's
+    staged, so *Update* only has to switch. A setting beside "Check for
+    updates automatically" turns this off, for metered connections. This
+    revises decision 15's "downloading starts only from a click". Cost:
+    about 200 MB of disk and bandwidth per release.
+28. **One button: *Update to vX*.**
+    - It replaces *Download*, *Restart when idle*, *Restart now*, *Later*
+      and *Install*.
+    - While still downloading, it's disabled under a progress bar.
+    - With nothing to switch here (no `mads up`), it says why instead (see
+      "No switch without `mads up`").
+29. **An update always waits for running work.** It never interrupts an
+    agent mid-turn or a running pipeline task; decision 16's idle rule
+    stands.
+    - After the click, About shows "Waiting for N sessions to finish…", with
+      the count live and a *Cancel*.
+    - There's no *Restart now*, locally or remotely. This replaces decision
+      16's buttons.
+30. **One restart for both layers, after a short countdown.**
+    - Once idle, a small panel says "mads restarts in 3…" with *Cancel*.
+    - Then the app file is replaced, the services switch, and the app
+      relaunches once.
+    - The window comes back on the new version with a dismissible "Updated
+      to vX ✓ · What's new".
+    - This replaces decision 20's "the app finishes on the next launch" and
+      decision 23's reload banner. The reload is part of the relaunch.
+31. **The health check that can roll back stays local and short.**
+    - Before the switch is called done: the local services healthy and the
+      local Mesh Service answering (decision 24).
+    - Peer hellos are checked after the window is back, and only warn
+      (in Paired devices, not in the update notice).
+    - Target: under 10 s from the countdown's end to the window being back.
+32. **Notices are small and all dismissible.**
+    - The dot and About are the only persistent signals; dismissing never
+      loses the update.
+    - The once-per-version toast, the countdown, "Updated ✓", the rollback
+      notice and the remote-update notice all have an ×.
+    - The multi-step update banner goes away.
+    - A remote update shows on the host as "laptop is updating this device
+      to vX · waits for N sessions", then the same countdown, which the
+      host's user can cancel.
+
+Open, to settle while building:
+- **Where the single restart happens.** One option is that the app quits
+  and its new instance's `mads up` switches `current` before starting the
+  services. That moves the backup, health check and rollback from the
+  exec-in-place switch to startup. The other is that the services switch
+  first and the app relaunches straight after. This needs a spike that
+  measures both on Linux and macOS.
+- **Platforms that need a prompt.** The deb install goes through `pkexec`,
+  and macOS asks for a password when the bundle isn't writable. That
+  prompt has to come before the countdown, not in the middle of it.
+- **Copy for a dev machine** (a source checkout, no `mads up`): the button
+  reads "Can't update here", with the reason.
+
+Mockup: `docs/mockups/update-one-click.html`.
+
 ## The problem today
 
 - **Every build reports `"dev"`** (`cmd/mads/version.go`). Two devices on

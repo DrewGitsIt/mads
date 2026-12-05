@@ -1,0 +1,195 @@
+<!doctype html>
+<!--
+  mads — One-click update (redesigned update experience)
+  Tokens: ui/src/tokens/palettes.css (clay, dark). Toast geometry: ui/src/components/Toast/Toast.module.css.
+  About card content/structure: ui/src/features/settings/sections/AboutSection.tsx.
+  Decision: updates always wait for running agent sessions / pipeline tasks; never interrupt them.
+-->
+<html lang="en" data-theme="dark" data-palette="clay">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>mads — one-click update</title>
+<style>
+:root{
+  --bg0:#161107;--bg1:#1c160c;--bg2:#241e14;--bg3:#2b261b;--bg4:#332d22;--line:#3d372c;--line-soft:#2f2a1f;
+  --text:#efeadf;--text2:#bdb8ae;--text3:#878175;
+  --accent:#c18b60;--accent-hover:#cc966a;--accent-soft:rgba(193,139,96,.16);--accent-ink:#15110d;
+  --ok:#76a35c;--ok-fg:#aabf9f;--warn:#d18600;--warn-fg:#d7b287;--bad:#f86927;--bad-fg:#e7aa92;
+  --info:#6f9bc6;--info-soft:#182029;--info-fg:#a8b9ca;
+  --shadow:0 12px 28px rgba(0,0,0,.5);
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Ubuntu,Roboto,"Helvetica Neue",sans-serif;
+  --mono:ui-monospace,"SF Mono","Cascadia Code","JetBrains Mono",Menlo,Consolas,monospace;
+  --r:8px;--r-sm:6px;
+  --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:24px;--space-6:32px;
+  --fs-chip:10.5px;--fs-sm:12.5px;--fs-body:13px;--fs-ui:14px;
+}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg0);color:var(--text);font:var(--fs-body)/1.55 var(--sans)}
+button{font:inherit;color:inherit;cursor:pointer}
+a{color:var(--info-fg)}
+.page{max-width:1100px;margin:0 auto;padding:var(--space-6) var(--space-5) 80px;display:flex;flex-direction:column;gap:var(--space-4)}
+h1{font-size:20px;font-weight:650;letter-spacing:-.01em}
+.lead{color:var(--text2);max-width:90ch}
+.tabs{display:flex;flex-wrap:wrap;gap:var(--space-2)}
+.tabs button{background:none;border:1px solid var(--line-soft);border-radius:999px;padding:2px 12px;color:var(--text2);font-size:var(--fs-sm)}
+.tabs button:hover{color:var(--text);border-color:var(--line)}
+.tabs button[aria-selected=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--text)}
+.cap{font:600 var(--fs-chip) var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--text3)}
+.caption{color:var(--text2);font-size:var(--fs-sm);max-width:95ch}
+
+/* buttons (components/Button) */
+.btn{border-radius:var(--r-sm);border:1px solid var(--line);background:var(--bg3);padding:4px 12px;font-size:var(--fs-sm);font-weight:550}
+.btn:hover{background:var(--bg4)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.primary:hover{background:var(--accent-hover)}
+.btn.primary:disabled{opacity:.45;cursor:not-allowed;background:var(--accent)}
+.btn.ghost{background:none;border-color:transparent;color:var(--text2)}
+.btn.ghost:hover{color:var(--text);background:var(--bg3)}
+.linkbtn{background:none;border:0;padding:0;color:var(--info-fg);text-decoration:underline;font-size:var(--fs-sm)}
+
+/* window */
+.win{position:relative;display:grid;grid-template-columns:200px 1fr;height:600px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg0);overflow:hidden}
+.nav{background:var(--bg1);border-right:1px solid var(--line-soft);padding:var(--space-3);display:flex;flex-direction:column;gap:2px}
+.brand{font-weight:700;padding:var(--space-2) var(--space-3) var(--space-3);letter-spacing:-.01em}
+.nav .item{display:flex;align-items:center;gap:var(--space-2);padding:6px var(--space-3);border-radius:var(--r-sm);color:var(--text2);font-size:var(--fs-ui)}
+.nav .item.on{background:var(--bg3);color:var(--text)}
+.nav .sp{flex:1}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--info);margin-left:auto}
+.main{padding:var(--space-5);overflow:auto;position:relative}
+.main h2{font-size:16px;font-weight:650;margin-bottom:var(--space-4)}
+.sub{display:flex;gap:var(--space-4);border-bottom:1px solid var(--line-soft);margin:-8px 0 var(--space-4)}
+.sub span{padding:4px 0;color:var(--text3);font-size:var(--fs-ui)}.sub .on{color:var(--text);border-bottom:2px solid var(--accent)}
+.card{background:var(--bg1);border:1px solid var(--line-soft);border-radius:var(--r);max-width:620px;margin-bottom:var(--space-3)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:var(--space-4);padding:var(--space-3) var(--space-4);border-bottom:1px solid var(--line-soft)}
+.row:last-child{border:0}
+.row .l b{display:block;font-weight:600;font-size:var(--fs-ui)}.row .l small{color:var(--text3);font-size:var(--fs-sm)}
+.upd{padding:var(--space-4);display:flex;flex-direction:column;gap:var(--space-3);border-bottom:1px solid var(--line-soft)}
+.upd .t{font-size:var(--fs-ui);font-weight:650;display:flex;gap:var(--space-2);align-items:center}
+.pill{font:600 var(--fs-chip) var(--sans);letter-spacing:.04em;color:var(--ok-fg);border:1px solid var(--line);border-radius:999px;padding:0 8px}
+.notes{list-style:none;padding:0;color:var(--text2);font-size:var(--fs-sm);display:flex;flex-direction:column;gap:2px}
+.notes li:before{content:"·";color:var(--text3);margin-right:8px}
+.actions{display:flex;gap:var(--space-2);align-items:center}
+.progress{height:6px;border-radius:3px;background:var(--bg3);overflow:hidden}
+.progress i{display:block;height:100%;background:var(--info);width:62%}
+.status{display:flex;gap:var(--space-3);align-items:center;color:var(--text2);font-size:var(--fs-ui)}
+.status b{color:var(--text);font-weight:650}
+.spin{width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:sp 1s linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+.quiet{opacity:.9}
+.switch{width:30px;height:17px;border-radius:9px;background:var(--accent);position:relative;flex:none}
+.switch:after{content:"";position:absolute;top:2px;right:2px;width:13px;height:13px;border-radius:50%;background:var(--accent-ink)}
+.fine{color:var(--text3);font-size:var(--fs-sm)}
+
+/* toasts (Toast.module.css) */
+.viewport{position:absolute;top:var(--space-4);right:var(--space-4);z-index:5;display:flex;flex-direction:column;gap:var(--space-2);width:380px;max-width:calc(100% - 32px)}
+.toast{position:relative;display:grid;grid-template-columns:1fr auto;column-gap:var(--space-2);row-gap:2px;background:var(--bg2);border:1px solid var(--line);border-left:3px solid var(--line);border-radius:var(--r-sm);padding:var(--space-3) var(--space-2) var(--space-3) var(--space-4);box-shadow:var(--shadow);overflow:hidden;animation:in .25s ease-out}
+@keyframes in{from{opacity:0;transform:translateX(16px)}}
+.toast[data-tone=ok]{border-left-color:var(--ok)}.toast[data-tone=bad]{border-left-color:var(--bad)}.toast[data-tone=info]{border-left-color:var(--info)}
+.toast .title{font:650 var(--fs-ui)/20px var(--sans)}
+.toast .body{grid-column:1;color:var(--text2);font-size:var(--fs-sm)}
+.toast .x{grid-column:2;grid-row:1;align-self:start;background:none;border:0;color:var(--text3);width:24px;height:24px;border-radius:var(--r-sm);font-size:16px;line-height:1}
+.toast .x:hover{background:var(--bg3);color:var(--text)}
+.toast .acts{grid-column:1/-1;display:flex;gap:var(--space-2);margin-top:var(--space-2);align-items:center}
+.toast .timer{position:absolute;left:0;bottom:0;height:2px;background:var(--ok);width:100%;transform-origin:left;animation:shrink 8s linear forwards}
+@keyframes shrink{to{transform:scaleX(0)}}
+.count{font-variant-numeric:tabular-nums;color:var(--accent);font-weight:700}
+
+/* restarting */
+.full{position:absolute;inset:0;background:var(--bg0);z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--space-4)}
+.full .logo{font-size:28px;font-weight:700;letter-spacing:-.02em}
+.full .spin{width:22px;height:22px;border-width:3px}
+.full p{color:var(--text2);font-size:var(--fs-ui)}
+
+.notesbox{background:var(--bg1);border:1px solid var(--line-soft);border-radius:var(--r);padding:var(--space-4) var(--space-5)}
+.notesbox h3{font-size:14px;margin-bottom:var(--space-2)}
+.notesbox ul{padding-left:18px;color:var(--text2);display:flex;flex-direction:column;gap:4px}
+.notesbox b{color:var(--text)}
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>One-click update</h1>
+    <p class="lead">One button, one restart. mads downloads in the background, waits for running sessions and pipeline tasks to finish, then restarts services and app together. Pick a state; the countdown and waiting count are live.</p>
+  </header>
+  <div class="tabs" role="tablist" id="tabs"></div>
+  <div class="cap" id="cap"></div>
+  <p class="caption" id="desc"></p>
+  <div class="win" id="win"></div>
+
+  <section class="notesbox">
+    <h3>Notes: what changed vs today</h3>
+    <ul>
+      <li><b>One button.</b> "Update to v0.1.1" replaces Download, Restart when idle, Restart now and Later.</li>
+      <li><b>Always waits for agents.</b> No "restart now" choice; running sessions and pipeline tasks are never interrupted. Cancel is always available while waiting.</li>
+      <li><b>One restart</b> covers services and app, instead of services first and then the app.</li>
+      <li><b>No stuck banners.</b> Progress and waiting live in the About card; everything else is a short toast with an ×. The only persistent signal is the Settings dot and the About card.</li>
+      <li><b>Background download.</b> Updates download as soon as they are found (toggle in About), so the button is ready when you are.</li>
+      <li>On failure mads rolls back to the previous version and says so once, with Details.</li>
+    </ul>
+  </section>
+</div>
+
+<script>
+const STATES=[
+ {id:'dot',label:'1 Settings dot',desc:'Exists today. An info-blue dot on Settings is the only persistent hint that an update is ready.'},
+ {id:'ready',label:'2 Update ready',desc:'Downloaded in the background. One primary button; settings live in a quiet area below.'},
+ {id:'dl',label:'3 Downloading',desc:'Same card with progress. The button is disabled until the download finishes.'},
+ {id:'wait',label:'4 Waiting for agents',desc:'After clicking Update while agents work. No extra choice; the button becomes a status with a live count.'},
+ {id:'count',label:'5 Countdown',desc:'Once idle: a compact, non-blocking panel. One restart covers services and app.'},
+ {id:'restart',label:'6 Restarting',desc:'Minimal full-window state while the window is gone and coming back.'},
+ {id:'back',label:'7 Back, confirmed',desc:'Small dismissible toast; auto-hides after about 8 seconds (shrinking bar).'},
+ {id:'fail',label:'8 Failed, rolled back',desc:'Dismissible notice. mads is back on the old version.'},
+ {id:'remote',label:'9 Remote target',desc:'This device is being updated from another paired device. Notice first, then the same countdown with Cancel.'}
+];
+const nav=(dot)=>`<div class="nav"><div class="brand">mads</div>
+ <div class="item">Sessions</div><div class="item">Pipelines</div><div class="item">Links</div><div class="item">Devices</div><div class="sp"></div>
+ <div class="item on">Settings${dot?'<span class="dot" title="Update ready"></span>':''}</div></div>`;
+const x='<button class="x" aria-label="Dismiss" onclick="this.closest(\'.toast\').remove()">×</button>';
+const notes=`<ul class="notes"><li>Faster session list on large workspaces</li><li>Fixes a rare hang when linking devices</li><li>Pipeline tasks keep their place after a restart</li><li>Quieter update notices</li></ul><a href="#" onclick="return false" class="fine" style="color:var(--info-fg)">What's new in v0.1.1 →</a>`;
+const quiet=`<div class="card quiet">
+ <div class="row"><div class="l"><b>Check for updates automatically</b><small>About once a day. Last checked 12 minutes ago.</small></div><div class="switch"></div></div>
+ <div class="row"><div class="l"><b>Download updates in the background</b><small>So Update is ready when you are.</small></div><div class="switch"></div></div></div>`;
+const about=(inner)=>`<h2>Settings</h2><div class="sub"><span>General</span><span class="on">About</span><span>Devices</span></div>
+ <div class="card"><div class="row"><div class="l"><b>mads</b><small>You're on v0.1.0 · Last checked 12 minutes ago</small></div><button class="btn" ${inner.checkDisabled?'disabled':''}>Check for updates</button></div>
+ <div class="upd">${inner.body}</div></div>${quiet}`;
+const toast=(tone,title,body,acts,timer)=>`<div class="viewport"><div class="toast" data-tone="${tone}"><div class="title">${title}</div>${x}${body?`<div class="body">${body}</div>`:''}${acts?`<div class="acts">${acts}</div>`:''}${timer?'<div class="timer"></div>':''}</div></div>`;
+const countPanel=(label)=>`<div class="viewport"><div class="toast" data-tone="info"><div class="title">${label||'mads restarts in'} <span class="count" id="n">3</span>…</div><span></span><div class="body">One restart updates the services and the app.</div><div class="acts"><button class="btn">Cancel</button></div></div></div>`;
+
+function view(id){
+ switch(id){
+ case 'dot': return `${nav(true)}<div class="main"><h2>Settings</h2><div class="sub"><span class="on">General</span><span>About</span><span>Devices</span></div><p class="fine">Hover the dot: "An update is ready".</p></div>`;
+ case 'ready': return nav(true)+`<div class="main">${about({body:`<div class="t">v0.1.1 is ready to install <span class="pill">Downloaded</span></div>${notes}<div class="actions"><button class="btn primary">Update to v0.1.1</button></div>`})}</div>`;
+ case 'dl': return nav(true)+`<div class="main">${about({body:`<div class="t">v0.1.1 is available</div><div class="progress"><i></i></div><div class="fine">Downloading v0.1.1… 62% of 205 MB</div>${notes}<div class="actions"><button class="btn primary" disabled>Update to v0.1.1</button></div>`})}</div>`;
+ case 'wait': return nav(true)+`<div class="main">${about({body:`<div class="t">v0.1.1 is ready to install <span class="pill">Downloaded</span></div><div class="status"><span class="spin"></span><span><b>Waiting for <span id="w">2</span> <span id="ws">sessions</span> to finish…</b><br><span class="fine">mads updates as soon as they're idle.</span></span><button class="btn ghost" style="margin-left:auto">Cancel</button></div>`})}</div>`;
+ case 'count': return nav(true)+`<div class="main">${about({body:`<div class="t">v0.1.1 is ready to install</div><div class="fine">Everything is idle.</div>`})}</div>`+countPanel();
+ case 'restart': return `<div class="full" style="grid-column:1/-1"><div class="logo">mads</div><span class="spin"></span><p>Updating to v0.1.1…</p></div>`;
+ case 'back': return nav(false)+`<div class="main"><h2>Sessions</h2><p class="fine">Back where you left off.</p></div>`+toast('ok','Updated to v0.1.1 ✓','',`<a href="#" onclick="return false" style="font-size:var(--fs-sm)">What's new</a>`,true);
+ case 'fail': return nav(true)+`<div class="main"><h2>Sessions</h2><p class="fine">mads is running v0.1.0.</p></div>`+toast('bad',"Couldn't update to v0.1.1","mads went back to v0.1.0.",`<a href="#" onclick="return false" style="font-size:var(--fs-sm)">Details</a>`);
+ case 'remote': return nav(true)+`<div class="main"><h2>Sessions</h2><p class="fine">Working as usual.</p></div><div class="viewport" id="rv">`+
+   `<div class="toast" data-tone="info"><div class="title">laptop is updating this device to v0.1.1</div>${x}<div class="body">Waits for 1 session to finish.</div><div class="acts"><button class="btn ghost" id="rskip">Skip to countdown ▸</button></div></div></div>`;
+ }
+}
+let timers=[];
+function clear(){timers.forEach(t=>clearInterval(t)||clearTimeout(t));timers=[]}
+function runCount(){let n=3;const el=document.getElementById('n');if(!el)return;
+ timers.push(setInterval(()=>{n=n<=1?3:n-1;el.textContent=n},1000))}
+function show(id){
+ clear();const s=STATES.find(s=>s.id===id);
+ document.getElementById('cap').textContent=s.label;document.getElementById('desc').textContent=s.desc;
+ const win=document.getElementById('win');win.innerHTML=view(id);
+ document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.id===id));
+ if(id==='count')runCount();
+ if(id==='wait'){let n=2;const w=document.getElementById('w'),ws=document.getElementById('ws');
+  timers.push(setInterval(()=>{n=n<=1?3:n-1;w.textContent=n;ws.textContent=n===1?'session':'sessions'},2500))}
+ if(id==='remote'){document.getElementById('rskip').onclick=()=>{win.querySelector('#rv').innerHTML=`<div class="toast" data-tone="info"><div class="title">laptop is updating this device · restarts in <span class="count" id="n">3</span>…</div>${x}<div class="acts"><button class="btn">Cancel</button></div></div>`;runCount()}}
+ if(id==='back'||id==='fail'){} 
+ if(id==='back')timers.push(setTimeout(()=>{const t=win.querySelector('.toast');t&&t.remove()},8000));
+}
+const tabs=document.getElementById('tabs');
+STATES.forEach(s=>{const b=document.createElement('button');b.textContent=s.label;b.dataset.id=s.id;b.setAttribute('role','tab');b.onclick=()=>show(s.id);tabs.appendChild(b)});
+show('ready');
+</script>
+</body>
+</html>
