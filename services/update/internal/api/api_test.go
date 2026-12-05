@@ -51,7 +51,30 @@ func newUpdateEnvAt(t *testing.T, version, manifestURL string, keys []ed25519.Pu
 	ts := httptest.NewServer(srv.Handler(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("{}")) }))
 	t.Cleanup(ts.Close)
 	e.url = ts.URL
+	e.setAutoDownload(t, ptr(false))
 	return e
+}
+
+// setAutoDownload sets Settings' automatic download. The helpers that build an
+// env turn it off: those tests drive the download themselves, and the
+// automatic one (decision 27, autostage_test.go) is on by default and would
+// race them.
+func (e *updateEnv) setAutoDownload(t *testing.T, v *bool) {
+	t.Helper()
+	cfg := e.getConfig(t)
+	cfg.UpdateAutoDownload = v
+	if resp := putJSON(t, e.base+"/config", cfg); resp.StatusCode != http.StatusOK {
+		t.Fatalf("put config: %d", resp.StatusCode)
+	}
+}
+
+func (e *updateEnv) getConfig(t *testing.T) contracts.Config {
+	t.Helper()
+	resp, err := http.Get(e.base + "/config") //nolint:noctx // local httptest server
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decodeJSON[contracts.Config](t, resp)
 }
 
 func newReleaseEnv(t *testing.T, current string, rel *updatetest.Release) *updateEnv {
@@ -274,7 +297,7 @@ func TestUpdateStageAndApply(t *testing.T) {
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	e := newReleaseEnv(t, "v1.0.0", rel)
 
-	if resp := postJSON(t, e.url+"/update/apply", map[string]string{"mode": "now"}); resp.StatusCode != http.StatusConflict {
+	if resp := postJSON(t, e.url+"/update/apply", map[string]string{"mode": "when_idle"}); resp.StatusCode != http.StatusConflict {
 		t.Fatalf("apply with nothing staged = %d, want 409", resp.StatusCode)
 	}
 	e.check(t)
@@ -290,9 +313,12 @@ func TestUpdateStageAndApply(t *testing.T) {
 		t.Errorf("second stage = %d, want 200", resp.StatusCode)
 	}
 
-	// A bad mode is refused before anything is written.
-	if resp := postJSON(t, e.url+"/update/apply", map[string]string{"mode": "soon"}); resp.StatusCode != http.StatusBadRequest {
-		t.Errorf("bad mode = %d, want 400", resp.StatusCode)
+	// A bad mode is refused before anything is written; so is "now" (decision
+	// 29: an update always waits for running work).
+	for _, mode := range []string{"soon", "now"} {
+		if resp := postJSON(t, e.url+"/update/apply", map[string]string{"mode": mode}); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("mode %q = %d, want 400", mode, resp.StatusCode)
+		}
 	}
 	if r, _ := upctl.ReadRequest(e.home); r != nil {
 		t.Fatalf("request written for a bad mode: %+v", r)

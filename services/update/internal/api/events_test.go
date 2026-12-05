@@ -61,25 +61,44 @@ func newWatchedServer(t *testing.T, version, base, home string) *api.Server {
 }
 
 // A local update writes the same milestones a remote one does, with no `by`:
-// requested when staging starts, staged when it is installed.
-func TestLocalUpdateWritesRequestedAndStaged(t *testing.T) {
+// staged when the release is installed (the download is automatic or a click,
+// before anyone asks for the switch), requested when the user asks for it.
+func TestLocalUpdateWritesStagedThenRequested(t *testing.T) {
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	e := newReleaseEnv(t, "v1.0.0", rel)
 	e.check(t)
 	e.stage(t)
-	evs := wantTypes(t, e.base, "update.requested", "update.staged")
-	var req contracts.UpdateRequestedPayload
-	if err := json.Unmarshal(evs[0].Payload, &req); err != nil || req.Version != "v1.1.0" || req.By != nil {
-		t.Fatalf("requested = %+v, %v", req, err)
-	}
-	if evs[0].SessionID != "" || evs[0].Actor != "update" {
-		t.Errorf("requested envelope = %+v, want session-less, actor update", evs[0])
-	}
+	wantTypes(t, e.base, "update.staged")
 	// Staging again (already staged) is nothing new for a local user.
 	if resp := postJSON(t, e.url+"/update/stage", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("second stage = %d", resp.StatusCode)
 	}
-	wantTypes(t, e.base, "update.requested", "update.staged")
+	wantTypes(t, e.base, "update.staged")
+
+	if resp := postJSON(t, e.url+"/update/apply", map[string]string{"mode": "when_idle"}); resp.StatusCode != http.StatusOK {
+		t.Fatalf("apply = %d", resp.StatusCode)
+	}
+	evs := wantTypes(t, e.base, "update.staged", "update.requested")
+	var req contracts.UpdateRequestedPayload
+	if err := json.Unmarshal(evs[1].Payload, &req); err != nil || req.Version != "v1.1.0" || req.By != nil {
+		t.Fatalf("requested = %+v, %v", req, err)
+	}
+	if evs[1].SessionID != "" || evs[1].Actor != "update" {
+		t.Errorf("requested envelope = %+v, want session-less, actor update", evs[1])
+	}
+	// The same pending request again says nothing new; withdrawn and asked
+	// again is a new request, and says so.
+	if resp := postJSON(t, e.url+"/update/apply", map[string]string{"mode": "when_idle"}); resp.StatusCode != http.StatusOK {
+		t.Fatalf("second apply = %d", resp.StatusCode)
+	}
+	wantTypes(t, e.base, "update.staged", "update.requested")
+	if err := upctl.ClearRequest(e.home); err != nil {
+		t.Fatal(err)
+	}
+	if resp := postJSON(t, e.url+"/update/apply", map[string]string{"mode": "when_idle"}); resp.StatusCode != http.StatusOK {
+		t.Fatalf("third apply = %d", resp.StatusCode)
+	}
+	wantTypes(t, e.base, "update.staged", "update.requested", "update.requested")
 }
 
 // A paired device's request names the version, and must be what the host's

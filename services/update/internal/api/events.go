@@ -139,6 +139,7 @@ func (s *Server) Watch(ctx context.Context) {
 	defer t.Stop()
 	for {
 		s.watchOnce(ctx)
+		s.autoStage(ctx, false) // the supervisor or its shell may only just have appeared (autostage.go)
 		select {
 		case <-ctx.Done():
 			return

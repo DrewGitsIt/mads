@@ -122,14 +122,7 @@ func (a *autoEnv) setAuto(t *testing.T, v *bool) {
 	}
 }
 
-func (a *autoEnv) getConfig(t *testing.T) contracts.Config {
-	t.Helper()
-	resp, err := http.Get(a.e.base + "/config") //nolint:noctx // local httptest server
-	if err != nil {
-		t.Fatal(err)
-	}
-	return decodeJSON[contracts.Config](t, resp)
-}
+func (a *autoEnv) getConfig(t *testing.T) contracts.Config { return a.e.getConfig(t) }
 
 func ptr(b bool) *bool { return &b }
 

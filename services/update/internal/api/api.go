@@ -157,6 +157,9 @@ type updater struct {
 	known    *NewestKnown // the last verified check, kept on disk (decision 24)
 	stage    updateStage  // idle, downloading or failed; "staged" is derived from disk
 	appErr   *appFailure  // the last app package download that failed
+
+	autoKey  string    // what the automatic download last acted on (autostage.go)
+	autoLast time.Time // when it last looked, to keep its config reads rare
 }
 
 // Options builds a Server.
@@ -287,6 +290,8 @@ func (s *Server) runCheck(ctx context.Context) (updateCheck, error) {
 		u.manifest, u.signed = nil, update.SignedManifest{}
 	}
 	u.mu.Unlock()
+	// Decision 27: a release found is a release downloaded (unless switched off).
+	s.autoStage(ctx, true)
 	return res, nil
 }
 
@@ -474,24 +479,51 @@ func readOptionalBody(r *http.Request, v any) error {
 	return err
 }
 
-// handleUpdateStage downloads the checked release in the background.
+// handleUpdateStage downloads the checked release in the background: the
+// click path of an update whose automatic download is off (or has not
+// happened yet), and the one a paired device's request comes through.
 func (s *Server) handleUpdateStage(w http.ResponseWriter, r *http.Request) {
 	var body stageBody
 	if err := readOptionalBody(r, &body); err != nil {
 		writeErrMsg(w, http.StatusBadRequest, "update stage: ", fmt.Errorf(`want {"version":"…","by":{…}} or nothing: %w`, err))
 		return
 	}
+	started, serr := s.beginStage(body)
+	if serr != nil {
+		writeErrMsg(w, serr.code, "update stage: ", serr.err)
+		return
+	}
+	if started {
+		s.writeUpdateStatus(w, r, http.StatusAccepted)
+		return
+	}
+	s.writeUpdateStatus(w, r, http.StatusOK)
+}
+
+// stageError is a refusal to stage, with the HTTP status it answers.
+type stageError struct {
+	code int
+	err  error
+}
+
+func stageErr(code int, err error) *stageError { return &stageError{code: code, err: err} }
+
+// beginStage starts the download of what the last check offered and has not
+// yet been fetched: the services unless installed, and the app package the
+// running shell takes unless staged. It returns at once; started says a
+// download is now running (false: nothing was left to fetch). Both the click
+// (handleUpdateStage) and the automatic download (autostage.go) come through
+// here, so they cannot disagree about what "already staged" means.
+func (s *Server) beginStage(body stageBody) (started bool, _ *stageError) {
 	st := s.store()
 	if st == nil {
-		writeErrMsg(w, http.StatusInternalServerError, "update stage: ", errors.New("the Update Service has no mads home"))
-		return
+		return false, stageErr(http.StatusInternalServerError, errors.New("the Update Service has no mads home"))
 	}
 	u := s.upd
 	u.mu.Lock()
 	if u.stage.Phase == stageDownloading {
 		u.mu.Unlock()
-		writeErrMsg(w, http.StatusConflict, "update stage: ", errors.New("a download is already running"))
-		return
+		return false, stageErr(http.StatusConflict, errors.New("a download is already running"))
 	}
 	m, signed, c := u.manifest, u.signed, u.check
 	u.mu.Unlock()
@@ -500,21 +532,18 @@ func (s *Server) handleUpdateStage(w http.ResponseWriter, r *http.Request) {
 		// (decision 10: published releases, verified here; never a version the
 		// asker names on its own authority).
 		if !update.IsRelease(s.version) || (c != nil && c.DevBuild) {
-			writeErrMsg(w, http.StatusConflict, "update stage: ", errors.New("this device runs a dev build; updates are for releases"))
-			return
+			return false, stageErr(http.StatusConflict, errors.New("this device runs a dev build; updates are for releases"))
 		}
 		if c == nil || !c.UpdateAvailable || m == nil || c.LatestVersion != body.Version {
 			offered := "no newer release"
 			if c != nil && c.UpdateAvailable {
 				offered = c.LatestVersion
 			}
-			writeErrMsg(w, http.StatusConflict, "update stage: ", fmt.Errorf("%s is not the release this device's own check offers (%s)", body.Version, offered))
-			return
+			return false, stageErr(http.StatusConflict, fmt.Errorf("%s is not the release this device's own check offers (%s)", body.Version, offered))
 		}
 	}
 	if c == nil || (!c.UpdateAvailable && !c.AppUpdateAvailable) || m == nil {
-		writeErrMsg(w, http.StatusConflict, "update stage: ", errors.New("no update to download; check for updates first"))
-		return
+		return false, stageErr(http.StatusConflict, errors.New("no update to download; check for updates first"))
 	}
 	// What is left to fetch: the services unless they are installed, and
 	// the app package the running shell takes unless it is staged.
@@ -522,8 +551,7 @@ func (s *Server) handleUpdateStage(w http.ResponseWriter, r *http.Request) {
 	if c.UpdateAvailable && s.stagedVersion() != m.Version {
 		art, err := update.PickServices(m, runtime.GOOS, runtime.GOARCH)
 		if err != nil {
-			writeErrMsg(w, http.StatusConflict, "update stage: ", err)
-			return
+			return false, stageErr(http.StatusConflict, err)
 		}
 		services = &art
 	}
@@ -538,19 +566,15 @@ func (s *Server) handleUpdateStage(w http.ResponseWriter, r *http.Request) {
 		if c.UpdateAvailable && body.By != nil {
 			s.emitBestEffort(contracts.UpdateStaged, contracts.UpdateStagedPayload{Version: m.Version, By: eventBy(body.By)})
 		}
-		s.writeUpdateStatus(w, r, http.StatusOK)
-		return
+		return false, nil
 	}
-	// A local update's first milestone is this request; a paired device's was
-	// written by the Router's runner, as that device.
-	if services != nil && body.By == nil {
-		s.emitBestEffort(contracts.UpdateRequested, contracts.UpdateRequestedPayload{Version: m.Version})
-	}
+	// update.requested is not written here: nobody has asked for anything
+	// yet when the download is automatic. A local request's milestone is the
+	// apply (handleUpdateApply); a paired device's was the Router's runner's.
 	u.mu.Lock()
 	if u.stage.Phase == stageDownloading { // lost a race with another request
 		u.mu.Unlock()
-		writeErrMsg(w, http.StatusConflict, "update stage: ", errors.New("a download is already running"))
-		return
+		return false, stageErr(http.StatusConflict, errors.New("a download is already running"))
 	}
 	if services != nil {
 		u.stage = updateStage{Phase: stageDownloading, Part: partServices, Version: m.Version, Total: services.Size}
@@ -560,7 +584,7 @@ func (s *Server) handleUpdateStage(w http.ResponseWriter, r *http.Request) {
 	u.mu.Unlock()
 
 	go s.runStage(st, m, signed, services, app, appKind, eventBy(body.By))
-	s.writeUpdateStatus(w, r, http.StatusAccepted)
+	return true, nil
 }
 
 // runStage fetches the services (if any) and then the app package (if any).
@@ -615,11 +639,18 @@ type applyBody struct {
 func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 	var body applyBody
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
-		writeErrMsg(w, http.StatusBadRequest, "update apply: ", fmt.Errorf(`want {"mode":"when_idle"|"now"}: %w`, err))
+		writeErrMsg(w, http.StatusBadRequest, "update apply: ", fmt.Errorf(`want {"mode":"when_idle"}: %w`, err))
 		return
 	}
-	if body.Mode != upctl.ModeWhenIdle && body.Mode != upctl.ModeNow {
-		writeErrMsg(w, http.StatusBadRequest, "update apply: ", fmt.Errorf("mode %q is not when_idle or now", body.Mode))
+	// Decision 29: an update always waits for running work, so there is no
+	// "now" over this API, for the UI or a paired device. (`mads versions
+	// install --apply --now` writes the request file itself, for a developer
+	// at the terminal; it never comes through here.)
+	if body.Mode == "" {
+		body.Mode = upctl.ModeWhenIdle
+	}
+	if body.Mode != upctl.ModeWhenIdle {
+		writeErrMsg(w, http.StatusBadRequest, "update apply: ", fmt.Errorf("mode %q is not when_idle; an update always waits for running work", body.Mode))
 		return
 	}
 	if s.home == "" {
@@ -640,11 +671,28 @@ func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		writeErrMsg(w, http.StatusConflict, "update apply: ", errors.New(why))
 		return
 	}
+	// A local update's first milestone is this request (a paired device's was
+	// written by the Router's runner, as that device). Once per request: a
+	// repeat of the same pending one says nothing new.
+	repeat := false
+	if pend, err := upctl.ReadRequest(s.home); err == nil && pend != nil && pend.Name == name && sameBy(pend.By, body.By) {
+		repeat = true
+	}
 	if err := upctl.WriteRequest(s.home, upctl.Request{Name: name, Mode: body.Mode, By: body.By}); err != nil {
 		writeErrMsg(w, http.StatusInternalServerError, "update apply: ", err)
 		return
 	}
+	if body.By == nil && !repeat {
+		s.emitBestEffort(contracts.UpdateRequested, contracts.UpdateRequestedPayload{Version: name})
+	}
 	s.writeUpdateStatus(w, r, http.StatusOK)
+}
+
+func sameBy(a, b *upctl.By) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // handleUpdateCancel withdraws a pending request ("Later"). Once `mads up`

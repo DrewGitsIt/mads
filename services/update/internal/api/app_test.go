@@ -46,6 +46,7 @@ func newAppEnvAt(t *testing.T, current string, rel *updatetest.Release, app *upc
 	base := datatest.Start(t)
 	e.updateEnv = &updateEnv{home: home, base: base}
 	e.busy.Store(upctl.Busy{})
+	e.setAutoDownload(t, ptr(false))
 	srv := api.New(api.Options{
 		Data: dataclient.New(base, "update"), Home: home, Version: current,
 		Busy: func(context.Context) (upctl.Busy, error) { return upctl.Busy{}, nil },
@@ -87,7 +88,7 @@ func (e *appEnv) app(t *testing.T) *appJSON {
 
 func (e *appEnv) apply(t *testing.T) (int, string) {
 	t.Helper()
-	resp := postJSON(t, e.url+"/update/apply", map[string]string{"mode": "now"})
+	resp := postJSON(t, e.url+"/update/apply", map[string]string{"mode": "when_idle"})
 	defer func() { _ = resp.Body.Close() }()
 	var b struct {
 		Error string `json:"error"`
