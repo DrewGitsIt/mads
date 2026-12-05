@@ -69,51 +69,60 @@ test("a newer release found on its own: info dot and a toast, once per version",
   await expect(toast(page)).toContainText("mads v0.10.0 is available");
 });
 
-test("What's new opens About with the notes, truncated, and a release link", async ({ page, routerURL }) => {
+test("the toast's Update opens About, where the one button is, and dismisses the toast", async ({ page, routerURL }) => {
+  await stub(page, { body: status("v0.9.0") });
+  await page.goto(routerURL);
+  await toast(page).getByRole("button", { name: "Update", exact: true }).click();
+  await expect(toast(page)).toHaveCount(0);
+  await expect(page.getByTestId("update-state")).toContainText("v0.9.0 is available");
+  await expect(page.getByRole("button", { name: "Update to v0.9.0" })).toBeVisible();
+});
+
+test("the toast has its ✕, and it records the version like Later does", async ({ page, routerURL }) => {
+  await stub(page, { body: status("v0.9.0") });
+  await page.goto(routerURL);
+  await toast(page).getByRole("button", { name: "Dismiss" }).click();
+  await expect(toast(page)).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("mads.update.dismissed"))).toBe("v0.9.0");
+});
+
+test("What's new opens About with the notes, a short preview, and a release link", async ({ page, routerURL }) => {
   await stub(page, { body: status("v0.9.0") });
   await page.goto(routerURL);
   await toast(page).getByRole("button", { name: "What’s new" }).click();
   const notes = page.getByTestId("release-notes");
   await expect(notes).toBeVisible();
   await expect(notes).toBeInViewport();
-  expect((await notes.innerText()).split("\n")).toHaveLength(8);
-  await expect(page.getByRole("button", { name: "+ 4 more" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Full release notes on GitHub" })).toHaveAttribute(
+  await expect(notes.locator("li")).toHaveCount(4);
+  await expect(page.getByRole("button", { name: "+ 8 more" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "What’s new in v0.9.0 →" })).toHaveAttribute(
     "href",
     "https://github.com/DrewGitsIt/mads/releases/tag/v0.9.0",
   );
+  // Nothing downloaded yet (automatic downloads off): the one button says Update.
+  await expect(page.getByRole("button", { name: "Update to v0.9.0" })).toBeVisible();
   await expect(page.getByRole("switch", { name: "Check for updates automatically" })).toHaveAttribute("aria-checked", "true");
   await shot(page, "3-about-notes");
   await expect(toast(page)).toHaveCount(0); // seen: it does not come back
 });
 
-test("after an update, the confirmation offers What's new once", async ({ page, routerURL }) => {
-  const current = {
-    body: status("v0.0.0-e2e", {
-      check: { current_version: "v0.0.0-e2e", latest_version: "v0.0.0-e2e", update_available: false },
-      newest_newer: false,
-    }),
-  };
-  await stub(page, current);
-  await page.addInitScript(() => {
-    if (!sessionStorage.getItem("seeded")) {
-      sessionStorage.setItem("seeded", "1");
-      sessionStorage.setItem("mads.updatedTo", "v0.0.0-e2e");
-    }
+test("after an update, the confirmation offers What's new, and opens About at the notes", async ({ page, routerURL }) => {
+  const done = status("v0.0.0-e2e", {
+    check: { current_version: "v0.0.0-e2e", latest_version: "v0.0.0-e2e", update_available: false },
+    newest_newer: false,
+    supervisor: { present: true, switch: { phase: "done", to: "v0.0.0-e2e", from: "v0.0.0-old", at: new Date().toISOString() } },
   });
+  await stub(page, { body: done });
+  // /version and the status say the same about the running version, as one Router's do.
+  await page.route(/\/version$/, (r) => r.fulfill({ json: { version: "v0.0.0-e2e", dirty: false, stamped: true } }));
   await page.goto(routerURL);
-  const banner = page.getByRole("status").filter({ hasText: "Updated to v0.0.0-e2e" });
-  await expect(banner).toBeVisible();
+  const confirmed = page.getByRole("status").filter({ hasText: "Updated to v0.0.0-e2e" });
+  await expect(confirmed).toBeVisible();
   await shot(page, "4-whats-new-after-update");
-  await banner.getByRole("button", { name: "What’s new" }).click();
+  await confirmed.getByRole("button", { name: "What’s new" }).click();
   await expect(page.getByTestId("release-notes")).toBeVisible();
-  await expect(page.getByText("What’s new in v0.0.0-e2e")).toBeVisible();
-
-  // Once per version: another update-confirmation for it has no action.
-  await page.evaluate(() => sessionStorage.setItem("mads.updatedTo", "v0.0.0-e2e"));
-  await page.reload();
-  await expect(page.getByRole("status").filter({ hasText: "Updated to v0.0.0-e2e" })).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "Updated to v0.0.0-e2e" }).getByRole("button", { name: "What’s new" })).toHaveCount(0);
+  await expect(page.getByText("What’s new in v0.0.0-e2e", { exact: true })).toBeVisible();
+  await expect(confirmed).toHaveCount(0);
 });
 
 test("a staged update shows the accent dot, not the info one, and no toast", async ({ page, routerURL }) => {

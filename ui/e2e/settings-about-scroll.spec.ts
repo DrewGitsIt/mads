@@ -43,8 +43,12 @@ for (const [w, h] of [
     await page.goto(routerURL);
     await page.getByRole("button", { name: "Settings" }).click();
     await page.getByRole("button", { name: "About mads" }).click();
-    await expect(page.getByTestId("update-status")).toContainText("v9.9.9 is ready");
-    await expect(page.getByTestId("release-notes")).toBeVisible(); // expanded by default now
+    await expect(page.getByTestId("update-status")).toContainText("v9.9.9 is ready to install");
+    await expect(page.getByTestId("release-notes")).toBeVisible();
+    // A short preview first; the long notes (and their 240-character URL) open on "+ N more".
+    await expect(page.getByTestId("release-notes").locator("li")).toHaveCount(4);
+    await page.getByRole("button", { name: "+ 28 more" }).click();
+    await expect(page.getByTestId("release-notes").locator("li")).toHaveCount(32);
 
     const metrics = () =>
       pane(page).evaluate((el) => ({
