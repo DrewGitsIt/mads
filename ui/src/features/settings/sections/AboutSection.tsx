@@ -9,7 +9,7 @@ import { StatusLine } from "../StatusLine";
 import type { UseConfig } from "../state/useConfig";
 import { useUpdateCheck } from "../state/useUpdateCheck";
 import { describeUpdate, showVersion } from "../state/updateView";
-import { checkedAgo, releasePageUrl, truncateNotes } from "../state/updateNotes";
+import { checkedAgo, previewNotes, releasePageUrl } from "../state/updateNotes";
 import { consumeNotesFocus, useNotesFocusRequest } from "../state/updateStore";
 import { useAppUpdate } from "../../update/useAppUpdate";
 import { APP_ACTION_LABELS, appUpdateText } from "../../update/appUpdateView";
@@ -33,11 +33,12 @@ export function AboutSection({ config }: AboutSectionProps) {
   const update = useUpdateCheck();
   const { currentVersion, status, result, checking, restarting, sawSupervised, acting, error } = update;
   const view = describeUpdate({ status, check: result, checking, restarting, sawSupervised });
-  const has = (a: (typeof view.actions)[number]) => view.actions.includes(a);
   const app = useAppUpdate(status);
+  // The ready app package is part of the one Update button (its prompt comes at the click), not a second button.
+  const appView = app.state.kind === "ready" || app.state.kind === "available" ? null : app.view;
 
-  // The notes: an available (or downloaded) update's, expanded; after an
-  // update, the release that was just installed, folded away until asked for.
+  // The notes: an available (or downloaded) update's, as a short preview; after
+  // an update, the release that was just installed, folded away until asked for.
   const notesVersion = status?.stage.phase === "staged" ? status.stage.version : result?.latest_version ?? status?.check?.latest_version;
   const updated = status?.newest_known;
   const justUpdated =
@@ -58,23 +59,28 @@ export function AboutSection({ config }: AboutSectionProps) {
   return (
     <div className={styles.panel}>
       <SettingsCard>
-        <SettingRow label="Version" help={[currentVersion || "—", checked].filter(Boolean).join(" · ")}>
+        <SettingRow label="mads" help={[`You’re on ${currentVersion || "—"}`, checked && `Last ${checked}`].filter(Boolean).join(" · ")}>
           <Button variant="secondary" size="sm" disabled={checking || restarting} onClick={update.check}>
             {checking ? "Checking…" : "Check for updates"}
           </Button>
         </SettingRow>
         {app.shell && <SettingRow label="App" help={appLabel(app.shell)} />}
         <div className={styles.update} data-testid="update-state">
-          <StatusLine tone={view.tone} testId="update-status">
-            {view.text}
-          </StatusLine>
-          {view.progress && view.progress.total > 0 && (
-            <progress
-              className={styles.progress}
-              value={view.progress.done}
-              max={view.progress.total}
-              aria-label="Download progress"
-            />
+          <div className={styles.headline}>
+            <StatusLine tone={view.tone} testId="update-status">
+              {view.text}
+            </StatusLine>
+            {view.chip && <span className={styles.chip}>{view.chip}</span>}
+          </div>
+          {view.progress && (
+            <div className={styles.downloading}>
+              {view.progress.total > 0 && (
+                <progress className={styles.progress} value={view.progress.done} max={view.progress.total} aria-label="Download progress" />
+              )}
+              <span className={styles.fine} data-testid="update-progress">
+                {view.progress.text}
+              </span>
+            </div>
           )}
           {view.notes && notesVersion && (
             <div ref={notesRef} data-testid="update-notes">
@@ -88,33 +94,47 @@ export function AboutSection({ config }: AboutSectionProps) {
               </Disclosure>
             </div>
           )}
-          {view.actions.length > 0 && (
-            <div className={styles.actions}>
-              {has("download") && (
-                <Button variant="primary" size="sm" disabled={acting} onClick={update.download}>
-                  Download
-                </Button>
-              )}
-              {has("restart_when_idle") && (
-                <Button variant="primary" size="sm" disabled={acting} onClick={() => update.restart("when_idle")}>
-                  Restart when idle
-                </Button>
-              )}
-              {has("later") && (
-                <Button variant="ghost" size="sm" disabled={acting} onClick={update.later}>
-                  Later
+          {view.wait && (
+            <div className={styles.waiting} data-testid="update-waiting">
+              <span className={styles.spinner} aria-hidden="true" />
+              <span className={styles.waitText}>
+                <b>{view.wait.text}</b>
+                {view.wait.hint && <span className={styles.fine}>{view.wait.hint}</span>}
+              </span>
+              {view.cancel && (
+                <Button variant="ghost" size="sm" disabled={acting} onClick={update.cancel}>
+                  Cancel
                 </Button>
               )}
             </div>
           )}
-          {app.view && (
+          {(view.primary || (view.cancel && !view.wait)) && (
+            <div className={styles.actions}>
+              {view.primary && (
+                <Button
+                  variant={view.primary.action === "update" ? "primary" : "secondary"}
+                  size="sm"
+                  disabled={acting || view.primary.disabled}
+                  onClick={view.primary.action === "update" ? update.update : update.download}
+                >
+                  {view.primary.label}
+                </Button>
+              )}
+              {view.cancel && !view.wait && (
+                <Button variant="ghost" size="sm" disabled={acting} onClick={update.cancel}>
+                  Cancel
+                </Button>
+              )}
+            </div>
+          )}
+          {appView && (
             <div className={styles.appUpdate} data-testid="app-update-state">
-              <StatusLine tone={app.view.tone === "info" ? "muted" : app.view.tone} testId="app-update-status">
-                {appUpdateText(app.view)}
+              <StatusLine tone={appView.tone === "info" ? "muted" : appView.tone} testId="app-update-status">
+                {appUpdateText(appView)}
               </StatusLine>
-              {app.view.actions.length > 0 && (
+              {appView.actions.length > 0 && (
                 <div className={styles.actions}>
-                  {app.view.actions.map((a) => (
+                  {appView.actions.map((a) => (
                     <Button key={a} variant={a === "release_page" ? "secondary" : "primary"} size="sm" onClick={() => app.act(a)}>
                       {APP_ACTION_LABELS[a]}
                     </Button>
@@ -123,7 +143,7 @@ export function AboutSection({ config }: AboutSectionProps) {
               )}
             </div>
           )}
-          {view.appNotice && !app.view && (
+          {view.appNotice && !appView && (
             <p className={styles.appNotice}>
               A new mads app version is available.{" "}
               <a href={view.appNotice.url} target="_blank" rel="noreferrer">
@@ -133,10 +153,12 @@ export function AboutSection({ config }: AboutSectionProps) {
           )}
           {error && <StatusLine tone="bad">{error}</StatusLine>}
         </div>
+      </SettingsCard>
+      <SettingsCard>
         <SettingRow
           label="Check for updates automatically"
           htmlFor="update-auto-check"
-          help="About once a day. Restarting always waits for you."
+          help="About once a day. Updating always waits for your sessions to finish."
         >
           <Switch
             id="update-auto-check"
@@ -170,27 +192,30 @@ export function AboutSection({ config }: AboutSectionProps) {
 }
 
 /**
- * An update's release notes: the first lines, "+ N more" for the rest, and a
- * link to the release page when the manifest URL says where that is.
+ * An update's release notes: the first few lines as a short list, "+ N more"
+ * for the rest, and "What's new in vX →" to the release page when the manifest
+ * URL says where that is.
  */
 export function ReleaseNotes({ notes, version, manifestUrl }: { notes: string; version: string; manifestUrl?: string }) {
   const [all, setAll] = useState(false);
-  const { shown, rest, more } = truncateNotes(notes);
+  const { shown, rest } = previewNotes(notes);
   const page = releasePageUrl(manifestUrl, version);
   return (
     <div className={styles.notesBlock}>
-      <p className={styles.notes} data-testid="release-notes">
-        {all ? `${shown}\n${rest}` : shown}
-      </p>
+      <ul className={styles.notes} data-testid="release-notes">
+        {(all ? [...shown, ...rest] : shown).map((line, i) => (
+          <li key={i}>{line}</li>
+        ))}
+      </ul>
       <div className={styles.notesLinks}>
-        {more > 0 && !all && (
+        {rest.length > 0 && !all && (
           <button type="button" className={styles.linkButton} onClick={() => setAll(true)}>
-            + {more} more
+            + {rest.length} more
           </button>
         )}
         {page && (
           <a href={page} target="_blank" rel="noreferrer">
-            Full release notes on GitHub
+            What’s new in {showVersion(version)} →
           </a>
         )}
       </div>

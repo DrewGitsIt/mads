@@ -81,7 +81,7 @@ describe("SettingsSurface", () => {
     expect(screen.getByText("Concurrency limit")).toBeTruthy();
     expect(screen.getByText(/no credentials stored/i)).toBeTruthy();
     expect(screen.getByText("Provider capabilities")).toBeTruthy();
-    await waitFor(() => expect(screen.getByText("Version")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("mads")).toBeTruthy());
   });
 
   it("renders the sections in nav order, each with its heading and lede", async () => {

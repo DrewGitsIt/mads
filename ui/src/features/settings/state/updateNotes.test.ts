@@ -1,30 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { fixtureUpdateStatus } from "../../../router/fixtures";
 import type { UpdateStatus } from "../../../router/types";
-import { availableUpdate, changeCount, checkedAgo, NOTES_PREVIEW_LINES, releasePageUrl, truncateNotes } from "./updateNotes";
+import { availableUpdate, changeCount, checkedAgo, NOTES_PREVIEW_LINES, previewNotes, releasePageUrl } from "./updateNotes";
 
 const DEFAULT_URL = "https://github.com/DrewGitsIt/mads/releases/latest/download/manifest.json";
 const lines = (n: number) => Array.from({ length: n }, (_, i) => `- change ${i + 1}`).join("\n");
 
-describe("truncateNotes", () => {
-  it("shows notes of up to 8 lines whole", () => {
-    expect(NOTES_PREVIEW_LINES).toBe(8);
-    expect(truncateNotes(lines(8))).toEqual({ shown: lines(8), rest: "", more: 0 });
-    expect(truncateNotes("one\n\ntwo")).toEqual({ shown: "one\n\ntwo", rest: "", more: 0 });
+describe("previewNotes", () => {
+  it("shows notes of up to 4 lines whole", () => {
+    expect(NOTES_PREVIEW_LINES).toBe(4);
+    expect(previewNotes(lines(4))).toEqual({ shown: ["change 1", "change 2", "change 3", "change 4"], rest: [] });
   });
 
-  it("shows the first 8 lines and counts the rest", () => {
-    const t = truncateNotes(lines(22));
-    expect(t.shown).toBe(lines(8));
-    expect(t.more).toBe(14);
-    expect(`${t.shown}\n${t.rest}`).toBe(lines(22));
+  it("shows the first 4 lines and keeps the rest for + N more", () => {
+    const t = previewNotes(lines(9));
+    expect(t.shown).toHaveLength(4);
+    expect(t.rest).toEqual(["change 5", "change 6", "change 7", "change 8", "change 9"]);
   });
 
-  it("counts content lines, not blank ones", () => {
-    const text = `${lines(8)}\n\n\n- a\n\n- b`;
-    const t = truncateNotes(text);
-    expect(t.more).toBe(2);
-    expect(t.shown).toBe(lines(8));
+  it("skips blank lines and bare headings, and strips list markers", () => {
+    expect(previewNotes("## What changed\n\n- a\n* b\n1. c\n2) d\ntext").shown).toEqual(["a", "b", "c", "d"]);
+    expect(previewNotes("## What changed\n\n- a\n* b\n1. c\n2) d\ntext").rest).toEqual(["text"]);
   });
 });
 

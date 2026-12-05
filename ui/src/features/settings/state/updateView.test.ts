@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fixtureUpdateStatus } from "../../../router/fixtures";
 import type { UpdateCheckResult, UpdateStatus } from "../../../router/types";
-import { describeUpdate, needsPolling, updateIndicator, type UpdateViewInput } from "./updateView";
+import { describeUpdate, downloadingText, needsPolling, updateIndicator, waitingText, type UpdateViewInput } from "./updateView";
 
 const checkUpToDate: UpdateCheckResult = { current_version: "v0.4.0", latest_version: "v0.4.0", update_available: false };
 const checkNewer: UpdateCheckResult = {
@@ -12,7 +12,7 @@ const checkNewer: UpdateCheckResult = {
 };
 
 function status(over: Partial<UpdateStatus> = {}): UpdateStatus {
-  return { ...structuredClone(fixtureUpdateStatus), current_version: "v0.4.0", ...over };
+  return { ...structuredClone(fixtureUpdateStatus), current_version: "v0.4.0", supervisor: { present: true, switch: null }, ...over };
 }
 
 function view(over: Partial<UpdateViewInput> = {}) {
@@ -32,44 +32,64 @@ describe("describeUpdate", () => {
 
   it("up to date", () => {
     const v = view({ check: checkUpToDate });
-    expect(v).toMatchObject({ tone: "ok", text: "You’re on the latest release.", actions: [] });
+    expect(v).toMatchObject({ tone: "ok", text: "You’re on the latest release." });
+    expect(v.primary).toBeUndefined();
   });
 
-  it("an update is available: version, notes, Download", () => {
+  it("an update found but not downloaded (automatic downloads off): the one button downloads, then updates", () => {
     const v = view({ check: checkNewer });
-    expect(v).toMatchObject({ text: "Update available v0.5.0", notes: "Faster startup.", actions: ["download"] });
+    expect(v).toMatchObject({ text: "v0.5.0 is available", notes: "Faster startup.", primary: { label: "Update to v0.5.0", action: "update" } });
+    expect(v.primary?.disabled).toBeUndefined();
   });
 
-  it("explains a dev build instead of failing", () => {
+  it("explains a dev build instead of failing, with no button", () => {
     const v = view({
       check: { current_version: "x", update_available: false, dev_build: true, detail: "This is a dev build; updates are for releases." },
     });
-    expect(v).toMatchObject({ tone: "muted", text: "This is a dev build; updates are for releases.", actions: [] });
+    expect(v).toMatchObject({ tone: "muted", text: "This is a dev build; updates are for releases." });
+    expect(v.primary).toBeUndefined();
+    expect(v.cancel).toBeUndefined();
   });
 
   it("a check that couldn't run reads as its detail", () => {
     const v = view({ check: { ...checkUpToDate, detail: "could not check for updates: offline" } });
-    expect(v).toMatchObject({ tone: "warn", text: "could not check for updates: offline", actions: [] });
+    expect(v).toMatchObject({ tone: "warn", text: "could not check for updates: offline" });
   });
 
-  it("downloading shows progress and no buttons", () => {
-    const v = view({ check: checkNewer, status: status({ stage: { phase: "downloading", version: "v0.5.0", done: 5, total: 20 } }) });
-    expect(v).toMatchObject({ text: "Downloading v0.5.0…", progress: { done: 5, total: 20 }, actions: [] });
+  it("downloading: a progress line with percent and size, and the button there but disabled", () => {
+    const v = view({
+      check: checkNewer,
+      status: status({ stage: { phase: "downloading", version: "v0.5.0", done: 62_000_000, total: 100_000_000 } }),
+    });
+    expect(v).toMatchObject({
+      text: "v0.5.0 is available",
+      progress: { done: 62_000_000, total: 100_000_000, text: "Downloading v0.5.0… 62% of 100 MB" },
+      notes: "Faster startup.",
+      primary: { label: "Update to v0.5.0", action: "update", disabled: true },
+    });
   });
 
-  it("the app package's download says so", () => {
+  it("the app package's download says so, and an unknown size has no percent", () => {
     const v = view({ check: checkNewer, status: status({ stage: { phase: "downloading", part: "app", version: "v0.5.0", done: 5, total: 20 } }) });
-    expect(v).toMatchObject({ text: "Downloading the app for v0.5.0…", progress: { done: 5, total: 20 } });
+    expect(v.progress?.text).toBe("Downloading the app for v0.5.0… 25% of 1 MB");
+    expect(downloadingText({ version: "v0.5.0", done: 0, total: 0 })).toBe("Downloading v0.5.0…");
   });
 
   it("a failed download names the reason and offers a retry", () => {
     const v = view({ check: checkNewer, status: status({ stage: { phase: "failed", version: "v0.5.0", done: 0, total: 0, detail: "sha256 mismatch" } }) });
-    expect(v).toMatchObject({ tone: "bad", text: "Download failed: sha256 mismatch", actions: ["download"] });
+    expect(v).toMatchObject({ tone: "bad", text: "Download failed: sha256 mismatch", primary: { label: "Try again", action: "retry_download" } });
   });
 
-  it("staged: ready, with Restart when idle (there is no Restart now)", () => {
+  it("downloaded: ready to install, a Downloaded chip, notes, and exactly one primary button", () => {
     const v = view({ check: checkNewer, status: status({ stage: { phase: "staged", version: "v0.5.0", done: 0, total: 0 }, supervisor: { present: true, switch: null } }) });
-    expect(v).toMatchObject({ text: "v0.5.0 is ready.", notes: "Faster startup.", actions: ["restart_when_idle"] });
+    expect(v).toMatchObject({
+      text: "v0.5.0 is ready to install",
+      chip: "Downloaded",
+      notes: "Faster startup.",
+      primary: { label: "Update to v0.5.0", action: "update" },
+    });
+    expect(v.cancel).toBeUndefined();
+    expect(v.wait).toBeUndefined();
   });
 
   const requested = (mode: "when_idle" | "now", present = true, busy = { turns: 2, pipeline_tasks: 1 }) =>
@@ -83,17 +103,31 @@ describe("describeUpdate", () => {
       },
     });
 
-  it("requested: restarts when idle, with how many are working", () => {
+  it("after the click: waiting for N sessions, with the live count and a Cancel, and no button", () => {
     const v = view({ status: requested("when_idle") });
-    expect(v).toMatchObject({ text: "v0.5.0 restarts when idle (3 working)", actions: ["later"] });
+    expect(v).toMatchObject({
+      text: "v0.5.0 is ready to install",
+      wait: { text: "Waiting for 3 sessions to finish…", hint: "mads updates as soon as they're idle." },
+      cancel: true,
+    });
+    expect(v.primary).toBeUndefined();
   });
 
-  it("requested with nothing working yet to be noticed", () => {
-    const v = view({ status: requested("when_idle", true, { turns: 0, pipeline_tasks: 0 }) });
-    expect(v.text).toBe("v0.5.0 restarts when idle");
+  it("the count is singular for one, and reads as getting ready once nothing is left", () => {
+    expect(view({ status: requested("when_idle", true, { turns: 1, pipeline_tasks: 0 }) }).wait?.text).toBe("Waiting for 1 session to finish…");
+    expect(view({ status: requested("when_idle", true, { turns: 0, pipeline_tasks: 0 }) }).wait?.text).toBe("Getting ready to restart…");
+    expect(waitingText(2)).toBe("Waiting for 2 sessions to finish…");
   });
 
-  it("the countdown before a switch reads as restarting, with no buttons, and is polled", () => {
+  it("another device asked: the card says who, and still lets this device cancel", () => {
+    const s = requested("when_idle");
+    s.pending_request = { ...s.pending_request!, by: { device: "FP", name: "laptop" } };
+    const v = view({ status: s });
+    expect(v.text).toBe("laptop is updating this device to v0.5.0.");
+    expect(v.cancel).toBe(true);
+  });
+
+  it("the countdown before a switch: everything is idle, restarting in a moment, and is polled", () => {
     const counting = status({
       stage: { phase: "staged", version: "v0.5.0", done: 0, total: 0 },
       pending_request: { name: "v0.5.0", mode: "when_idle", requested_at: "2026-12-02T00:00:00Z" },
@@ -103,37 +137,47 @@ describe("describeUpdate", () => {
         switch: { phase: "countdown", to: "v0.5.0", at: "2026-12-02T00:00:00Z", deadline: "2026-12-02T00:00:07Z", countdown_seconds: 3 },
       },
     });
-    expect(view({ status: counting })).toMatchObject({ text: "Restarting to v0.5.0…", actions: [] });
+    const v = view({ status: counting });
+    expect(v).toMatchObject({ text: "v0.5.0 is ready to install", wait: { text: "Everything is idle.", hint: "mads restarts in a moment." }, cancel: true });
+    expect(v.primary).toBeUndefined();
     expect(needsPolling(counting, false)).toBe(true);
   });
 
-  it("restart now has been asked: no more buttons", () => {
-    expect(view({ status: requested("now") })).toMatchObject({ text: "Restarting to v0.5.0…", actions: [] });
+  it("a request from the CLI's --now is already restarting: nothing to cancel", () => {
+    expect(view({ status: requested("now") })).toMatchObject({ cancel: false, wait: { text: "Everything is idle." } });
   });
 
-  it("no mads up: says it can't switch here and how to finish", () => {
+  it("no mads up: says it can't switch here and how to finish, with Cancel for a pending request and no button", () => {
     const v = view({ status: requested("when_idle", false) });
     expect(v.text).toMatch(/can't switch/);
     expect(v.text).toMatch(/weren't started by `mads up`/);
     expect(v.text).toMatch(/open the installed mads app/);
-    expect(v.actions).toEqual(["later"]);
+    expect(v.cancel).toBe(true);
+    expect(v.primary).toBeUndefined();
   });
 
-  it("staged with no mads up: no restart buttons that would do nothing", () => {
+  it("staged with no mads up: no button that would do nothing", () => {
     const s = status({ stage: { phase: "staged", version: "v0.5.0", done: 0, total: 0 }, supervisor: { present: false, switch: null } });
     const v = view({ status: s });
     expect(v.text).toMatch(/^v0\.5\.0 is ready, but this mads can't switch to it/);
-    expect(v.actions).toEqual([]);
+    expect(v.primary).toBeUndefined();
+  });
+
+  it("found but nothing here could switch to it: says why, no button", () => {
+    const v = view({ check: checkNewer, status: status({ supervisor: { present: false, switch: null } }) });
+    expect(v.text).toMatch(/^v0\.5\.0 is available, but this mads can't switch to it/);
+    expect(v.primary).toBeUndefined();
   });
 
   it("no mads up right after one carried a switch out is a handoff, not a failure", () => {
     const v = view({ status: requested("when_idle", false), sawSupervised: true });
-    expect(v).toMatchObject({ tone: "muted", text: "Restarting to v0.5.0…", actions: [] });
+    expect(v).toMatchObject({ tone: "muted", text: "Restarting to v0.5.0…" });
+    expect(v.primary).toBeUndefined();
   });
 
   it("switching, and the Router restarting", () => {
     const s = status({ supervisor: { present: true, switch: { phase: "switching", to: "v0.5.0", at: "" } } });
-    expect(view({ status: s })).toMatchObject({ text: "Restarting to v0.5.0…", actions: [] });
+    expect(view({ status: s })).toMatchObject({ text: "Restarting to v0.5.0…" });
     expect(view({ restarting: true }).text).toMatch(/^Restarting…/);
   });
 
@@ -154,17 +198,19 @@ describe("describeUpdate", () => {
   it("an old done doesn't mask a newer update", () => {
     const s = status({ current_version: "v0.5.0", supervisor: { present: true, switch: { phase: "done", to: "v0.5.0", at: "" } } });
     const v = view({ status: s, check: { ...checkNewer, latest_version: "v0.6.0" } });
-    expect(v.text).toBe("Update available v0.6.0");
+    expect(v.text).toBe("v0.6.0 is available");
   });
 
-  it("rolled back is an error with the reason", () => {
+  it("rolled back is an error with the reason, and a staged release can be tried again", () => {
     const s = status({
+      stage: { phase: "staged", version: "v0.5.0", done: 0, total: 0 },
       supervisor: { present: true, switch: { phase: "rolled_back", to: "v0.5.0", from: "v0.4.0", detail: "router never answered /health", at: "" } },
     });
     const v = view({ status: s });
     expect(v.tone).toBe("bad");
     expect(v.text).toContain("went back to v0.4.0");
     expect(v.text).toContain("router never answered /health");
+    expect(v.primary).toMatchObject({ label: "Update to v0.5.0", action: "update" });
   });
 
   it("failed switch is an error too", () => {
@@ -181,7 +227,7 @@ describe("describeUpdate", () => {
   it("prefers a fresh check over the status's older one", () => {
     const s = status({ check: checkNewer });
     expect(view({ status: s, check: checkUpToDate }).text).toBe("You’re on the latest release.");
-    expect(view({ status: s }).text).toBe("Update available v0.5.0");
+    expect(view({ status: s }).text).toBe("v0.5.0 is available");
   });
 });
 

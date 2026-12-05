@@ -3,18 +3,25 @@ import { availableUpdate } from "./updateNotes";
 
 export type UpdateTone = "ok" | "warn" | "bad" | "muted";
 
-/** A button the About card can show for the current state. */
-export type UpdateAction = "download" | "restart_when_idle" | "later";
+/** What the one primary button does: update (download first if need be, then wait for idle), or retry a failed download. */
+export type UpdateAction = "update" | "retry_download";
 
 export interface UpdateView {
   tone: UpdateTone;
-  /** The one-line state: "Update available v0.5.0". */
+  /** The card's headline: "v0.5.0 is ready to install". */
   text: string;
+  /** "Downloaded", beside the headline. */
+  chip?: string;
   /** Release notes, when there are some to offer. */
   notes?: string;
-  /** A download in progress. */
-  progress?: { done: number; total: number };
-  actions: UpdateAction[];
+  /** A download in progress, with its line ("Downloading v0.5.0… 62% of 205 MB"). */
+  progress?: { done: number; total: number; text: string };
+  /** After the click: the spinner row (waiting for sessions, or about to restart). */
+  wait?: { text: string; hint?: string };
+  /** The one primary button. */
+  primary?: { label: string; action: UpdateAction; disabled?: boolean };
+  /** The ghost Cancel that withdraws a request. */
+  cancel?: boolean;
   /** decision 18: a new app version exists; link to its release page. */
   appNotice?: { url: string };
 }
@@ -42,9 +49,20 @@ export function workingCount(b: { turns: number; pipeline_tasks: number } | unde
   return b ? b.turns + b.pipeline_tasks : 0;
 }
 
-/** "restarts when idle (2 working)": the one wording for a pending switch, in the About card and the app banner. */
-export function restartsWhenIdleText(working: number): string {
-  return working > 0 ? `restarts when idle (${working} working)` : "restarts when idle";
+/** "Waiting for 2 sessions to finish…": what a request that hasn't started yet is waiting on. */
+export function waitingText(working: number): string {
+  return working > 0 ? `Waiting for ${working} ${working === 1 ? "session" : "sessions"} to finish…` : "Getting ready to restart…";
+}
+
+/** The second line under it. */
+export const WAITING_HINT = "mads updates as soon as they're idle.";
+
+/** "Downloading v0.5.0… 62% of 205 MB". */
+export function downloadingText(stage: { part?: string; version?: string; done: number; total: number }): string {
+  const what = stage.part === "app" ? `the app for ${showVersion(stage.version)}` : showVersion(stage.version);
+  if (stage.total <= 0) return `Downloading ${what}…`;
+  const pct = Math.min(100, Math.floor((stage.done / stage.total) * 100));
+  return `Downloading ${what}… ${pct}% of ${Math.max(1, Math.round(stage.total / 1_000_000))} MB`;
 }
 
 /**
@@ -59,36 +77,51 @@ export function describeUpdate({ status, check, checking, restarting, sawSupervi
   const view = (v: Omit<UpdateView, "appNotice">): UpdateView => (app ? { ...v, appNotice: app } : v);
 
   if (restarting) {
-    return view({ tone: "muted", text: "Restarting… mads will be back in a moment.", actions: [] });
+    return view({ tone: "muted", text: "Restarting… mads will be back in a moment." });
   }
   if (latest?.dev_build) {
-    return view({ tone: "muted", text: latest.detail || "This is a dev build; updates are for releases.", actions: [] });
+    return view({ tone: "muted", text: latest.detail || "This is a dev build; updates are for releases." });
   }
   if (!status) {
-    return view({ tone: "muted", text: checking ? "Checking for updates…" : "Check to see if a newer release is available.", actions: [] });
+    return view({ tone: "muted", text: checking ? "Checking for updates…" : "Check to see if a newer release is available." });
   }
 
   const sw = status.supervisor.switch;
   const pending = status.pending_request;
   const target = showVersion(pending?.name ?? sw?.to ?? status.stage.version);
+  const staged = status.stage.phase === "staged";
+  // The release's notes, when the last check is about the version in play.
+  const notesFor = (version: string | undefined) => (latest?.update_available && latest.latest_version === version ? latest.notes || undefined : undefined);
+  const updateButton = (disabled?: boolean) => ({ label: `Update to ${target || showVersion(latest?.latest_version)}`, action: "update" as const, disabled });
+  const by = pending?.by?.name || sw?.by?.name;
 
-  if (sw?.phase === "switching" || sw?.phase === "countdown") {
-    return view({ tone: "muted", text: `Restarting to ${target}…`, actions: [] });
+  if (sw?.phase === "switching") {
+    return view({ tone: "muted", text: `Restarting to ${target}…` });
   }
   if (pending && !status.supervisor.present && sawSupervised) {
-    return view({ tone: "muted", text: `Restarting to ${target}…`, actions: [] });
+    return view({ tone: "muted", text: `Restarting to ${target}…` });
   }
   if (pending && !status.supervisor.present) {
+    return view({ tone: "warn", text: `${target} is ready, but ${UNSUPERVISED}`, cancel: true });
+  }
+  if (sw?.phase === "countdown" || (pending && pending.mode === "now")) {
+    // Idle: the countdown panel has the seconds; this card says what is happening.
     return view({
-      tone: "warn",
-      text: `${target} is ready, but ${UNSUPERVISED}`,
-      actions: ["later"],
+      tone: "muted",
+      text: by ? `${by} is updating this device to ${target}.` : `${target} is ready to install`,
+      chip: "Downloaded",
+      wait: { text: "Everything is idle.", hint: "mads restarts in a moment." },
+      cancel: pending?.mode !== "now",
     });
   }
   if (pending) {
-    const n = workingCount(sw?.busy ?? status.busy);
-    const text = pending.mode === "now" ? `Restarting to ${target}…` : `${target} ${restartsWhenIdleText(n)}`;
-    return view({ tone: "warn", text, actions: pending.mode === "now" ? [] : ["later"] });
+    return view({
+      tone: "warn",
+      text: by ? `${by} is updating this device to ${target}.` : `${target} is ready to install`,
+      chip: "Downloaded",
+      wait: { text: waitingText(workingCount(sw?.busy ?? status.busy)), hint: WAITING_HINT },
+      cancel: true,
+    });
   }
   if ((sw?.phase === "rolled_back" || sw?.phase === "failed") && status.stage.phase !== "downloading") {
     const lead =
@@ -98,7 +131,7 @@ export function describeUpdate({ status, check, checking, restarting, sawSupervi
     return view({
       tone: "bad",
       text: sw.detail ? `${lead} ${sw.detail}` : lead,
-      actions: status.stage.phase === "staged" ? ["restart_when_idle"] : [],
+      primary: staged && status.supervisor.present ? updateButton() : undefined,
     });
   }
 
@@ -106,48 +139,55 @@ export function describeUpdate({ status, check, checking, restarting, sawSupervi
   if (stage.phase === "downloading") {
     return view({
       tone: "warn",
-      text: stage.part === "app" ? `Downloading the app for ${showVersion(stage.version)}…` : `Downloading ${showVersion(stage.version)}…`,
-      progress: { done: stage.done, total: stage.total },
-      actions: [],
+      text: `${showVersion(stage.version)} is available`,
+      progress: { done: stage.done, total: stage.total, text: downloadingText(stage) },
+      notes: notesFor(stage.version),
+      primary: { label: `Update to ${showVersion(stage.version)}`, action: "update", disabled: true },
     });
   }
-  if (stage.phase === "staged" && !status.supervisor.present) {
+  if (staged && !status.supervisor.present) {
     // Nothing here would carry out a switch (a source checkout's app.sh):
-    // say so instead of offering a restart that does nothing.
-    return view({ tone: "warn", text: `${showVersion(stage.version)} is ready, but ${UNSUPERVISED}`, actions: [] });
+    // say so instead of offering an update that does nothing.
+    return view({ tone: "warn", text: `${showVersion(stage.version)} is ready, but ${UNSUPERVISED}` });
   }
-  if (stage.phase === "staged") {
+  if (staged) {
     return view({
       tone: "ok",
-      text: `${showVersion(stage.version)} is ready.`,
-      notes: latest?.update_available && latest.latest_version === stage.version ? latest.notes : undefined,
-      actions: ["restart_when_idle"],
+      text: `${showVersion(stage.version)} is ready to install`,
+      chip: "Downloaded",
+      notes: notesFor(stage.version),
+      primary: { label: `Update to ${showVersion(stage.version)}`, action: "update" },
     });
   }
   if (stage.phase === "failed") {
     return view({
       tone: "bad",
       text: `Download failed: ${stage.detail || "unknown error"}`,
-      actions: latest?.update_available ? ["download"] : [],
+      primary: latest?.update_available && status.supervisor.present ? { label: "Try again", action: "retry_download" } : undefined,
     });
   }
   if (latest?.update_available) {
+    const v = showVersion(latest.latest_version);
+    if (!status.supervisor.present) {
+      return view({ tone: "warn", text: `${v} is available, but ${UNSUPERVISED}`, notes: latest.notes || undefined });
+    }
+    // Not downloaded (automatic downloads are off): the click downloads, then updates.
     return view({
       tone: "warn",
-      text: `Update available ${showVersion(latest.latest_version)}`,
+      text: `${v} is available`,
       notes: latest.notes || undefined,
-      actions: ["download"],
+      primary: { label: `Update to ${v}`, action: "update" },
     });
   }
   if (sw?.phase === "done" && sw.to === status.current_version) {
     // Peers that didn't answer the hello after the switch warn, never block (decision 24).
     const warn = sw.warnings?.length ? ` ${sw.warnings.map((w) => `${w}.`).join(" ")}` : "";
-    return view({ tone: warn ? "warn" : "ok", text: `Updated to ${showVersion(sw.to)}.${warn}`, actions: [] });
+    return view({ tone: warn ? "warn" : "ok", text: `Updated to ${showVersion(sw.to)}.${warn}` });
   }
-  if (checking) return view({ tone: "muted", text: "Checking for updates…", actions: [] });
-  if (!latest) return view({ tone: "muted", text: "Check to see if a newer release is available.", actions: [] });
-  if (latest.detail) return view({ tone: "warn", text: latest.detail, actions: [] });
-  return view({ tone: "ok", text: "You’re on the latest release.", actions: [] });
+  if (checking) return view({ tone: "muted", text: "Checking for updates…" });
+  if (!latest) return view({ tone: "muted", text: "Check to see if a newer release is available." });
+  if (latest.detail) return view({ tone: "warn", text: latest.detail });
+  return view({ tone: "ok", text: "You’re on the latest release." });
 }
 
 /** Why a device without `mads up` can't switch, and what to do (one sentence's end). */

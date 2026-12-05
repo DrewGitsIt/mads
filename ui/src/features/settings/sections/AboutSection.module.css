@@ -28,11 +28,20 @@
 
 .notes {
   margin: 0;
-  white-space: pre-wrap;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   /* A release note's long URL must wrap, not stretch the whole settings pane sideways. */
   overflow-wrap: anywhere;
   color: var(--text2);
   font: 400 var(--fs-body) / 1.5 var(--sans);
+}
+.notes li::before {
+  content: "·";
+  color: var(--text3);
+  margin-right: var(--space-2);
 }
 
 .actions {
@@ -74,4 +83,72 @@
   color: var(--accent);
   font: inherit;
   cursor: pointer;
+}
+
+.headline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.chip {
+  font: 600 var(--fs-chip) var(--sans);
+  letter-spacing: 0.04em;
+  color: var(--ok-fg);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0 var(--space-2);
+}
+
+.downloading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.fine {
+  color: var(--text3);
+  font: var(--fs-sm) var(--sans);
+}
+
+/* After the click: a spinner, what it waits for, and Cancel at the end. */
+.waiting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--text2);
+  font: var(--fs-ui) var(--sans);
+}
+.waiting > button {
+  margin-left: auto;
+}
+
+.waitText {
+  display: flex;
+  flex-direction: column;
+}
+.waitText b {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 3s;
+  }
 }

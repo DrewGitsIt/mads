@@ -88,7 +88,7 @@ describe("AboutSection", () => {
   it("checks once when it opens and shows the version", async () => {
     const fetchMock = stubRouter({ check: { current_version: "0.1.0-dev", update_available: false }, status: fixtureUpdateStatus });
     render(<AboutSection config={makeConfig()} />);
-    await waitFor(() => expect(screen.getByText("0.1.0-dev")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/You’re on 0\.1\.0-dev/)).toBeTruthy());
     await waitFor(() => expect(screen.getByText(/on the latest release/i)).toBeTruthy());
     expect(posts(fetchMock, "/update/check")).toHaveLength(1);
   });
@@ -101,61 +101,111 @@ describe("AboutSection", () => {
     await waitFor(() => expect(posts(fetchMock, "/update/check")).toHaveLength(2));
   });
 
-  it("offers the update with its notes expanded and the app notice, then downloads it", async () => {
-    const fetchMock = stubRouter({ check: newer, status: fixtureUpdateStatus });
+  const supervised = (over: Partial<UpdateStatus> = {}): UpdateStatus => ({
+    ...fixtureUpdateStatus,
+    supervisor: { present: true, switch: null },
+    ...over,
+  });
+
+  it("an update not downloaded yet (automatic downloads off): the one button downloads, and the update follows", async () => {
+    const fetchMock = stubRouter({ check: newer, status: supervised() });
     render(<AboutSection config={makeConfig()} />);
-    await waitFor(() => expect(screen.getByText("Update available v0.5.0")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("v0.5.0 is available")).toBeTruthy());
     expect(screen.getByTestId("release-notes").textContent).toBe("Faster startup.");
     expect(screen.queryByText(/more$/)).toBeNull(); // short notes have nothing to expand
-    const page = screen.getByRole("link", { name: "Full release notes on GitHub" }) as HTMLAnchorElement;
+    const page = screen.getByRole("link", { name: "What’s new in v0.5.0 →" }) as HTMLAnchorElement;
     expect(page.href).toBe("https://github.com/DrewGitsIt/mads/releases/tag/v0.5.0");
     const link = screen.getByRole("link", { name: /see the release/i }) as HTMLAnchorElement;
     expect(link.href).toBe(newer.app_release_url);
+    expect(screen.queryByRole("button", { name: "Download" })).toBeNull(); // one button, not two
 
-    fireEvent.click(screen.getByRole("button", { name: "Download" }));
-    await waitFor(() => expect(screen.getByText("Downloading v0.5.0…")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Update to v0.5.0" }));
+    await waitFor(() => expect(screen.getByTestId("update-progress").textContent).toBe("Downloading v0.5.0… 25% of 1 MB"));
     expect(posts(fetchMock, "/update/stage")).toHaveLength(1);
     expect(screen.getByLabelText("Download progress")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Update to v0.5.0" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(posts(fetchMock, "/update/apply")).toHaveLength(0); // not until it is downloaded
   });
 
-  it("staged: Restart when idle requests it, shows who is working, and Later withdraws", async () => {
-    const staged: UpdateStatus = { ...fixtureUpdateStatus, stage: { phase: "staged", version: "v0.5.0", done: 0, total: 0 }, supervisor: { present: true, switch: null } };
+  it("downloaded: one primary button; the click applies when idle, then shows the live wait with a Cancel that withdraws", async () => {
+    const staged = supervised({ stage: { phase: "staged", version: "v0.5.0", done: 0, total: 0 } });
     const fetchMock = stubRouter({ check: newer, status: staged });
     render(<AboutSection config={makeConfig()} />);
-    await waitFor(() => expect(screen.getByText("v0.5.0 is ready.")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("v0.5.0 is ready to install")).toBeTruthy());
+    expect(screen.getByText("Downloaded")).toBeTruthy();
+    expect(screen.getAllByRole("button").filter((b) => /^Update/.test(b.textContent ?? ""))).toHaveLength(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "Restart when idle" }));
-    await waitFor(() => expect(screen.getByText("v0.5.0 restarts when idle (2 working)")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Update to v0.5.0" }));
+    await waitFor(() => expect(screen.getByText("Waiting for 2 sessions to finish…")).toBeTruthy());
+    expect(screen.getByText("mads updates as soon as they're idle.")).toBeTruthy();
     const apply = fetchMock.mock.calls.find((c) => String(c[0]).endsWith("/update/apply") && c[1]?.method === "POST");
     expect(JSON.parse(String(apply?.[1]?.body))).toEqual({ mode: "when_idle" });
+    expect(screen.queryByRole("button", { name: /Update to/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull(); // decision 29
 
-    fireEvent.click(screen.getByRole("button", { name: "Later" }));
-    await waitFor(() => expect(screen.getByText("v0.5.0 is ready.")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Update to v0.5.0" })).toBeTruthy());
   });
 
-  it("in the app, a downloaded deb offers its install button; in a browser tab the release link stays", async () => {
-    const withApp: UpdateStatus = {
-      ...fixtureUpdateStatus,
-      stage: { phase: "staged", version: "v0.5.0", done: 0, total: 0 },
-      app: { kind: "deb", action: "install", staged_version: "v0.5.0", target_version: "v0.5.0" },
-    };
-    stubRouter({ check: newer, status: withApp });
-    const installStaged = vi.fn().mockResolvedValue({ ok: true, version: "v0.5.0" });
-    window.mads = {
-      app: { info: vi.fn().mockResolvedValue({ kind: "deb", version: "0.1.0", shellApi: 1, canInstall: true }), installStaged, relaunch: vi.fn() },
-    } as Window["mads"];
+  it("the click prompts first (prepare-update), and a cancelled prompt aborts before anything is requested", async () => {
+    const staged = supervised({ stage: { phase: "staged", version: "v0.5.0", done: 0, total: 0 } });
+    const fetchMock = stubRouter({ check: newer, status: staged });
+    const order: string[] = [];
+    const prepareUpdate = vi.fn().mockImplementation(async () => {
+      order.push("prepare");
+      return { ok: false, reason: "cancelled", message: "cancelled" };
+    });
+    window.mads = { app: { info: vi.fn().mockResolvedValue(null), installStaged: vi.fn(), relaunch: vi.fn(), prepareUpdate } } as unknown as Window["mads"];
     resetAppUpdateForTests();
     try {
       render(<AboutSection config={makeConfig()} />);
-      await waitFor(() => expect(screen.getByTestId("app-update-status").textContent).toMatch(/mads app v0\.5\.0 is ready to install\. Installing asks for your administrator password\./));
-      expect(screen.queryByRole("link", { name: /see the release/i })).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "Install app update" }));
-      await waitFor(() => expect(installStaged).toHaveBeenCalledTimes(1));
+      fireEvent.click(await screen.findByRole("button", { name: "Update to v0.5.0" }));
+      await waitFor(() => expect(screen.getByText("The install was cancelled; the app wasn't changed.")).toBeTruthy());
+      expect(prepareUpdate).toHaveBeenCalledTimes(1);
+      expect(posts(fetchMock, "/update/apply")).toHaveLength(0);
+
+      // A prompt that goes through is followed by the request.
+      prepareUpdate.mockImplementation(async () => {
+        order.push("prepare");
+        return { ok: true, app: "installed" };
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Update to v0.5.0" }));
+      await waitFor(() => expect(posts(fetchMock, "/update/apply")).toHaveLength(1));
+      expect(order).toEqual(["prepare", "prepare"]);
     } finally {
       delete window.mads;
       resetAppUpdateForTests();
     }
+  });
+
+  it("in the app, the ready app package is part of the one button, not a second one", async () => {
+    const withApp = supervised({
+      stage: { phase: "staged", version: "v0.5.0", done: 0, total: 0 },
+      app: { kind: "deb", action: "install", staged_version: "v0.5.0", target_version: "v0.5.0" },
+    });
+    stubRouter({ check: newer, status: withApp });
+    window.mads = {
+      app: { info: vi.fn().mockResolvedValue({ kind: "deb", version: "0.1.0", shellApi: 1, canInstall: true }), installStaged: vi.fn(), relaunch: vi.fn() },
+    } as Window["mads"];
+    resetAppUpdateForTests();
+    try {
+      render(<AboutSection config={makeConfig()} />);
+      await screen.findByText(/^App$/);
+      await screen.findByRole("button", { name: "Update to v0.5.0" });
+      expect(screen.queryByRole("button", { name: "Install app update" })).toBeNull();
+      expect(screen.queryByTestId("app-update-state")).toBeNull();
+    } finally {
+      delete window.mads;
+      resetAppUpdateForTests();
+    }
+  });
+
+  it("no mads up: the can't-update-here text and no button", async () => {
+    const staged: UpdateStatus = { ...fixtureUpdateStatus, stage: { phase: "staged", version: "v0.5.0", done: 0, total: 0 }, supervisor: { present: false, switch: null } };
+    stubRouter({ check: newer, status: staged });
+    render(<AboutSection config={makeConfig()} />);
+    await waitFor(() => expect(screen.getByTestId("update-status").textContent).toMatch(/this mads can't switch to it/));
+    expect(screen.queryByRole("button", { name: /Update to/ })).toBeNull();
   });
 
   it("a dev build is explained, with no buttons", async () => {
@@ -165,7 +215,7 @@ describe("AboutSection", () => {
     });
     render(<AboutSection config={makeConfig()} />);
     await waitFor(() => expect(screen.getByText(/dev build; updates are for releases/)).toBeTruthy());
-    expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Update to|Download/ })).toBeNull();
   });
 
   it("a rolled-back update shows as an error", async () => {
@@ -208,29 +258,30 @@ describe("AboutSection", () => {
     expect(screen.getByText(/orchestrates multi-agent/i)).toBeTruthy();
   });
   const longNotes = Array.from({ length: 22 }, (_, i) => `- change ${i + 1}`).join("\n");
+  const noteLines = () => Array.from(screen.getByTestId("release-notes").querySelectorAll("li"), (li) => li.textContent);
 
-  it("shows the first 8 lines of long notes and expands the rest on '+ N more'", async () => {
-    stubRouter({ check: { ...newer, notes: longNotes }, status: fixtureUpdateStatus });
+  it("previews the first 4 lines of long notes and expands the rest on '+ N more'", async () => {
+    stubRouter({ check: { ...newer, notes: longNotes }, status: supervised() });
     render(<AboutSection config={makeConfig()} />);
     await waitFor(() => expect(screen.getByTestId("release-notes")).toBeTruthy());
-    expect(screen.getByTestId("release-notes").textContent?.split("\n")).toHaveLength(8);
-    fireEvent.click(screen.getByRole("button", { name: "+ 14 more" }));
-    expect(screen.getByTestId("release-notes").textContent?.split("\n")).toHaveLength(22);
+    expect(noteLines()).toEqual(["change 1", "change 2", "change 3", "change 4"]);
+    fireEvent.click(screen.getByRole("button", { name: "+ 18 more" }));
+    expect(noteLines()).toHaveLength(22);
     expect(screen.queryByRole("button", { name: /more$/ })).toBeNull();
   });
 
   it("links the release page for a custom release manifest, and omits it for a mirror", async () => {
-    const custom = { ...fixtureUpdateStatus, manifest_url: "https://github.com/DrewGitsIt/mads/releases/download/v0.5.0-rc.1/manifest.json" };
+    const custom = supervised({ manifest_url: "https://github.com/DrewGitsIt/mads/releases/download/v0.5.0-rc.1/manifest.json" });
     stubRouter({ check: newer, status: custom });
     const { unmount } = render(<AboutSection config={makeConfig()} />);
-    const link = (await screen.findByRole("link", { name: "Full release notes on GitHub" })) as HTMLAnchorElement;
+    const link = (await screen.findByRole("link", { name: "What’s new in v0.5.0 →" })) as HTMLAnchorElement;
     expect(link.href).toBe("https://github.com/DrewGitsIt/mads/releases/tag/v0.5.0-rc.1");
     unmount();
     setUpdateStatus(null);
-    stubRouter({ check: newer, status: { ...fixtureUpdateStatus, manifest_url: "https://mirror.example/mads/manifest.json" } });
+    stubRouter({ check: newer, status: supervised({ manifest_url: "https://mirror.example/mads/manifest.json" }) });
     render(<AboutSection config={makeConfig()} />);
     await waitFor(() => expect(screen.getByTestId("release-notes")).toBeTruthy());
-    expect(screen.queryByRole("link", { name: "Full release notes on GitHub" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /What’s new in/ })).toBeNull();
   });
 
   it("after an update, What's new notes come from the saved check and open when asked for", async () => {
@@ -244,7 +295,7 @@ describe("AboutSection", () => {
     render(<AboutSection config={makeConfig()} />);
     const summary = await screen.findByText("What’s new in v0.1.0-dev");
     await waitFor(() => expect(summary.closest("details")?.open).toBe(true));
-    expect(screen.getByTestId("release-notes").textContent).toBe("- a\n- b");
+    expect(noteLines()).toEqual(["a", "b"]);
   });
 
   it("has the automatic check switch: on unless explicitly off, and saves a change", async () => {

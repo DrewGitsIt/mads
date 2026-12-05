@@ -92,7 +92,7 @@ describe("useUpdateCheck", () => {
     expect(s.count("POST /update/stage")).toBe(1);
   });
 
-  it("restart sends the mode; later withdraws", async () => {
+  it("update (downloaded) applies when idle, never now; cancel withdraws", async () => {
     const requested: UpdateStatus = {
       ...staged,
       pending_request: { name: "v0.5.0", mode: "when_idle", requested_at: "" },
@@ -106,12 +106,61 @@ describe("useUpdateCheck", () => {
     });
     const { result } = renderHook(() => useUpdateCheck());
     await waitFor(() => expect(result.current.status).not.toBeNull());
-    act(() => result.current.restart("when_idle"));
+    act(() => result.current.update());
     await waitFor(() => expect(result.current.status?.pending_request?.mode).toBe("when_idle"));
     const apply = s.fetchMock.mock.calls.find((c) => String(c[0]).endsWith("/update/apply"));
     expect(JSON.parse(String(apply?.[1]?.body))).toEqual({ mode: "when_idle" });
-    act(() => result.current.later());
+    act(() => result.current.cancel());
     await waitFor(() => expect(result.current.status?.pending_request).toBeNull());
+  });
+
+  it("update before the download: downloads first, then applies once it is staged", async () => {
+    const idle: UpdateStatus = { ...fixtureUpdateStatus };
+    const downloading: UpdateStatus = { ...fixtureUpdateStatus, stage: { phase: "downloading", version: "v0.5.0", done: 1, total: 10 } };
+    const requested: UpdateStatus = { ...staged, pending_request: { name: "v0.5.0", mode: "when_idle", requested_at: "" } };
+    let phase: "idle" | "downloading" | "staged" = "idle";
+    const s = stubFetch({
+      "GET /version": fixtureVersionInfo,
+      "POST /update/check": newer,
+      "GET /update/status": () => (phase === "idle" ? idle : phase === "downloading" ? downloading : staged),
+      "POST /update/stage": () => {
+        phase = "downloading";
+        return downloading;
+      },
+      "POST /update/apply": requested,
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { result } = renderHook(() => useUpdateCheck());
+    await waitFor(() => expect(result.current.status).not.toBeNull());
+    act(() => result.current.update());
+    await waitFor(() => expect(result.current.status?.stage.phase).toBe("downloading"));
+    expect(s.count("POST /update/apply")).toBe(0);
+    phase = "staged";
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UPDATE_POLL_MS + 50);
+    });
+    await waitFor(() => expect(s.count("POST /update/apply")).toBe(1));
+  });
+
+  it("update runs the shell's prepare-update first; a cancelled prompt requests nothing", async () => {
+    const s = stubFetch({
+      "GET /version": fixtureVersionInfo,
+      "POST /update/check": newer,
+      "GET /update/status": staged,
+      "POST /update/apply": staged,
+    });
+    const prepareUpdate = vi.fn().mockResolvedValue({ ok: false, reason: "cancelled", message: "no" });
+    window.mads = { app: { prepareUpdate } } as unknown as Window["mads"];
+    try {
+      const { result } = renderHook(() => useUpdateCheck());
+      await waitFor(() => expect(result.current.status).not.toBeNull());
+      act(() => result.current.update());
+      await waitFor(() => expect(result.current.error).toMatch(/cancelled/));
+      expect(prepareUpdate).toHaveBeenCalledTimes(1);
+      expect(s.count("POST /update/apply")).toBe(0);
+    } finally {
+      delete window.mads;
+    }
   });
 
   it("polls every 2s while a download runs, and stops when it is staged", async () => {

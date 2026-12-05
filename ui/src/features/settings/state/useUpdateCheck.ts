@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { router } from "../../../router/client";
-import type { UpdateCheckResult, UpdateMode, UpdateStatus } from "../../../router/types";
+import { getAppBridge } from "../../../platform/appBridge";
+import type { UpdateCheckResult, UpdateStatus } from "../../../router/types";
+import { installFailureMessage } from "../../update/appUpdateView";
 import { needsPolling } from "./updateView";
 import { setUpdateStatus } from "./updateStore";
 
@@ -20,9 +22,16 @@ export interface UseUpdateCheck {
   acting: boolean;
   error: string | null;
   check: () => void;
+  /** Starts the download again (after a failed one). */
   download: () => void;
-  restart: (mode: UpdateMode) => void;
-  later: () => void;
+  /**
+   * The one Update button (decision 28): what may prompt (the app package's
+   * password) runs now, at the click, then the request goes in to wait for
+   * idle (decision 29). Not downloaded yet: downloads first, then does that.
+   */
+  update: () => void;
+  /** Withdraws the request: the update waits no more. */
+  cancel: () => void;
 }
 
 /**
@@ -135,8 +144,47 @@ export function useUpdateCheck(opts: { checkOnOpen?: boolean } = {}): UseUpdateC
   );
 
   const download = useCallback(() => act(() => router.stageUpdate()), [act]);
-  const restart = useCallback((mode: UpdateMode) => act(() => router.applyUpdate(mode)), [act]);
-  const later = useCallback(() => act(() => router.cancelUpdate()), [act]);
+  const cancel = useCallback(() => act(() => router.cancelUpdate()), [act]);
 
-  return { currentVersion, status, result, checking, restarting, sawSupervised: sawSupervised.current, acting, error, check, download, restart, later };
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  const wantUpdate = useRef(false);
+  const runUpdate = useCallback(async () => {
+    setActing(true);
+    setError(null);
+    try {
+      // Before the wait: a prompt that came minutes later, after the countdown, would be a surprise.
+      const prepared = await getAppBridge()?.prepareUpdate?.();
+      if (prepared && !prepared.ok) {
+        if (mounted.current) setError(installFailureMessage(prepared.reason, prepared.message));
+        return;
+      }
+      applyStatus(await router.applyUpdate("when_idle"));
+    } catch (e) {
+      if (mounted.current) setError(e instanceof Error ? e.message : "That didn’t work.");
+    } finally {
+      if (mounted.current) setActing(false);
+    }
+  }, [applyStatus]);
+  const update = useCallback(() => {
+    if (statusRef.current?.stage.phase === "staged") {
+      void runUpdate();
+      return;
+    }
+    // Automatic downloads are off: this click downloads, and the update follows once it is there.
+    wantUpdate.current = true;
+    download();
+  }, [runUpdate, download]);
+  const stagePhase = status?.stage.phase;
+  useEffect(() => {
+    if (!wantUpdate.current) return;
+    if (stagePhase === "staged") {
+      wantUpdate.current = false;
+      void runUpdate();
+    } else if (stagePhase === "failed") {
+      wantUpdate.current = false;
+    }
+  }, [stagePhase, runUpdate]);
+
+  return { currentVersion, status, result, checking, restarting, sawSupervised: sawSupervised.current, acting, error, check, download, update, cancel };
 }

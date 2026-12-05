@@ -1,7 +1,7 @@
 import type { UpdateStatus } from "../../../router/types";
 
-/** How many lines of release notes show before "+ N more". */
-export const NOTES_PREVIEW_LINES = 8;
+/** How many lines of release notes show before "+ N more" (the About card's update preview). */
+export const NOTES_PREVIEW_LINES = 4;
 
 /** A release the user could move to, from the Update Service's local status alone. */
 export interface AvailableUpdate {
@@ -46,24 +46,21 @@ export function changeCount(notes: string | undefined): number | null {
 }
 
 export interface NotesPreview {
-  /** The first lines, as written. */
-  shown: string;
-  /** The rest, empty when everything fits. */
-  rest: string;
-  /** How many lines "+ N more" holds. */
-  more: number;
+  /** The first lines, bullet markers removed. */
+  shown: string[];
+  /** The rest; empty when everything fits. */
+  rest: string[];
 }
 
-/** The first `max` non-blank lines of the notes, and how many lines are left. */
-export function truncateNotes(notes: string, max = NOTES_PREVIEW_LINES): NotesPreview {
-  const lines = notes.replace(/\s+$/, "").split(/\r?\n/);
-  const kept: number[] = [];
-  lines.forEach((l, i) => {
-    if (l.trim() !== "") kept.push(i);
-  });
-  if (kept.length <= max) return { shown: lines.join("\n"), rest: "", more: 0 };
-  const cut = kept[max]; // the index of the first line that doesn't fit
-  return { shown: lines.slice(0, cut).join("\n").replace(/\s+$/, ""), rest: lines.slice(cut).join("\n"), more: kept.length - max };
+const BULLET = /^([-*•]|\d+[.)])\s+/;
+
+/**
+ * The notes as a short list: the first `max` content lines (no blank lines,
+ * no bare headings, no "- " markers), and the rest for "+ N more".
+ */
+export function previewNotes(notes: string, max = NOTES_PREVIEW_LINES): NotesPreview {
+  const lines = noteLines(notes).map((l) => l.replace(BULLET, ""));
+  return { shown: lines.slice(0, max), rest: lines.slice(max) };
 }
 
 const GITHUB_RELEASES = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/(latest\/download|download\/([^/]+))\/[^/]+$/;
