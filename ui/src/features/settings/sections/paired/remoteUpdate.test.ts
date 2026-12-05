@@ -45,7 +45,7 @@ describe("the Update button", () => {
   it("confirms with what will happen", () => {
     expect(confirmCopy("spark", "v0.2.0")).toEqual({
       title: "Update spark to v0.2.0?",
-      description: "spark downloads and checks v0.2.0, then installs it when it's idle. Its user can postpone it from the banner on spark.",
+      description: "spark downloads and checks v0.2.0, then installs it when it's idle. Its user can cancel it during the countdown on spark.",
       confirm: "Update to v0.2.0",
     });
   });

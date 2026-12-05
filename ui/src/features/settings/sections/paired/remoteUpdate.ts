@@ -196,7 +196,7 @@ export function progressLine(p: RemoteProgress, peer: string): ProgressLine | nu
 export function confirmCopy(peer: string, target: string): { title: string; description: string; confirm: string } {
   return {
     title: `Update ${peer} to ${showVersion(target)}?`,
-    description: `${peer} downloads and checks ${showVersion(target)}, then installs it when it's idle. Its user can postpone it from the banner on ${peer}.`,
+    description: `${peer} downloads and checks ${showVersion(target)}, then installs it when it's idle. Its user can cancel it during the countdown on ${peer}.`,
     confirm: `Update to ${showVersion(target)}`,
   };
 }

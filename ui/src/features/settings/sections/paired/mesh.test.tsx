@@ -959,7 +959,7 @@ describe("updating a device from here (R6)", () => {
     expect(button.textContent).toBe("Update to v0.2.0");
     fireEvent.click(button);
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toContain("mac-studio downloads and checks v0.2.0, then installs it when it's idle. Its user can postpone it");
+    expect(dialog.textContent).toContain("mac-studio downloads and checks v0.2.0, then installs it when it's idle. Its user can cancel it");
     expect(calls.some((c) => c.path === "/peers/mac-studio/update/remote")).toBe(false);
     fireEvent.click(within(dialog).getByRole("button", { name: "Update to v0.2.0" }));
     await waitFor(() => expect(calls.find((c) => c.method === "POST" && c.path === "/peers/mac-studio/update/remote")?.body).toEqual({ version: "v0.2.0" }));
