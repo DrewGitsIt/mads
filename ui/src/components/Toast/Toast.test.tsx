@@ -90,6 +90,17 @@ describe("Toast behaviour", () => {
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
+  it("a persistent toast has no timer, no timer bar, and still has its ✕", () => {
+    vi.useFakeTimers();
+    const onDismiss = vi.fn();
+    const { container } = render(<Toast title="Counting" persistent onDismiss={onDismiss} />);
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(onDismiss).not.toHaveBeenCalled();
+    expect(container.querySelector("[aria-hidden='true'] > i")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Dismiss"));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
   it("gets its full time again when its message changes", () => {
     vi.useFakeTimers();
     const onDismiss = vi.fn();

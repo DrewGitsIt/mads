@@ -40,6 +40,12 @@ export interface ToastProps {
   target?: { label: string; onClick: () => void };
   /** Milliseconds before it clears itself. Defaults: 15s for warn/bad, 12s otherwise. */
   duration?: number;
+  /**
+   * Stays until its owner removes it or the user presses ✕: no timer and no
+   * timer bar. For a notice that is about a state (a countdown, a rollback),
+   * not an event.
+   */
+  persistent?: boolean;
 }
 
 /** At most this many toasts show at once; later ones wait behind "+N more". */
@@ -109,6 +115,7 @@ export function Toast({
   moreActions,
   target,
   duration = defaultToastDuration(tone),
+  persistent = false,
 }: ToastProps) {
   const viewport = useContext(ViewportContext);
   const register = viewport?.register;
@@ -123,7 +130,7 @@ export function Toast({
   const [focusWithin, setFocusWithin] = useState(false);
   const windowFocused = useWindowFocused();
   const paused = hovered || focusWithin || !windowFocused;
-  const timed = shown && !!onDismiss;
+  const timed = shown && !!onDismiss && !persistent;
   const remaining = useRef(duration);
   const dismissRef = useRef(onDismiss);
   dismissRef.current = onDismiss;
