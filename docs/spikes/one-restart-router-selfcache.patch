@@ -1,0 +1,17 @@
+diff --git a/services/router/internal/mesh/pairing.go b/services/router/internal/mesh/pairing.go
+index 53b79e0c..298d049b 100644
+--- a/services/router/internal/mesh/pairing.go
++++ b/services/router/internal/mesh/pairing.go
+@@ -185,7 +185,11 @@ const selfCacheFor = 10 * time.Second
+ func (m *Manager) selfMesh(ctx context.Context) (contracts.MeshListener, bool, error) {
+ 	m.self.mu.Lock()
+ 	defer m.self.mu.Unlock()
+-	if !m.self.at.IsZero() && time.Since(m.self.at) < selfCacheFor {
++	ttl := selfCacheFor
++	if !m.self.have || len(selfAddresses(m.self.l)) == 0 {
++		ttl = 500 * time.Millisecond // SPIKE: a report with nowhere to listen is not worth 10 s
++	}
++	if !m.self.at.IsZero() && time.Since(m.self.at) < ttl {
+ 		return m.self.l, m.self.have, nil
+ 	}
+ 	// The newest written by the Mesh Service itself (actor "mesh"): a

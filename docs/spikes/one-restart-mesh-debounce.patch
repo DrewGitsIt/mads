@@ -1,0 +1,13 @@
+diff --git a/services/mesh/internal/netloop/netloop.go b/services/mesh/internal/netloop/netloop.go
+index a3b44af8..7ce7b051 100644
+--- a/services/mesh/internal/netloop/netloop.go
++++ b/services/mesh/internal/netloop/netloop.go
+@@ -94,7 +94,7 @@ func New(opts Options) *Loop {
+ 		opts.Every = 10 * time.Second
+ 	}
+ 	if opts.Debounce <= 0 {
+-		opts.Debounce = 5 * time.Second
++		opts.Debounce = 250 * time.Millisecond
+ 	}
+ 	if opts.Now == nil {
+ 		opts.Now = time.Now

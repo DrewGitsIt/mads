@@ -1,0 +1,80 @@
+diff --git a/cmd/mads/up.go b/cmd/mads/up.go
+index 71e237ab..c42bb50e 100644
+--- a/cmd/mads/up.go
++++ b/cmd/mads/up.go
+@@ -257,7 +257,7 @@ type upRun struct {
+ }
+ 
+ func (u *upRun) logf(format string, a ...any) {
+-	_, _ = fmt.Fprintf(u.stderr, "mads up: "+format+"\n", a...)
++	_, _ = fmt.Fprintf(u.stderr, "T=%d mads up: "+format+"\n", append([]any{time.Now().UnixMilli()}, a...)...)
+ }
+ 
+ // cmdUp is `mads up`.
+@@ -325,6 +325,7 @@ func cmdUp(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+ 	u.meshBefore = readMeshBefore()
+ 	u.warnings = make(chan []string, 1)
+ 	u.prior, _ = upctl.ReadState(home)
++	u.logf("SPIKE cmdUp entered (pid %d)", os.Getpid())
+ 	// The shell's identity goes to up.json, not to the services or the agent
+ 	// CLIs under them. A switch execs us again with it (appEnv).
+ 	u.app = upctl.AppFromEnv(os.Getenv)
+@@ -424,6 +425,7 @@ func (u *upRun) run(ctx context.Context) error {
+ 	// After a switch, the local Mesh Service must answer if it did before:
+ 	// failing that, this version rolls back like any service that didn't
+ 	// come up (decision 24).
++	u.logf("SPIKE router healthy; meshBefore.Answering=%v peers=%d", u.meshBefore.Answering, len(u.meshBefore.Peers))
+ 	if u.switchedFrom != "" && u.meshBefore.Answering {
+ 		if err := requireLocalMesh(ctx, http.DefaultClient, u.routerAddr, u.token, upMeshAnswerWait); err != nil {
+ 			return err
+@@ -432,6 +434,7 @@ func (u *upRun) run(ctx context.Context) error {
+ 			return nil
+ 		}
+ 	}
++	u.logf("SPIKE services healthy, mesh check done")
+ 	u.ready = true
+ 	// The state first: whoever sees the ready line may read it at once.
+ 	u.writeReadyState()
+diff --git a/cmd/mads/up_switch.go b/cmd/mads/up_switch.go
+index ab3c0229..f1057c2e 100644
+--- a/cmd/mads/up_switch.go
++++ b/cmd/mads/up_switch.go
+@@ -395,7 +395,9 @@ func (u *upRun) doSwitch(ctx context.Context, req upctl.Request) error {
+ 	// is held to it (up_meshhealth.go).
+ 	meshBefore := snapshotMesh(ctx, http.DefaultClient, u.routerAddr, u.token)
+ 
++	u.logf("SPIKE snapshot done, stopping services")
+ 	u.shutdown()
++	u.logf("SPIKE services stopped")
+ 	// Whatever we reused is still running: stop it the way --restart does.
+ 	if err := u.restart(); err != nil {
+ 		return bringBack("could not stop the running services: %v", err)
+@@ -408,6 +410,7 @@ func (u *upRun) doSwitch(ctx context.Context, req upctl.Request) error {
+ 		// Decision 9 relies on the backup: no backup, no switch.
+ 		return bringBack("database backup failed: %v", err)
+ 	}
++	u.logf("SPIKE backup done")
+ 	detail := "no database to back up"
+ 	if backup != "" {
+ 		detail = "database backed up to " + backup
+@@ -420,7 +423,7 @@ func (u *upRun) doSwitch(ctx context.Context, req upctl.Request) error {
+ 	u.setSwitch(forRequest(&upctl.SwitchState{Phase: upctl.PhaseSwitching, To: to, Mode: req.Mode, Detail: detail}, req))
+ 
+ 	newMads := filepath.Join(u.store.Dir(to), "bin", "mads")
+-	u.logf("starting %s", newMads)
++	u.logf("SPIKE exec %s", newMads)
+ 	execErr := syscall.Exec(newMads, os.Args, append(append(os.Environ(), upctl.AppEnv(u.app)...), envSwitchedFrom+"="+u.name, meshBeforeEnv(meshBefore)))
+ 	// Exec only returns on failure. Put current back and carry on as before.
+ 	_ = u.store.Switch(u.name)
+diff --git a/ui/electron/main.ts b/ui/electron/main.ts
+index a2f61e83..4ed04559 100644
+--- a/ui/electron/main.ts
++++ b/ui/electron/main.ts
+@@ -535,6 +535,7 @@ function createWindow(): void {
+     width: 1280,
+     height: 800,
+     backgroundColor: "#1A1713",
++    show: process.env.MADS_SPIKE_HIDDEN !== "1", // SPIKE
+     icon: ICON_PNG, // ignored on macOS, where the bundle (or the Dock) owns it
+     // The menu bar itself is chrome we don't want visible; Alt still reveals
+     // it as an escape hatch. macOS has no equivalent bar to hide.
