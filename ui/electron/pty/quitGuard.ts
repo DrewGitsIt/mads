@@ -50,6 +50,28 @@ export class QuitGuard {
     });
   }
 
+  /**
+   * The quit that ends an app update's relaunch: no inspection, no dialog.
+   * On an unattended host (a remote update) nobody could answer it, and the
+   * services have already switched, so waiting would hold the relaunch
+   * forever. The countdown has warned the person; the shells would be lost
+   * with the app anyway. Everything else is as a confirmed quit: the shells
+   * are hung up (killHost, bounded by its own timeout), then the app quits.
+   * A dialog already open from an earlier quit is left to its owner; this
+   * quit goes through regardless.
+   */
+  async quitUnattended(): Promise<void> {
+    this.confirmed = true;
+    if (this.deps.hostRunning()) {
+      try {
+        await this.deps.killHost();
+      } catch {
+        /* going down anyway */
+      }
+    }
+    this.deps.quit();
+  }
+
   private async decide(): Promise<void> {
     const shells = await this.inspectWithTimeout();
     const busy = shells.filter((s) => s.busy);

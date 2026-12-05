@@ -13,6 +13,7 @@ function flow(over: Partial<UseUpdateFlow> = {}): UseUpdateFlow {
     left: null,
     flowHidden: false,
     hideFlow: vi.fn(),
+    busyTerminals: 0,
     cancelCountdown: vi.fn(),
     switched: null,
     outcome: null,
@@ -45,6 +46,15 @@ describe("UpdateNoticesView", () => {
       expect(screen.getByText("One restart updates services and app.")).toBeTruthy();
       rerender(<UpdateNoticesView flow={counting({ left: 1 })} />);
       expect(screen.getByText("mads restarts in 1…")).toBeTruthy();
+    });
+
+    it("warns how many terminals will close, only when some are busy", () => {
+      const { rerender } = render(<UpdateNoticesView flow={counting()} />);
+      expect(screen.queryByText(/will close/)).toBeNull();
+      rerender(<UpdateNoticesView flow={counting({ busyTerminals: 1 })} />);
+      expect(screen.getByText(/1 terminal with a running command will close\./)).toBeTruthy();
+      rerender(<UpdateNoticesView flow={counting({ busyTerminals: 3 })} />);
+      expect(screen.getByText(/3 terminals with running commands will close\./)).toBeTruthy();
     });
 
     it("Cancel cancels the countdown; the × only hides the panel", () => {

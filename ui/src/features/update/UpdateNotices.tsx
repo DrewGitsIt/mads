@@ -6,6 +6,7 @@ import { setUpdateStatus } from "../settings/state/updateStore";
 import { showVersion } from "../settings/state/updateView";
 import { APP_ACTION_LABELS, describeAppUpdate, type AppUpdateAction, type AppUpdateState } from "./appUpdateView";
 import { openUpdateNotes } from "./openUpdateNotes";
+import { terminalsWarning } from "./useBusyTerminals";
 import { useUpdateFlow, type UseUpdateFlow } from "./useUpdateFlow";
 import styles from "./UpdateNotices.module.css";
 
@@ -65,7 +66,7 @@ function FlowNotice({ f }: { f: UseUpdateFlow }) {
         tone="info"
         persistent
         title={flow.by ? `${flow.by} is updating this device · restarts in ${n}…` : `mads restarts in ${n}…`}
-        description="One restart updates services and app."
+        description={["One restart updates services and app.", terminalsWarning(f.busyTerminals)].filter(Boolean).join(" ")}
         action={{ label: "Cancel", onClick: f.cancelCountdown }}
         onDismiss={f.hideFlow}
       />

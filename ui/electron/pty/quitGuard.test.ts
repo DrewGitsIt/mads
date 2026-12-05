@@ -147,6 +147,52 @@ describe("QuitGuard", () => {
   });
 });
 
+describe("QuitGuard.quitUnattended (the update relaunch)", () => {
+  it("hangs up the shells then quits, never inspecting or asking, even with a busy shell", async () => {
+    const order: string[] = [];
+    const { guard, deps, event, settle } = makeGuard({
+      inspect: vi.fn(async () => [shell("ses_a", ["sleep 999"])]),
+      killHost: vi.fn(async () => {
+        order.push("killHost");
+      }),
+      quit: vi.fn(() => order.push("quit")),
+    });
+    await guard.quitUnattended();
+    expect(order).toEqual(["killHost", "quit"]);
+    expect(deps.inspect).not.toHaveBeenCalled();
+    expect(deps.confirm).not.toHaveBeenCalled();
+    // The before-quit that app.quit() raises passes straight through.
+    const e = event();
+    guard.handleBeforeQuit(e);
+    await settle();
+    expect(e.preventDefault).not.toHaveBeenCalled();
+    expect(deps.confirm).not.toHaveBeenCalled();
+  });
+
+  it("is not held by a confirmation dialog nobody answers", async () => {
+    const { guard, deps, event, settle } = makeGuard({
+      inspect: vi.fn(async () => [shell("ses_a", ["x"])]),
+      confirm: vi.fn(() => new Promise<boolean>(() => {})), // an earlier Cmd+Q's dialog, still open
+    });
+    guard.handleBeforeQuit(event());
+    await settle();
+    expect(deps.confirm).toHaveBeenCalledTimes(1);
+    await guard.quitUnattended();
+    expect(deps.killHost).toHaveBeenCalledTimes(1);
+    expect(deps.quit).toHaveBeenCalledTimes(1);
+  });
+
+  it("quits even when ending the shells fails, and skips them when there is no host", async () => {
+    const failing = makeGuard({ killHost: vi.fn(async () => Promise.reject(new Error("host wedged"))) });
+    await failing.guard.quitUnattended();
+    expect(failing.deps.quit).toHaveBeenCalledTimes(1);
+    const none = makeGuard({ hostRunning: vi.fn(() => false) });
+    await none.guard.quitUnattended();
+    expect(none.deps.killHost).not.toHaveBeenCalled();
+    expect(none.deps.quit).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("describeBusyShells", () => {
   it("lists each shell by session with its first command and the rest as a count", () => {
     const fg: ShellActivity = { ...shell("ses_c", []), busy: true, foreground: "vim" };

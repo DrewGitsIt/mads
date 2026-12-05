@@ -526,7 +526,10 @@ async function relaunchAfterUpdate(stagedVersion: string): Promise<void> {
   plan ??= planRelaunch({ ...common, execPath: process.execPath });
   if (plan) pendingRelaunch = plan;
   else app.relaunch();
-  app.quit();
+  // Not app.quit(): a dock terminal with a running command would make the
+  // QuitGuard ask, and on an unattended host (a remote update) nobody answers
+  // while the services are already switched. The countdown warned about it.
+  await quitGuard.quitUnattended();
 }
 
 // Watches `mads up` for a finished switch; with an app update staged for this

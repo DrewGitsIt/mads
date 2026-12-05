@@ -7,6 +7,7 @@ import { getAppBridge } from "../../platform/appBridge";
 import { isEditingText, RELOAD_STUCK_MS, reloadKeyHint, reloadReason, reloadWaitMs, servicesChanged, type ReloadReason } from "./reloadPolicy";
 import { readKey, writeKey } from "./updateToast";
 import { useAppUpdate } from "./useAppUpdate";
+import { useBusyTerminals } from "./useBusyTerminals";
 import type { AppUpdateAction, AppUpdateState } from "./appUpdateView";
 import {
   askedBy,
@@ -69,6 +70,8 @@ export interface UseUpdateFlow {
   /** The notice for this flow (a remote update, the countdown) was dismissed or answered. */
   flowHidden: boolean;
   hideFlow: () => void;
+  /** Dock terminals with something running, while counting down (the app relaunch ends them). */
+  busyTerminals: number;
   /** The window's "Cancel" on the countdown: withdraws the request. */
   cancelCountdown: () => void;
   /** The services changed under this window and it is about to reload (`reloadKey` once it couldn't). */
@@ -288,6 +291,8 @@ export function useUpdateFlow(opts: { reload?: () => void } = {}): UseUpdateFlow
     return () => clearInterval(id);
   }, [counting]);
   const left = flow.kind === "countdown" ? countdownLeft(flow.deadline, flow.seconds, now) : null;
+  const appKind = appUpdate.state.kind;
+  const busyTerminals = useBusyTerminals(counting && (appKind === "ready" || appKind === "installing" || appKind === "relaunch"));
   const key = requestKey(status);
   useEffect(() => {
     if (left !== 0 || answered.current.has(key)) return;
@@ -330,6 +335,7 @@ export function useUpdateFlow(opts: { reload?: () => void } = {}): UseUpdateFlow
     left,
     flowHidden: hidden.includes(flowNoticeKey),
     hideFlow,
+    busyTerminals,
     cancelCountdown,
     switched: switched ? { version: switched.version, by: switched.by, ...(reloadStuck ? { reloadKey: reloadKeyHint(window.navigator.platform) } : {}) } : null,
     outcome,

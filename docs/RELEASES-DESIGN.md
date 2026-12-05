@@ -489,14 +489,25 @@ on the live desktop), a deb, a Mac.
   Measured click (`POST /update/apply`) to `mads up` showing the request, in
   `scripts/oneclickupdate`: before, 506, 216, 972 and 217 ms (uniform in
   0 to 2 s by the poll's phase); after, 19, 8, 7 and 28 ms.
+- **The relaunch is not held by the QuitGuard (gap 3).** `relaunchAfterUpdate`
+  quits through `QuitGuard.quitUnattended()` (`ui/electron/pty/quitGuard.ts`)
+  instead of `app.quit()`: no inspection, no dialog; it hangs up the dock
+  shells (`killHost`, bounded by the host's own timeout), then quits. Decided:
+  bypass, not an auto-proceed timeout. The countdown (cancellable) is the
+  warning, the terminals would be lost with the app anyway, and a timeout would
+  still leave an unattended relaunch idle for its length. A user's own Cmd+Q
+  still asks. A dialog left open by an earlier quit does not hold it. The
+  countdown panel now adds "N terminals with running commands will close."
+  (`useBusyTerminals`: one `shell.inspect()` when the countdown starts, only
+  when an app update will relaunch the window). Agent sessions and pipelines are
+  still waited for by decision 29; only dock terminals are lost. Tested with
+  fakes in `quitGuard.test.ts` (order killHost then quit, never inspects or
+  asks, not held by an unanswered dialog, survives a failing host).
 
 Not done:
 - (the React UI landed: see "As built (one-click UI)" below);
 - the startup safety net (option B's mechanism), the watchdog for deb and mac,
   clearing a consumed `<app>.previous`;
-- relaunching while a dock shell is busy still asks first (the QuitGuard's
-  dialog), which on an unattended host holds the relaunch, with the services
-  already switched.
 
 ### As built (one-click UI, 2026-12-05)
 
