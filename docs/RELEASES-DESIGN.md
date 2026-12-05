@@ -255,10 +255,14 @@ Today, against that flow:
 - the multi-step banners can't all be dismissed.
 
 Measured on pop-os, rc.16 to v0.1.0: the services were back 6 s after
-the request. The switch was marked done 27 s after it, because `mads up`
-waited for paired devices to say hello (`upPeerHelloWait` 10 s,
-`upMeshAnswerWait` 20 s). In CI, with no peers, the same switch takes
-about 2 s. The download, 40 MB of services plus about 165 MB of app, comes
+the request, and the switch was marked done 27 s after it. In CI, with no
+mesh network, the same switch takes about 2 s. The spike
+(`docs/spikes/one-restart-update.md`) found the delay isn't the peer
+hellos, which already run after ready. It's the wait for the *local* Mesh
+Service to answer (`requireLocalMesh`): the Router caches the new Mesh
+Service's first "listening nowhere" report for 10 s, and the Mesh Service
+debounces its real report by 5 s. That is a steady 10 s on every switch
+with a mesh network. The download, 40 MB of services plus about 165 MB of app, comes
 before all of that.
 
 27. **Updates download in the background, on by default.** When a check
@@ -295,6 +299,9 @@ before all of that.
     - Peer hellos are checked after the window is back, and only warn
       (in Paired devices, not in the update notice).
     - Target: under 10 s from the countdown's end to the window being back.
+      The spike measured about 3.8 s on Linux with the mesh gate fixed:
+      the Router must not cache a "listening nowhere" report, and the Mesh
+      Service's first report at start must not be debounced.
 32. **Notices are small and all dismissible.**
     - The dot and About are the only persistent signals; dismissing never
       loses the update.
@@ -306,12 +313,17 @@ before all of that.
       host's user can cancel.
 
 Open, to settle while building:
-- **Where the single restart happens.** One option is that the app quits
-  and its new instance's `mads up` switches `current` before starting the
-  services. That moves the backup, health check and rollback from the
-  exec-in-place switch to startup. The other is that the services switch
-  first and the app relaunches straight after. This needs a spike that
-  measures both on Linux and macOS.
+- **Where the single restart happens.** The spike recommends switching
+  in place first and then relaunching the app (option A). Headless and
+  remote hosts need that path anyway, and a failed switch leaves the old
+  window working. Its conditions:
+  - the relaunch waits until `update.switched` is in the log (relaunching
+    on "done" lost the event in 3 of 3 runs);
+  - the pkexec or macOS prompt comes at the *Update* click;
+  - a watchdog restores the previous AppImage if the new app never opens.
+
+  Switching at startup is kept only as a safety net. macOS timings are
+  still to be measured on a Mac.
 - **Platforms that need a prompt.** The deb install goes through `pkexec`,
   and macOS asks for a password when the bundle isn't writable. That
   prompt has to come before the countdown, not in the middle of it.
