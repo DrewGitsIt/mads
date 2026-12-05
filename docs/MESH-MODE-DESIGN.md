@@ -119,8 +119,10 @@ palette is drawn in the viewer's accent.
 
 **Where it shows.**
 
-- **Card:** the agent mark then the sigil end the status line ("claude code
-  on tower"); the title row is the name and the time. This device's
+- **Card:** the agent mark then the sigil sit at the card's bottom-right,
+  ending its last line ("claude code on tower"): the folder and branch line
+  when there is one, else the search's reason line or the status line. The
+  title row is the name and the time. This device's
   sessions carry no sigil: no mark means here. The agent mark moves there
   for every card, mesh or not.
 - **Key:** in "All devices", the device row after the dropdown lists the

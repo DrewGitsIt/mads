@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { RailVisibleOrder } from "../state/selectionFollowsList";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { formatShortcut } from "../../../platform/shortcut";
 import { useLiveShells } from "../../../conversation/ShellDock/useLiveShells";
 import { useShellDockState } from "../../../conversation/ShellDock/dockState";
@@ -1246,6 +1246,16 @@ function SessionRow({
   const waitingUpdates = session.waiting_updates ?? 0;
   const hasMeta = openTaskCount > 0 || waitingUpdates > 0;
   const showContext = hasRailLabels(labels);
+  // Who runs it, then where: "claude code on tower", at the end of the
+  // card's last line. Beside the status's live region, never in it, so a
+  // state change doesn't re-announce them.
+  const ident = (
+    <span className={styles.ident} data-rail-ident="">
+      <HarnessMark provider={session.provider} />
+      {session.host && !session.host.self && <HostMark host={session.host} />}
+    </span>
+  );
+  const identOn = showContext || hasMeta ? "detail" : reason ? "why" : "status";
   // The action cluster hangs outside the card, so it is painted position:fixed
   // off the row's rect and only revealed once those coordinates exist.
   const rowRef = useRef<HTMLDivElement>(null);
@@ -1435,7 +1445,7 @@ function SessionRow({
       </div>
       {/* Always rendered, one clause, never wrapped: the card's height must be
           identical in every state so a state change repaints and never reflows. */}
-      <div className={styles.statusRow}>
+      <IdentRow ident={identOn === "status" && ident}>
         <div className={[styles.status, styles[`status-${status.tone}`]].join(" ")} role="status">
           <StatusMark kind={status.kind} />
           <span className={styles.statusLabel}>{status.label}</span>
@@ -1447,60 +1457,58 @@ function SessionRow({
             </span>
           )}
         </div>
-        {/* Who runs it, then where: "claude code on tower". Beside the live
-            region, not in it, so a state change doesn't re-announce them. */}
-        <span className={styles.ident} data-rail-ident="">
-          <HarnessMark provider={session.provider} />
-          {session.host && !session.host.self && <HostMark host={session.host} />}
-        </span>
-      </div>
+      </IdentRow>
       {/* One reason, never an inventory: workspace beats branch beats dir. */}
       {reason && (
-        <div className={styles.why} data-match-reason={reason.field}>
-          <span className={styles.whyKey}>{reason.field}</span>
-          {reason.value}
-        </div>
+        <IdentRow ident={identOn === "why" && ident}>
+          <div className={styles.why} data-match-reason={reason.field}>
+            <span className={styles.whyKey}>{reason.field}</span>
+            {reason.value}
+          </div>
+        </IdentRow>
       )}
       {/* One subordinate line, not two. The adaptive labels and the badges are
           both "detail under the status", and giving each its own row stacked a
           four-line card out of two lines of content — the labels truncate, the
           badges keep their width, and in the common case they sit together. */}
       {(showContext || hasMeta) && (
-        <div className={styles.detail}>
-          {showContext && <ContextLine labels={labels} />}
-          {hasMeta && (
-            <div className={styles.rowMeta}>
-              <span className={styles.workBreakdown}>
-                {openTaskBreakdown.running > 0 && (
-                  <span className={styles.bucketRunning}>{openTaskBreakdown.running} running</span>
-                )}
-                {openTaskBreakdown.ready > 0 && (
-                  <span className={styles.bucketReady}>{openTaskBreakdown.ready} ready</span>
-                )}
-                {openTaskBreakdown.blocked > 0 && (
-                  <span className={styles.bucketBlocked}>{openTaskBreakdown.blocked} blocked</span>
-                )}
-                {waitingUpdates > 0 && (
-                  // Opens the session at its held list (the end of its
-                  // conversation), where they can be read, discarded or sent.
-                  <button
-                    type="button"
-                    className={`${styles.bucketWaiting} ${styles.waitingLink}`}
-                    title="Held while this session slept; they go with your next message"
-                    onClick={(e) => {
-                      if (linkEdit) return; // the card's own click picks it for the link
-                      e.stopPropagation();
-                      onSelect?.(session.id);
-                      requestHeldReveal(session.id);
-                    }}
-                  >
-                    {waitingUpdates} {waitingUpdates === 1 ? "update" : "updates"} waiting
-                  </button>
-                )}
-              </span>
-            </div>
-          )}
-        </div>
+        <IdentRow ident={identOn === "detail" && ident}>
+          <div className={styles.detail}>
+            {showContext && <ContextLine labels={labels} />}
+            {hasMeta && (
+              <div className={styles.rowMeta}>
+                <span className={styles.workBreakdown}>
+                  {openTaskBreakdown.running > 0 && (
+                    <span className={styles.bucketRunning}>{openTaskBreakdown.running} running</span>
+                  )}
+                  {openTaskBreakdown.ready > 0 && (
+                    <span className={styles.bucketReady}>{openTaskBreakdown.ready} ready</span>
+                  )}
+                  {openTaskBreakdown.blocked > 0 && (
+                    <span className={styles.bucketBlocked}>{openTaskBreakdown.blocked} blocked</span>
+                  )}
+                  {waitingUpdates > 0 && (
+                    // Opens the session at its held list (the end of its
+                    // conversation), where they can be read, discarded or sent.
+                    <button
+                      type="button"
+                      className={`${styles.bucketWaiting} ${styles.waitingLink}`}
+                      title="Held while this session slept; they go with your next message"
+                      onClick={(e) => {
+                        if (linkEdit) return; // the card's own click picks it for the link
+                        e.stopPropagation();
+                        onSelect?.(session.id);
+                        requestHeldReveal(session.id);
+                      }}
+                    >
+                      {waitingUpdates} {waitingUpdates === 1 ? "update" : "updates"} waiting
+                    </button>
+                  )}
+                </span>
+              </div>
+            )}
+          </div>
+        </IdentRow>
       )}
       <div
         className={styles.actionCluster}
@@ -1692,6 +1700,17 @@ function workNote(work: Exclude<WorkState, null | { kind: "push" }>): string {
  * session belongs, then its branch. One line, never wrapped — the branch
  * truncates first, since the location is the answer the rail is scanned for.
  */
+/** A card line, with the marks at its end when it's the card's last. */
+function IdentRow({ ident, children }: { ident: ReactNode; children: ReactNode }) {
+  if (!ident) return children;
+  return (
+    <div className={styles.identRow}>
+      {children}
+      {ident}
+    </div>
+  );
+}
+
 function ContextLine({ labels }: { labels: RailLabels }) {
   const parts = [
     labels.location ? { key: "location", cls: styles.ctxLocation, text: labels.location } : undefined,

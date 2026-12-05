@@ -73,6 +73,26 @@ describe("SessionRail device marks", () => {
     expect(card("local one").querySelector('[aria-label="claude-code"]')).toBeTruthy();
   });
 
+  it("puts the marks at the card's bottom-right: on the folder line, or the status line without one", async () => {
+    const host = { name: "tower", self: false, peer_id: "per_tower", reachable: true };
+    render(
+      <SessionRail
+        sessions={[
+          session({ id: "f", name: "in a folder", dir: "/work/mads", host }),
+          session({ id: "n", name: "no folder", host }),
+        ]}
+        openTaskCounts={{}}
+      />,
+    );
+    await act(() => refreshPeers());
+    const lineOf = (name: string) => card(name).querySelector("[data-rail-ident]")!.parentElement!;
+    // The marks end the card's last line, beside the folder's name.
+    expect(lineOf("in a folder").textContent).toContain("mads");
+    expect(lineOf("in a folder").querySelector('[role="status"]')).toBeNull();
+    // Without one the status line is the last, and the marks end it.
+    expect(lineOf("no folder").querySelector('[role="status"]')).toBeTruthy();
+  });
+
   it("dims every other card while a device is picked out from the key", async () => {
     render(
       <SessionRail
