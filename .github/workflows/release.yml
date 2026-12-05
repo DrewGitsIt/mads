@@ -3,7 +3,9 @@
 # runner per arch), packages and signs the macOS app and darwin tarballs the
 # same way, writes the manifest over all of them unsigned, then a job
 # in the protected `release` environment signs it, attests provenance and
-# opens a draft GitHub Release. Run by hand (workflow_dispatch) it is a dry
+# publishes a GitHub prerelease, which the upgrade test then updates the
+# previous release to on Linux and macOS before it is promoted to latest.
+# Run by hand (workflow_dispatch) it is a dry
 # run: it signs with a throwaway key, skips the attestation and publishes
 # nothing.
 name: release
@@ -354,16 +356,57 @@ jobs:
             out/manifest.json.sig
             out/SHA256SUMS
 
-      # A draft until someone has looked at it; --verify-tag refuses a tag
-      # that isn't on the remote.
-      - name: Draft the release
+      # Published at once as a prerelease, so the assets are downloadable
+      # (the upgrade test installs the previous release and updates it to
+      # this one over the public URLs). A prerelease is never "latest", so no
+      # updater reads it from releases/latest/download/manifest.json until
+      # the promote job below has seen the upgrade pass. --verify-tag refuses
+      # a tag that isn't on the remote.
+      - name: Publish the prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # A semver prerelease (v0.1.0-rc.1) is marked as one, so publishing
-          # it never makes it "latest": releases/latest/download/manifest.json
-          # is what updaters read.
-          pre=""
-          case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" --draft $pre --verify-tag --title "$GITHUB_REF_NAME" --generate-notes \
+          gh release create "$GITHUB_REF_NAME" --prerelease --verify-tag --title "$GITHUB_REF_NAME" --generate-notes \
             out/mads-services_*.tar.gz out/mads-app_* out/manifest.json out/manifest.json.sig out/SHA256SUMS
+
+  # The previous release, installed as a real install is, updates itself to
+  # this tag through its own Update Service (scripts/release-upgrade-test.sh):
+  # services only, headless, temp dirs, non-default ports. Linux amd64 and
+  # macOS arm64. A semver prerelease runs it too.
+  upgrade-test:
+    if: github.event_name == 'push'
+    needs: sign-publish
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            name: linux-amd64
+          - runner: macos-latest
+            name: macos-arm64
+    name: upgrade-test (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Upgrade the previous release to ${{ github.ref_name }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release-upgrade-test.sh --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME"
+
+  # Only a release that both upgrades passed becomes latest. A semver
+  # prerelease (v0.1.0-rc.1, a tag with "-") is never promoted.
+  promote:
+    if: github.event_name == 'push' && !contains(github.ref_name, '-')
+    needs: upgrade-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Make ${{ github.ref_name }} the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh release edit "$GITHUB_REF_NAME" -R "$REPO" --prerelease=false --latest

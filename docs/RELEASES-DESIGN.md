@@ -1061,6 +1061,22 @@ Open:
   to such a host is refused before anything downloads (`not_supervised`,
   409, after the dev-build refusal). Locally, a staged release offers no
   Restart buttons, and both places say to open the installed app.
+- **A release is promoted only after an upgrade test.** `sign-publish` now
+  publishes a non-draft prerelease, so its assets are public. The
+  `upgrade-test` job (ubuntu-latest amd64, macos-latest arm64) runs
+  `scripts/release-upgrade-test.sh`: it installs the newest earlier
+  release's services tarball into a temp `MADS_HOME` (`mads versions
+  install --switch`), starts it with `mads up` on random free ports with no
+  `MADS_APP_*` set (no shell, so the switch gate lets a services-only update
+  through), sets the `developer` flag and this tag's `manifest.json` URL
+  with `PUT /config`, then drives `/update/check`, `stage` and `apply`
+  (`now`). It asserts `current_version`, healthy services, and `current`
+  and `previous` pointing at the new and old versions, and prints the
+  status, `up.json` and service logs on failure. Only the old release's API
+  is used. The `promote` job then runs `gh release edit --prerelease=false
+  --latest`, only for tags without `-`; a semver prerelease runs the test
+  but stays a prerelease. A failed test leaves the prerelease up, never
+  latest.
 
 #### As built (R2c, 2026-12-04)
 
