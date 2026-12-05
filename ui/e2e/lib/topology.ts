@@ -294,10 +294,13 @@ export async function bootTopology(opts: BootTopologyOptions): Promise<Topology>
   // boot (the busy count, and the /update/* pass-through), so the Router's
   // port is picked first. Without the Update Service every page load's
   // update-status read answers 503, which the journeys count as an error.
+  // Its manifest URL points nowhere: the default is the real releases/latest,
+  // and its automatic check would make every run depend on what was last
+  // published (v0.1.0 turned "Different mads" into "Update available").
   const routerAddr = `127.0.0.1:${await freePort()}`;
   const update = await spawnListening(
     "update",
-    [updateBin, "-addr", "127.0.0.1:0", "-data-url", dataURL, "-router-url", `http://${routerAddr}`, "-mads-home", homeDir],
+    [updateBin, "-addr", "127.0.0.1:0", "-data-url", dataURL, "-router-url", `http://${routerAddr}`, "-mads-home", homeDir, "-manifest-url", "http://127.0.0.1:9/no-release/manifest.json"],
     env,
   );
   await waitHealth(`http://${update.addr}`);
