@@ -93,7 +93,7 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
   });
 
-  // The services restarting for an update drop the stream by design; the update banner says so, once.
+  // The services restarting for an update drop the stream by design; the restarting screen says so, once.
   it("stays quiet about paused live updates while an update is restarting the services", async () => {
     vi.stubGlobal("fetch", routedFetch({ "GET /config": fixtureConfig, "GET /events/head": { seq: 0 } }));
     setUpdateStatus({ ...structuredClone(fixtureUpdateStatus), supervisor: { present: true, switch: { phase: "switching", to: "v9", at: "" } } });
@@ -104,7 +104,7 @@ describe("App", () => {
     act(() => first.simulateError());
     await waitFor(() => expect(liveSource() ?? first).not.toBe(first), { timeout: 3000 });
     act(() => liveSource()!.simulateError());
-    await waitFor(() => expect(screen.getByText("Updating mads to v9")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Updating to v9…")).toBeTruthy());
     expect(screen.queryByText("Live updates paused")).toBeNull();
     act(() => setUpdateStatus(null));
     await waitFor(() => expect(screen.getByText("Live updates paused")).toBeTruthy());

@@ -1,0 +1,50 @@
+/* The restarting screen: the whole window, while the services (and the app) switch.
+   Above everything, including toasts (50) and the activity drawer (60). */
+.restarting {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: var(--bg0);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+}
+
+.logo {
+  font: 700 28px / 1 var(--sans);
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.spinner {
+  width: 22px;
+  height: 22px;
+  border: 3px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 3s;
+  }
+}
+
+.text {
+  margin: 0;
+  color: var(--text2);
+  font: var(--fs-ui) var(--sans);
+}
+
+.hint {
+  margin: 0;
+  color: var(--text3);
+  font: var(--fs-body) var(--sans);
+}

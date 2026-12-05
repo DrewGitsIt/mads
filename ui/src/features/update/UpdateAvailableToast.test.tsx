@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { router } from "../../router/client";
 import { fixtureUpdateStatus } from "../../router/fixtures";
@@ -71,21 +71,20 @@ describe("UpdateAvailableToast", () => {
     expect(window.localStorage.getItem(DISMISSED_KEY)).toBeNull();
   });
 
-  it("Update checks, then starts the download About starts", async () => {
+  it("Update opens Settings → About (where the one button is) and dismisses, without reaching the network", () => {
     setUpdateStatus(available("v0.6.0"));
-    const calls: string[] = [];
-    vi.spyOn(router, "checkForUpdate").mockImplementation(async () => {
-      calls.push("check");
-      return { current_version: "v0.5.0", update_available: true, latest_version: "v0.6.0" };
-    });
-    const downloading = { ...available("v0.6.0"), stage: { phase: "downloading" as const, version: "v0.6.0", done: 1, total: 4 } };
-    vi.spyOn(router, "stageUpdate").mockImplementation(async () => {
-      calls.push("stage");
-      return downloading;
-    });
+    const check = vi.spyOn(router, "checkForUpdate");
+    const stage = vi.spyOn(router, "stageUpdate");
+    const opened = vi.fn();
+    window.addEventListener(OPEN_SETTINGS_EVENT, opened);
     render(<UpdateAvailableToast />);
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
-    await waitFor(() => expect(calls).toEqual(["check", "stage"]));
+    window.removeEventListener(OPEN_SETTINGS_EVENT, opened);
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(window.location.hash).toBe("#about");
+    expect(check).not.toHaveBeenCalled();
+    expect(stage).not.toHaveBeenCalled();
+    expect(screen.queryByRole("status")).toBeNull();
     expect(window.localStorage.getItem(DISMISSED_KEY)).toBe("v0.6.0");
   });
 

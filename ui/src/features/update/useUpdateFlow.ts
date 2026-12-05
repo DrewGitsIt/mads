@@ -1,26 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { router } from "../../router/client";
 import { subscribeToBusHealth } from "../../router/events";
-import { setUpdateStatus, useUpdateStatusSnapshot } from "../settings/state/updateStore";
+import { getUpdateStatus, setUpdateStatus, useUpdateStatusSnapshot } from "../settings/state/updateStore";
 import { needsPolling } from "../settings/state/updateView";
-import { UPDATE_POLL_MS } from "../settings/state/useUpdateCheck";
 import { getAppBridge } from "../../platform/appBridge";
 import { isEditingText, RELOAD_STUCK_MS, reloadKeyHint, reloadReason, reloadWaitMs, servicesChanged, type ReloadReason } from "./reloadPolicy";
-import { openUpdateNotes } from "./openUpdateNotes";
-import { readKey, whatsNewOffered, WHATS_NEW_KEY, writeKey } from "./updateToast";
+import { readKey, writeKey } from "./updateToast";
 import { useAppUpdate } from "./useAppUpdate";
-import type { AppUpdateState } from "./appUpdateView";
-import { askedBy, fromUpdateStatus, switchInFlight, type UpdateBannerAction, type UpdateBannerState } from "./updateBannerState";
+import type { AppUpdateAction, AppUpdateState } from "./appUpdateView";
+import {
+  askedBy,
+  countdownLeft,
+  fromUpdateStatus,
+  requestKey,
+  switchInFlight,
+  updateOutcome,
+  type UpdateFlowState,
+  type UpdateOutcome,
+} from "./updateFlowState";
 
-/** Set just before an update reload, read once after it: the "Updated to vX" confirmation. */
-export const UPDATED_FLAG_KEY = "mads.updatedTo";
 /** When the last preload-error reload happened, so a chunk that stays missing can't loop. */
 export const PRELOAD_RELOAD_KEY = "mads.preloadReloadAt";
+/** The last outcome ("Updated to vX", a rollback) this browser profile has told of, so a reload or a relaunch doesn't tell it twice. */
+export const OUTCOME_KEY = "mads.update.outcome";
 const PRELOAD_LOOP_GUARD_MS = 30_000;
-const CONFIRMED_MS = 6000;
-/** With "What's new" on offer the confirmation stays long enough to reach for it. */
-const WHATS_NEW_MS = 20_000;
 const RECHECK_THROTTLE_MS = 3000;
+/** While a request is pending or a switch is under way: the countdown needs to be seen within a second. */
+export const FLOW_POLL_MS = 1000;
+/** Otherwise, how often a visible window rereads the local status, so an update asked for from another device is noticed. */
+export const IDLE_POLL_MS = 5000;
+const COUNTDOWN_TICK_MS = 250;
 
 // The Router version this window booted against. Module-level so a remount
 // (StrictMode, a surface swap) doesn't re-baseline against a switched Router.
@@ -41,7 +50,7 @@ interface Switched {
  * Reloads this window. In the app, main reloads it when the shell can
  * (window.mads.app.reload); otherwise the page does, which a shell from
  * before the will-navigate fix silently cancels — hence the stuck check in
- * useUpdateBanner.
+ * useUpdateFlow.
  */
 function reloadWindow(): void {
   const bridge = getAppBridge();
@@ -52,27 +61,41 @@ function reloadWindow(): void {
   window.location.reload();
 }
 
-export interface UseUpdateBanner {
-  /** The services' half. */
-  state: UpdateBannerState;
-  /** The app's half; both show in the one banner. */
+export interface UseUpdateFlow {
+  /** What the status says is happening: waiting, counting down, restarting. */
+  flow: UpdateFlowState;
+  /** Whole seconds left, while the flow is a countdown. */
+  left: number | null;
+  /** The notice for this flow (a remote update, the countdown) was dismissed or answered. */
+  flowHidden: boolean;
+  hideFlow: () => void;
+  /** The window's "Cancel" on the countdown: withdraws the request. */
+  cancelCountdown: () => void;
+  /** The services changed under this window and it is about to reload (`reloadKey` once it couldn't). */
+  switched: { version: string; by?: string; reloadKey?: string } | null;
+  /** What just happened to the update ("Updated to vX", a rollback), until dismissed. */
+  outcome: UpdateOutcome | null;
+  dismissOutcome: () => void;
+  /** The app's own half, for the states that still need saying (it needs a newer app, it can't relaunch). */
   app: AppUpdateState;
-  act: (a: UpdateBannerAction) => void;
+  appAct: (a: AppUpdateAction) => void;
 }
 
 /**
- * The app-wide update banner's source (docs/RELEASES-DESIGN.md decision 23).
+ * The app-wide update flow's source (docs/RELEASES-DESIGN.md decisions 28-32).
  *
- * Detects that the services were switched under this window: the version
- * /version reports differs from the one the window booted against. It
- * re-reads that when the event stream comes back after a drop, when the
- * window regains focus, and while a switch is being polled; a failed lazy
- * chunk (vite:preloadError) also means the old bundle is gone. No timer
- * checks anything remote: /version and /update/status are local reads.
- * A change schedules a reload (reloadWaitMs: a few seconds, longer while the
- * user is typing).
+ * Follows /update/status (every second while a request is pending or a switch
+ * is under way, every few seconds otherwise: local reads) and turns it into
+ * the countdown, the remote-update notice and the restarting screen. It
+ * answers the countdown ("proceed" when it reaches zero). It also detects
+ * that the services were switched under this window: the version /version
+ * reports differs from the one the window booted against. It re-reads that
+ * when the event stream comes back after a drop, when the window regains
+ * focus, and while a switch is being polled; a failed lazy chunk
+ * (vite:preloadError) also means the old bundle is gone. A change schedules a
+ * reload (reloadWaitMs: a few seconds, longer while the user is typing).
  */
-export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBanner {
+export function useUpdateFlow(opts: { reload?: () => void } = {}): UseUpdateFlow {
   const reload = opts.reload ?? reloadWindow;
   const reloadRef = useRef(reload);
   reloadRef.current = reload;
@@ -83,19 +106,17 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
   const [restarting, setRestarting] = useState(false);
   const [switched, setSwitched] = useState<Switched | null>(null);
   const [reloadStuck, setReloadStuck] = useState(false);
-  const [confirmed, setConfirmed] = useState<string | null>(null);
-  // The version whose "What's new" this confirmation offers (once per version).
-  const [whatsNewFor, setWhatsNewFor] = useState<string | null>(null);
-  const sawInFlight = useRef(false);
+  const [outcome, setOutcome] = useState<UpdateOutcome | null>(null);
+  const [hidden, setHidden] = useState<readonly string[]>([]);
+  const [now, setNow] = useState(() => Date.now());
   const sawSupervised = useRef(false);
   const restartingRef = useRef(false);
   const switchedRef = useRef<Switched | null>(null);
+  const answered = useRef(new Set<string>());
   const lastKeyAt = useRef<number | null>(null);
   const lastCheckAt = useRef(0);
 
-  if (switchInFlight(status)) sawInFlight.current = true;
   if (switchInFlight(status) && status?.supervisor?.present) sawSupervised.current = true;
-  if (restarting) sawInFlight.current = true;
 
   const markSwitched = useCallback((version: string, reason: ReloadReason) => {
     if (switchedRef.current) return;
@@ -140,37 +161,17 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
     [markSwitched],
   );
 
-  // Boot baseline, and the post-reload confirmation.
+  // Boot baseline.
   useEffect(() => {
-    const flagged = window.sessionStorage.getItem(UPDATED_FLAG_KEY);
-    if (flagged) {
-      window.sessionStorage.removeItem(UPDATED_FLAG_KEY);
-      setConfirmed(flagged);
-    }
     void checkVersion();
   }, [checkVersion]);
-
-  // The confirmation clears itself; longer when it carries "What's new".
-  useEffect(() => {
-    if (!confirmed) return;
-    const t = window.setTimeout(() => setConfirmed(null), whatsNewFor === confirmed ? WHATS_NEW_MS : CONFIRMED_MS);
-    return () => window.clearTimeout(t);
-  }, [confirmed, whatsNewFor]);
-
-  // Offer "What's new" once per version, as soon as the status says what the notes are.
-  useEffect(() => {
-    if (!confirmed || whatsNewFor === confirmed) return;
-    if (!whatsNewOffered(confirmed, status, readKey(WHATS_NEW_KEY))) return;
-    writeKey(WHATS_NEW_KEY, confirmed);
-    setWhatsNewFor(confirmed);
-  }, [confirmed, status, whatsNewFor]);
 
   // The re-read triggers: the stream coming back, the window coming back, a dead chunk.
   useEffect(() => {
     const recheck = () => {
-      const now = Date.now();
-      if (now - lastCheckAt.current < RECHECK_THROTTLE_MS) return;
-      lastCheckAt.current = now;
+      const at = Date.now();
+      if (at - lastCheckAt.current < RECHECK_THROTTLE_MS) return;
+      lastCheckAt.current = at;
       void checkVersion();
       void readStatus();
     };
@@ -206,30 +207,35 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
     };
   }, [checkVersion, readStatus]);
 
-  // While a switch is pending or under way, follow it (a local read, as in About).
-  const polling = needsPolling(status, restarting);
+  // Follow the status: closely while something is pending or under way, loosely
+  // (a local read) otherwise, so an update another device asked for is noticed.
+  const inFlight = needsPolling(status, restarting);
   useEffect(() => {
-    if (!polling) return;
-    const id = setInterval(() => {
-      router
-        .getUpdateStatus()
-        .then((s) => {
-          if (!s?.stage || !s.supervisor) return;
-          const wasRestarting = restartingRef.current;
-          setUpdateStatus(s);
-          restartingRef.current = false;
-          setRestarting(false);
-          if (wasRestarting) void checkVersion();
-        })
-        .catch(() => {
-          if (switchInFlight(status) || restartingRef.current) {
-            restartingRef.current = true;
-            setRestarting(true);
-          }
-        });
-    }, UPDATE_POLL_MS);
+    const id = setInterval(
+      () => {
+        if (!inFlight && document.visibilityState === "hidden") return;
+        router
+          .getUpdateStatus()
+          .then((s) => {
+            if (!s?.stage || !s.supervisor) return;
+            const wasRestarting = restartingRef.current;
+            // Not on every idle read: nothing re-renders for an answer that says what it did.
+            if (JSON.stringify(s) !== JSON.stringify(getUpdateStatus())) setUpdateStatus(s);
+            restartingRef.current = false;
+            setRestarting(false);
+            if (wasRestarting) void checkVersion();
+          })
+          .catch(() => {
+            if (switchInFlight(statusRef.current) || restartingRef.current) {
+              restartingRef.current = true;
+              setRestarting(true);
+            }
+          });
+      },
+      inFlight ? FLOW_POLL_MS : IDLE_POLL_MS,
+    );
     return () => clearInterval(id);
-  }, [polling, status, checkVersion]);
+  }, [inFlight, checkVersion]);
 
   // Any status read (this hook's poll, About's, the indicator's) that comes
   // from services of another version means the switch already happened. A
@@ -240,10 +246,11 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
     if (statusVersion && bootVersion && statusVersion !== bootVersion) void checkVersion();
   }, [statusVersion, checkVersion]);
 
-  // The reload itself: after the banner delay, and not under someone's typing.
+  // The reload itself: after a short delay, and not under someone's typing.
   useEffect(() => {
     if (!switched) return;
     let timer: number;
+    let stuckTimer: number | undefined;
     const tick = () => {
       const wait = reloadWaitMs({
         now: Date.now(),
@@ -256,13 +263,11 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
         return;
       }
       if (switched.reason === "preload") window.sessionStorage.setItem(PRELOAD_RELOAD_KEY, String(Date.now()));
-      if (switched.version) window.sessionStorage.setItem(UPDATED_FLAG_KEY, switched.version);
       reloadRef.current();
       // A reload replaces this page, and this timer with it. Still here
       // afterwards means the shell refused: say how to finish by hand.
       stuckTimer = window.setTimeout(() => setReloadStuck(true), RELOAD_STUCK_MS);
     };
-    let stuckTimer: number | undefined;
     timer = window.setTimeout(tick, 0);
     return () => {
       window.clearTimeout(timer);
@@ -271,30 +276,65 @@ export function useUpdateBanner(opts: { reload?: () => void } = {}): UseUpdateBa
   }, [switched]);
 
   const appUpdate = useAppUpdate(status);
-  const appAct = appUpdate.act;
-  const act = useCallback(
-    (a: UpdateBannerAction) => {
-      if (a === "whats_new") {
-        setConfirmed(null);
-        return openUpdateNotes();
-      }
-      if (a !== "later") return appAct(a);
-      const run = router.cancelUpdate();
-      run.then((s) => s?.stage && setUpdateStatus(s)).catch(() => {});
-    },
-    [appAct],
-  );
 
-  let state: UpdateBannerState;
-  if (switched) state = {
-      kind: "switched",
-      version: switched.version,
-      by: switched.by,
-      ...(reloadStuck ? { reloadKey: reloadKeyHint(window.navigator.platform) } : {}),
-    };
-  else {
-    state = fromUpdateStatus(status, { restarting, sawInFlight: sawInFlight.current, sawSupervised: sawSupervised.current });
-    if (state.kind === "none" && confirmed) state = { kind: "confirmed", version: confirmed, ...(whatsNewFor === confirmed ? { whatsNew: true } : {}) };
-  }
-  return { state, app: appUpdate.state, act };
+  const flow = fromUpdateStatus(status, { restarting, sawSupervised: sawSupervised.current });
+
+  // The countdown: seconds from the deadline; at zero this window answers "proceed".
+  const counting = flow.kind === "countdown";
+  useEffect(() => {
+    if (!counting) return;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), COUNTDOWN_TICK_MS);
+    return () => clearInterval(id);
+  }, [counting]);
+  const left = flow.kind === "countdown" ? countdownLeft(flow.deadline, flow.seconds, now) : null;
+  const key = requestKey(status);
+  useEffect(() => {
+    if (left !== 0 || answered.current.has(key)) return;
+    answered.current.add(key);
+    router
+      .answerUpdateCountdown("proceed")
+      .then((s) => s?.stage && s.supervisor && setUpdateStatus(s))
+      .catch(() => {
+        /* `mads up` goes ahead at the deadline without an answer */
+      });
+  }, [left, key]);
+
+  const cancelCountdown = useCallback(() => {
+    const k = requestKey(statusRef.current);
+    answered.current.add(k);
+    setHidden((h) => [...h, `countdown/${k}`]);
+    router
+      .answerUpdateCountdown("cancel")
+      .then((s) => s?.stage && s.supervisor && setUpdateStatus(s))
+      .catch(() => {});
+  }, []);
+
+  const flowNoticeKey = `${flow.kind === "countdown" ? "countdown" : "waiting"}/${key}`;
+  const hideFlow = useCallback(() => setHidden((h) => [...h, flowNoticeKey]), [flowNoticeKey]);
+
+  // What just happened, told once per browser profile. Not while the window is
+  // about to reload (the new one tells it), and not while a switch is under way.
+  const reloading = switched !== null || servicesChanged(bootVersion, status?.current_version ?? null);
+  useEffect(() => {
+    if (outcome || reloading || flow.kind !== "none") return;
+    const o = updateOutcome(status, Date.now());
+    if (!o || readKey(OUTCOME_KEY) === o.key) return;
+    writeKey(OUTCOME_KEY, o.key);
+    setOutcome(o);
+  }, [status, outcome, reloading, flow.kind]);
+  const dismissOutcome = useCallback(() => setOutcome(null), []);
+
+  return {
+    flow,
+    left,
+    flowHidden: hidden.includes(flowNoticeKey),
+    hideFlow,
+    cancelCountdown,
+    switched: switched ? { version: switched.version, by: switched.by, ...(reloadStuck ? { reloadKey: reloadKeyHint(window.navigator.platform) } : {}) } : null,
+    outcome,
+    dismissOutcome,
+    app: appUpdate.state,
+    appAct: appUpdate.act,
+  };
 }

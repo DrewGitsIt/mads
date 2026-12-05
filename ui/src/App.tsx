@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { useMeshLive } from "./router/mesh";
 import { Banner } from "./components/Banner/Banner";
-import { UpdateBanner } from "./features/update/UpdateBanner";
+import { UpdateNotices } from "./features/update/UpdateNotices";
 import { UpdateAvailableToast } from "./features/update/UpdateAvailableToast";
-import { switchInFlight } from "./features/update/updateBannerState";
+import { switchInFlight } from "./features/update/updateFlowState";
 import { useUpdateStatusSnapshot } from "./features/settings/state/updateStore";
 import { ErrorBoundary } from "./components/ErrorBoundary/ErrorBoundary";
 import { ToastViewport } from "./components/Toast/Toast";
@@ -179,7 +179,7 @@ export function App() {
   // dot), puts a dot on Settings. One local status read on load and on window
   // focus, then whatever Settings learns; no network check.
   const updateHint = useUpdateIndicator();
-  // The services restarting for an update drop the event stream by design: the update banner says so, once.
+  // The services restarting for an update drop the event stream by design: the update countdown and restarting screen say so, once.
   const updating = switchInFlight(useUpdateStatusSnapshot());
   const railItems = useMemo(
     () => (updateHint ? RAIL_ITEMS.map((i) => (i.id === "settings" ? { ...i, badge: updateHint.hint, badgeTone: updateHint.tone === "available" ? ("info" as const) : undefined } : i)) : RAIL_ITEMS),
@@ -236,7 +236,6 @@ export function App() {
     <div className={styles.shell}>
       <IconRail items={railItems} activeId={activeId} onSelect={(id) => setActiveId(id)} />
       <div className={styles.main}>
-        <UpdateBanner />
         <Banner
           active={busHealth.state === "failing" && !updating}
           tone="warn"
@@ -286,6 +285,7 @@ export function App() {
             {/* A device asking to pair waits on this one's user, whichever surface shows. */}
             <PairRequestWatcher />
             <UpdateAvailableToast />
+            <UpdateNotices />
           </ToastViewport>
         </div>
       </div>
