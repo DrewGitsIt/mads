@@ -230,9 +230,12 @@ describe("links:open-file", () => {
   });
 
   it("still asks before opening a runnable file", async () => {
-    writeFileSync(join(dir, "run.command"), "");
+    // A runnable type on this platform (links.ts RUNNABLE_EXTENSIONS):
+    // .command is one only on macOS, .desktop only on Linux.
+    const runnable = join(dir, process.platform === "darwin" ? "run.command" : "run.desktop");
+    writeFileSync(runnable, "");
     answer("Cancel");
-    expect(await invoke("links:open-file", join(dir, "run.command"))).toBe("cancelled");
+    expect(await invoke("links:open-file", runnable)).toBe("cancelled");
     expect(openPath).not.toHaveBeenCalled();
   });
 
