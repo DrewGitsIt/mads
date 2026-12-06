@@ -16,6 +16,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/localauth"
 	"github.com/drewkidwell/mads/pkg/template"
 	"github.com/drewkidwell/mads/providers/fake"
+	"github.com/drewkidwell/mads/providers/provider"
 )
 
 // isolatedTemplate is the W3.2 shape: implement in the worktree, merge back,
@@ -49,7 +50,7 @@ stages:
 // runIsolated returns the summary and the worktree root, so tests can
 // construct a specific task's worktree path (filepath.Join(root, task.ID))
 // to inspect state left behind (e.g. unresolved conflict markers).
-func (h *harness) runIsolated(t *testing.T, p *fake.Fake, tpl string, concurrency int, opts ...func(*Config)) (*Summary, string) {
+func (h *harness) runIsolated(t *testing.T, p provider.Provider, tpl string, concurrency int, opts ...func(*Config)) (*Summary, string) {
 	t.Helper()
 	parsed, verr := template.Check([]byte(tpl), func(string) bool { return true })
 	if verr != nil {
@@ -282,13 +283,19 @@ func TestDefaultConcurrencyBatchLandsSerialized(t *testing.T) {
 	f := mustScenario(t,
 		fake.Rule{Match: "Task: first", Reply: "done",
 			Tools: []fake.ToolStep{{Name: "write_file", Path: "shared.txt", Content: "first version\n"}}},
-		fake.Rule{Match: "Task: second", Reply: "done", DelayMs: 300,
+		fake.Rule{Match: "Task: second", Reply: "done",
 			Tools: []fake.ToolStep{{Name: "write_file", Path: "shared.txt", Content: "second version\n"}}},
 		fake.Rule{Match: "Task: third", Reply: "done",
 			Tools: []fake.ToolStep{{Name: "write_file", Path: "third.txt", Content: "third\n"}}},
 	)
-	h.seed(contracts.Task{Title: "first"}, contracts.Task{Title: "second"}, contracts.Task{Title: "third"})
-	sum, _ := h.runIsolated(t, f, isolatedTemplate, 0)
+	seeded := h.seed(contracts.Task{Title: "first"}, contracts.Task{Title: "second"}, contracts.Task{Title: "third"})
+	// "second" must lose the race for shared.txt. A fixed delay only made
+	// that likely: on a slow runner "first" took longer than the delay, the
+	// roles swapped, and "first" blocked. Hold "second"'s agent stage until
+	// "first" has landed instead. Its worktree already exists, branched
+	// from the pre-landing trunk, so it still conflicts when it lands.
+	gated := &gateUntilLanded{Provider: f, h: h, hold: "Task: second", after: seeded[0].ID}
+	sum, _ := h.runIsolated(t, gated, isolatedTemplate, 0)
 
 	if len(sum.Skipped) != 0 || len(sum.Done)+len(sum.Blocked) != 3 {
 		t.Fatalf("summary: %+v — every task must land or block, none skipped", sum)
@@ -329,6 +336,40 @@ func TestDefaultConcurrencyBatchLandsSerialized(t *testing.T) {
 	}
 
 	assertLandAttemptsSerialized(t, h.events(t, "merge.attempted", "merge.completed", "merge.conflicted"))
+}
+
+// gateUntilLanded delays one-shots whose prompt contains hold until the
+// task after has a merge.completed event, giving tests an ordering that
+// does not depend on how fast the machine runs.
+type gateUntilLanded struct {
+	provider.Provider
+	h     *harness
+	hold  string
+	after string
+}
+
+func (g *gateUntilLanded) OneShot(ctx context.Context, req provider.OneShotRequest) (*provider.OneShotResult, error) {
+	if strings.Contains(req.Prompt, g.hold) {
+		tick := time.NewTicker(5 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			evs, err := g.h.data.Events(ctx, 0, g.h.sess.ID, []string{string(contracts.MergeCompleted)})
+			if err != nil {
+				return nil, err
+			}
+			for _, ev := range evs {
+				if ev.TaskID == g.after {
+					return g.Provider.OneShot(ctx, req)
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-tick.C:
+			}
+		}
+	}
+	return g.Provider.OneShot(ctx, req)
 }
 
 // assertLandAttemptsSerialized checks, in server seq order, that no land
