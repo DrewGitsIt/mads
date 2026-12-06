@@ -11,7 +11,7 @@
 #   go.mod's. Run it from the repo root.
 # From the first audit (docs: the skill's SKILL.md, "Isolation").
 set -eu
-SCRATCH="${TQA_HOME:-/tmp/tqa/home}"
+SCRATCH="${TQA_HOME:?set TQA_HOME to your own scratch dir, e.g. $W/home (SKILL.md: Scratch is yours alone)}"
 mkdir -p "$SCRATCH"
 export GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" GOPATH="$(go env GOPATH)"
 export GOPROXY=off GOTOOLCHAIN="$(sed -n 's/^toolchain //p' go.mod)"

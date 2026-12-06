@@ -59,7 +59,13 @@ say where in your feedback section; that is part of the job.
    test command (Go and vitest) through `config/isolated.sh` (below), which
    unsets it. After every mutation run, `git status` must be clean (an
    interrupted run can leave a mutated file).
-8. **Install tools outside the repo** (`/tmp/...`), pinned. The only
+8. **Scratch is yours alone.** Make a fresh directory per run (`mktemp -d`,
+   below), never a fixed path: other agents run these tools on this machine
+   at the same time. In the first round of fixes, two agents shared
+   `/tmp/tqa`; one overwrote the other's run script, and a script with an
+   empty variable ran `rm -rf` on the shared Stryker directory. Quote and
+   check every variable in an `rm -rf`.
+9. **Install tools outside the repo** (`/tmp/...`), pinned. The only
    repo-local addition allowed is `npm i --no-save` inside your worktree's
    `ui/`. Don't touch `go.mod`, `package.json` or a lockfile.
 
@@ -68,8 +74,9 @@ say where in your feedback section; that is part of the job.
 Set up once:
 
 ```sh
-W=/tmp/tqa                      # your scratch dir: tool installs, outputs
+W=$(mktemp -d /tmp/tqa.XXXXXX)  # your OWN scratch dir: tool installs, outputs
 mkdir -p $W/out
+export TQA_HOME=$W/home         # isolated.sh's scratch HOME
 GOBIN=$W/bin go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.7.0
 GOBIN=$W/bin go install golang.org/x/tools/cmd/deadcode@v0.53.0
 GOBIN=$W/bin go install gotest.tools/gotestsum@v1.13.0
