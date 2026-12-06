@@ -707,6 +707,11 @@ func main() {
 		case <-time.After(reactionsWait):
 			log.Printf("router: reactions didn't finish within %s; a reconcile cut off here may deliver again at the next boot", reactionsWait)
 		}
+		// A model discovery cut off mid-spawn leaves its harness running
+		// after this process: wait for each to stop its child.
+		modelsCtx, modelsCancel := context.WithTimeout(context.Background(), modelsWait)
+		defer modelsCancel()
+		models.Wait(modelsCtx)
 	}
 }
 
@@ -714,6 +719,10 @@ func main() {
 // then every child is stopped, so what's left is mostly the marker move
 // after an effect (advanceAfterEffect: a few seconds at worst).
 const reactionsWait = 5 * time.Second
+
+// modelsWait bounds how long shutdown waits for model discoveries to stop
+// the harness they spawned.
+const modelsWait = 5 * time.Second
 
 // meshFlushWait bounds how long shutdown waits for the mesh manager.
 const meshFlushWait = 4 * time.Second

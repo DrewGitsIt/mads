@@ -127,6 +127,10 @@ type Catalog struct {
 	// entry for everyone. A request context bounds only how long that
 	// request is willing to WAIT.
 	base context.Context
+	// running counts discoveries in flight; stopping, set by Wait, refuses
+	// new ones.
+	running  sync.WaitGroup
+	stopping bool
 }
 
 func New(reg *provider.Registry, opts Options) *Catalog {
@@ -274,6 +278,22 @@ func (c *Catalog) Refresh(ctx context.Context, name string) Entry {
 	return c.Lookup(name)
 }
 
+// Wait waits, bounded by ctx, for every discovery in flight to return, and
+// refuses new ones. A shutdown that cancels Start's context calls it before
+// the process exits: a discovery spawns the harness, and one cut off
+// mid-spawn left that child running (ppid 1) with its home still open.
+func (c *Catalog) Wait(ctx context.Context) {
+	c.mu.Lock()
+	c.stopping = true
+	c.mu.Unlock()
+	idle := make(chan struct{})
+	go func() { c.running.Wait(); close(idle) }()
+	select {
+	case <-idle:
+	case <-ctx.Done():
+	}
+}
+
 // startRefresh joins the in-flight discovery for name, or begins one.
 func (c *Catalog) startRefresh(name string) <-chan struct{} {
 	c.mu.Lock()
@@ -309,6 +329,14 @@ func (c *Catalog) refresh(ctx context.Context, name string) Entry {
 	if !ok {
 		return Entry{State: StatePending}
 	}
+	c.mu.Lock()
+	if c.stopping {
+		c.mu.Unlock()
+		return c.Lookup(name)
+	}
+	c.running.Add(1)
+	c.mu.Unlock()
+	defer c.running.Done()
 	callCtx, cancel := context.WithTimeout(ctx, c.opts.CallTimeout)
 	defer cancel()
 	models, err := md.Models(callCtx)

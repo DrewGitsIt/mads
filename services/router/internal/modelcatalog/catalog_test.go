@@ -322,6 +322,31 @@ func TestRequestCancellationDoesNotPoisonEntry(t *testing.T) {
 	waitFor(t, func() bool { return c.Lookup("p").State == StateReady })
 }
 
+// A shutdown waits for the discovery in flight, which owns a child process
+// it must stop, and no new one starts after.
+func TestWaitReturnsOnlyAfterDiscoveryUnwinds(t *testing.T) {
+	var finished atomic.Bool
+	p := &fakeProvider{name: "p", discovery: provider.Native, fn: func(ctx context.Context, _ int) ([]provider.Model, error) {
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond) // closing the probe's child
+		finished.Store(true)
+		return nil, ctx.Err()
+	}}
+	c, _ := newTestCatalog(t, p, Options{})
+	ctx, cancel := context.WithCancel(context.Background())
+	c.Start(ctx)
+	waitFor(t, func() bool { return p.calls.Load() == 1 })
+	cancel()
+	c.Wait(context.Background())
+	if !finished.Load() {
+		t.Fatal("Wait returned while the discovery was still unwinding")
+	}
+	c.Refresh(context.Background(), "p")
+	if n := p.calls.Load(); n != 1 {
+		t.Fatalf("%d discoveries, want none started after Wait", n)
+	}
+}
+
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
