@@ -299,7 +299,12 @@ func (f *Fake) Start(_ context.Context, opts provider.StartOptions) (provider.Se
 			f.histories[ref] = []provider.Message{}
 		}
 	} else if _, known := f.histories[ref]; !known {
+		// A ref another process ran (a restarted or woken session child):
+		// on disk under WithTranscriptDir, as claude-code resumes from its
+		// transcript file.
 		if h, ok := perfHistory(ref); ok {
+			f.histories[ref] = h
+		} else if h, err := f.durableHistory(ref); err == nil {
 			f.histories[ref] = h
 		} else {
 			f.mu.Unlock()
@@ -809,6 +814,15 @@ func readTranscriptFile(dir, ref string) ([]provider.Message, error) {
 		return nil, fmt.Errorf("transcript %s: %w", ref, err)
 	}
 	return msgs, nil
+}
+
+// durableHistory is ref's history from transcriptDir; an error when there
+// is no dir or no file. Callers hold f.mu.
+func (f *Fake) durableHistory(ref string) ([]provider.Message, error) {
+	if f.transcriptDir == "" {
+		return nil, fmt.Errorf("unknown session ref %q", ref)
+	}
+	return readTranscriptFile(f.transcriptDir, ref)
 }
 
 func (f *Fake) history(ref string) []provider.Message {

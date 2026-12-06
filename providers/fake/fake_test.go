@@ -539,6 +539,43 @@ func TestResumeUnknownRef(t *testing.T) {
 	}
 }
 
+// A session ref another process ran resumes from WithTranscriptDir, as a
+// restarted or woken session child resumes a claude-code session from its
+// transcript file; without the dir it stays unknown.
+func TestStartResumeAcrossInstances(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	a := fake.New(fake.WithTranscriptDir(dir))
+	first, err := a.Start(ctx, provider.StartOptions{Mode: provider.ModeACP})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Send(ctx, "echo mk-disk"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ended := collect(t, first); !ended {
+		t.Fatal("no turn end")
+	}
+	ref := first.Ref()
+	_ = first.Close()
+
+	if _, err := fake.New().Start(ctx, provider.StartOptions{Mode: provider.ModeACP, Resume: ref}); err == nil {
+		t.Fatal("resumed another process's ref with no transcript dir")
+	}
+	b := fake.New(fake.WithTranscriptDir(dir))
+	second, err := b.Start(ctx, provider.StartOptions{Mode: provider.ModeACP, Resume: ref})
+	if err != nil {
+		t.Fatalf("resume from transcript dir: %v", err)
+	}
+	if second.Ref() != ref {
+		t.Fatalf("resumed ref = %q, want %q", second.Ref(), ref)
+	}
+	got, err := b.Transcript(ctx, ref)
+	if err != nil || len(got) == 0 || got[0].Text != "echo mk-disk" {
+		t.Fatalf("history after resume = %+v, %v", got, err)
+	}
+}
+
 // TestDoubleAttachRejected is the regression guard for the hard-sequencing
 // requirement a transport switch depends on: a real harness (e.g.
 // claude-code) refuses a second attachment to a still-live session, so the

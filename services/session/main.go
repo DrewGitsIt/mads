@@ -140,15 +140,20 @@ func buildProviderRegistry(madsHome string, mode agentenv.Mode, passthrough, cre
 	})); err != nil {
 		return nil, fmt.Errorf("register codex provider: %w", err)
 	}
-	// The Router's own fake serves background output from the same dir.
-	bgOpt := fake.WithBackgroundDir(filepath.Join(madsHome, "fake-background"))
-	fakeProv := fake.New(bgOpt)
+	// The Router's own fake serves background output and transcripts from
+	// the same dirs; the transcripts are also what a restarted or woken
+	// child resumes from.
+	fakeOpts := []fake.Option{
+		fake.WithBackgroundDir(filepath.Join(madsHome, "fake-background")),
+		fake.WithTranscriptDir(filepath.Join(madsHome, "fake-transcripts")),
+	}
+	fakeProv := fake.New(fakeOpts...)
 	if fakeScenario != "" {
 		sc, err := fake.LoadScenario(fakeScenario)
 		if err != nil {
 			return nil, fmt.Errorf("fake scenario: %w", err)
 		}
-		if fakeProv, err = fake.NewWithScenario(sc, bgOpt); err != nil {
+		if fakeProv, err = fake.NewWithScenario(sc, fakeOpts...); err != nil {
 			return nil, fmt.Errorf("fake scenario: %w", err)
 		}
 	}
