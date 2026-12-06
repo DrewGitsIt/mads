@@ -1,0 +1,97 @@
+
+ RUN  v3.2.7 /ROOT/ui
+      Running tests with seed "1796522278362"
+
+
+ FAIL excerpt below: trimmed from a full run (seed above)
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 15 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/App.test.tsx > App command palette (W6.11) > Ctrl+` toggles the Shell dock while a session workspace is open
+AssertionError: expected <div …(1)></div> to be null
+
+[32m- Expected:[39m 
+null
+
+[31m+ Received:[39m 
+<div
+  class="_ptyUnavailable_9d54a6"
+>
+  Shell requires the Electron shell.
+</div>
+
+ ❯ src/App.test.tsx:341:69
+    339|     );
+    340| 
+    341|     expect(screen.queryByText(/Shell requires the Electron shell/)).to…
+       |                                                                     ^
+    342| 
+    343|     fireEvent.keyDown(document, { key: "`", ctrlKey: true });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/26]⎯
+
+ FAIL  src/conversation/ConversationTab.worktree.test.tsx > ConversationTab — Commit and Land > in terminal view, Ask the agent opens the compose sheet on the prompt and pastes only when asked
+TestingLibraryElementError: Unable to find an element by: [data-testid="fake-monaco-editor"]
+
+Ignored nodes: comments, script, style
+[36m<div[39m
+  [33mclass[39m=[32m"_sheet_6884d7"[39m
+  [33mdata-testid[39m=[32m"dock-sheet"[39m
+[36m>[39m
+  [36m<div>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"_expanded_e2e13b"[39m
+      [33mdata-testid[39m=[32m"expanded-composer"[39m
+    [36m>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"_editorWrap_e2e13b"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"_editorLoading_e2e13b"[39m
+        [36m>[39m
+          [0mLoading editor…[0m
+        [36m</div>[39m
+
+ FAIL  src/files/useChangeSet.test.ts > useChangeSet's shared store > marks the set updating on its triggers without reading, and refetches once the Router says it changed
+AssertionError: expected 1 to be 2 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 2[39m
+[31m+ 1[39m
+
+ ❯ src/files/useChangeSet.test.ts:76:37
+     74|     act(() => FakeRouterClient.emitGitStateUpdated(SID, ["changeset"])…
+     75|     await settle();
+     76|     expect(c.changeSetCalls.length).toBe(before + 1);
+       |                                     ^
+     77|     expect(getGitUpdating(SID)).toBe("repos counts");
+     78|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/26]⎯
+
+ FAIL  src/files/useChangeSet.test.ts > useChangeSet's shared store > doesn't refetch for an unchanged recompute's announcement, but clears its mark
+AssertionError: expected 'changeset counts' to be '' // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[31m+ changeset counts[39m
+
+ ❯ src/files/useChangeSet.test.ts:91:33
+     89|     await settle(CHANGESET_REFRESH_DEBOUNCE_MS + 50);
+     90|     expect(c.changeSetCalls.length).toBe(before);
+     91|     expect(getGitUpdating(SID)).toBe("");
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/26]⎯
+
+ FAIL  src/files/DiffViewer/DiffViewer.test.tsx > DiffViewer > renders a seeded diff's original/modified/language into the editor, inline by default
+ FAIL  src/files/DiffViewer/DiffViewer.test.tsx > DiffViewer > shows an added file as plain code, without the view toggle
+ FAIL  src/files/DiffViewer/DiffViewer.test.tsx > DiffViewer > calls onOpenInEditor with the current path
+ FAIL  src/files/DiffViewer/DiffViewer.test.tsx > DiffViewer > says Not on disk when the file is gone, for that path only
+ FAIL  src/files/DiffViewer/DiffViewer.test.tsx > DiffViewer > fills the pane instead of a fixed height, with automaticLayout for resizes
+ FAIL  src/files/DiffViewer/DiffViewer.test.tsx > DiffViewer > labels the toolbar with the display path, keeping the full path in title
+ FAIL  src/files/DiffViewer/DiffViewer.test.tsx > DiffViewer > falls back to the raw path in the toolbar when no pathLabel is given
+ FAIL  src/files/DiffViewer/DiffViewer.test.tsx > DiffViewer > shows no path label when nothing is selected
+ FAIL  src/files/DiffViewer/DiffViewer.test.tsx > DiffViewer > shows the commit label when commitHash is passed
+ FAIL  src/files/DiffViewer/DiffViewer.test.tsx > DiffViewer > omits the commit label when commitHash is absent

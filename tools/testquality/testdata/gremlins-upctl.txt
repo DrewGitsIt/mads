@@ -1,0 +1,44 @@
+Starting...
+Gathering coverage... done in 846.113115ms
+      KILLED ARITHMETIC_BASE at upctl.go:180:29
+      KILLED ARITHMETIC_BASE at upctl.go:182:34
+      KILLED CONDITIONALS_NEGATION at upctl.go:177:24
+      KILLED CONDITIONALS_NEGATION at upctl.go:156:11
+       LIVED CONDITIONALS_BOUNDARY at upctl.go:184:16
+        	if a.Version != "" {
+        		env = append(env, EnvAppVersion+"="+a.Version)
+        	}
+       -	if a.ShellAPI > 0 {
+       +	if a.ShellAPI >= 0 {
+        		env = append(env, EnvAppShellAPI+"="+strconv.Itoa(a.ShellAPI))
+        	}
+        	if a.Path != "" {
+       LIVED CONDITIONALS_NEGATION at upctl.go:69:68
+        }
+        
+        // Idle reports whether nothing is working.
+       -func (b Busy) Idle() bool { return b.Turns == 0 && b.PipelineTasks == 0 }
+       +func (b Busy) Idle() bool	{ return b.Turns == 0 && b.PipelineTasks != 0 }
+        
+        // SwitchState is the latest switch `mads up` worked on.
+        type SwitchState struct {
+       LIVED CONDITIONALS_BOUNDARY at upctl.go:168:69
+        		return nil
+        	}
+        	a := &AppInfo{Kind: kind, Version: getenv(EnvAppVersion), Path: getenv(EnvAppPath), Installer: getenv(EnvAppInstaller)}
+       -	if n, err := strconv.Atoi(getenv(EnvAppShellAPI)); err == nil && n > 0 {
+       +	if n, err := strconv.Atoi(getenv(EnvAppShellAPI)); err == nil && n >= 0 {
+        		a.ShellAPI = n
+        	}
+        	return a
+       LIVED CONDITIONALS_BOUNDARY at upctl.go:211:23
+        // State left behind by a crash (or by `mads up` not running at all) means
+        // nothing will act on a Request.
+        func (s *State) Alive() bool {
+       -	if s == nil || s.PID <= 0 {
+       +	if s == nil || s.PID < 0 {
+        		return false
+        	}
+        	err := syscall.Kill(s.PID, 0)
+
+Mutation testing completed in 2 seconds 300 milliseconds

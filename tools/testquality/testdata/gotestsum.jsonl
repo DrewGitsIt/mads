@@ -1,0 +1,9 @@
+{"Action":"pass","Package":"github.com/drewkidwell/mads/pkg/upctl","Test":"TestRequestRoundTrip","Elapsed":0}
+{"Action":"pass","Package":"github.com/drewkidwell/mads/pkg/upctl","Elapsed":0.005}
+{"Action":"pass","Package":"github.com/drewkidwell/mads/pkg/update","Test":"TestStageRejectsUnsafeTarballs","Elapsed":1.63}
+{"Action":"pass","Package":"github.com/drewkidwell/mads/pkg/update","Test":"TestStageVersionMismatch","Elapsed":0.85}
+{"Action":"pass","Package":"github.com/drewkidwell/mads/services/update/internal/api","Test":"TestAutoDownloadStagesTheAppWhenTheShellAppearsLater","Elapsed":10.24}
+{"Action":"pass","Package":"github.com/drewkidwell/mads/pkg/foo","Test":"TestParent/sub1","Elapsed":0.2}
+{"Action":"pass","Package":"github.com/drewkidwell/mads/pkg/foo","Test":"TestParent/sub2","Elapsed":0.3}
+{"Action":"pass","Package":"github.com/drewkidwell/mads/pkg/foo","Test":"TestParent","Elapsed":0.5}
+{"Action":"fail","Package":"github.com/drewkidwell/mads/pkg/foo","Test":"TestLive","Elapsed":0.01}

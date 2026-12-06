@@ -1,0 +1,1 @@
+[{"Name":"foo","Path":"example.test/m/pkg/foo","Funcs":[{"Name":"Dead","Position":{"File":"pkg/foo/foo.go","Line":12,"Col":6},"Generated":false,"Marker":false}]}]

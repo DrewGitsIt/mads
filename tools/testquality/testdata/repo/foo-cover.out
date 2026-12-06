@@ -1,0 +1,8 @@
+mode: set
+example.test/m/pkg/foo/foo.go:4.22,5.12 1 1
+example.test/m/pkg/foo/foo.go:5.12,7.3 1 0
+example.test/m/pkg/foo/foo.go:8.2,8.10 1 1
+example.test/m/pkg/foo/foo.go:12.22,13.11 1 0
+example.test/m/pkg/foo/foo.go:13.11,15.3 1 0
+example.test/m/pkg/foo/foo.go:16.2,16.10 1 0
+example.test/m/pkg/foo/foo.go:20.27,22.2 1 0
