@@ -28,6 +28,7 @@ import (
 
 var (
 	fixOnce sync.Once
+	fixMu   sync.Mutex
 	fixDir  string
 	fixErr  error
 )
@@ -48,13 +49,17 @@ func stampedBinary(t *testing.T, version string) []byte {
 		t.Fatal(fixErr)
 	}
 	out := filepath.Join(fixDir, "bin-"+strings.ReplaceAll(version, "/", "_"))
-	if _, err := os.Stat(out); err != nil {
+	fixMu.Lock() // tests run in parallel: build each version once
+	_, err := os.Stat(out)
+	if err != nil {
 		cmd := exec.Command("go", "build", "-o", out, "-ldflags", "-X github.com/drewkidwell/mads/pkg/buildinfo.version="+version)
 		cmd.Dir = fixDir
 		if b, err := cmd.CombinedOutput(); err != nil {
+			fixMu.Unlock()
 			t.Fatalf("go build fixture: %v\n%s", err, b)
 		}
 	}
+	fixMu.Unlock()
 	b, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatal(err)
@@ -234,6 +239,7 @@ func assertClean(t *testing.T, s *installdir.Store) {
 }
 
 func TestStageHappyPath(t *testing.T) {
+	t.Parallel()
 	const v = "v1.2.3"
 	r := serve(t, v, makeTarball(t, releaseEntries(t, v, v)), nil, nil)
 	s := newStore(t)
@@ -284,6 +290,7 @@ func TestStageHappyPath(t *testing.T) {
 }
 
 func TestStageAlreadyStaged(t *testing.T) {
+	t.Parallel()
 	const v = "v1.2.3"
 	r := serve(t, v, makeTarball(t, releaseEntries(t, v, v)), nil, nil)
 	s := newStore(t)
@@ -301,6 +308,7 @@ func TestStageAlreadyStaged(t *testing.T) {
 }
 
 func TestStageDirtyRefused(t *testing.T) {
+	t.Parallel()
 	const v = "v1.2.3-dirty"
 	r := serve(t, v, makeTarball(t, releaseEntries(t, v, v)), nil, nil)
 	s := newStore(t)
@@ -314,6 +322,7 @@ func TestStageDirtyRefused(t *testing.T) {
 }
 
 func TestFetchManifestTampered(t *testing.T) {
+	t.Parallel()
 	r := serve(t, "v1.2.3", []byte("x"), nil, nil)
 	_, _, err := FetchManifest(context.Background(), r.srv.Client(), r.srv.URL+"/tampered/manifest.json", []ed25519.PublicKey{r.key})
 	if err == nil {
@@ -322,6 +331,7 @@ func TestFetchManifestTampered(t *testing.T) {
 }
 
 func TestFetchManifestSizeCaps(t *testing.T) {
+	t.Parallel()
 	r := serve(t, "v1.2.3", []byte("x"), nil, nil)
 	big := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		n := maxManifestBytes + 1
@@ -337,6 +347,7 @@ func TestFetchManifestSizeCaps(t *testing.T) {
 }
 
 func TestStageWrongHash(t *testing.T) {
+	t.Parallel()
 	const v = "v1.2.3"
 	r := serve(t, v, makeTarball(t, releaseEntries(t, v, v)), func(a *Artifact) { a.SHA256 = strings.Repeat("0", 64) }, nil)
 	s := newStore(t)
@@ -347,10 +358,12 @@ func TestStageWrongHash(t *testing.T) {
 }
 
 func TestStageSizeMismatch(t *testing.T) {
+	t.Parallel()
 	const v = "v1.2.3"
 	tb := makeTarball(t, releaseEntries(t, v, v))
 	for name, delta := range map[string]int64{"larger than declared": -1, "truncated": 1} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			// Declared size is off by one from what the server sends. The
 			// handler hides Content-Length so the body-length check, not the
 			// early header check, is what fires for "larger".
@@ -370,6 +383,7 @@ func TestStageSizeMismatch(t *testing.T) {
 }
 
 func TestStageServerStopsEarly(t *testing.T) {
+	t.Parallel()
 	const v = "v1.2.3"
 	tb := makeTarball(t, releaseEntries(t, v, v))
 	r := serve(t, v, tb, nil, func(http.Handler) http.Handler {
@@ -386,6 +400,7 @@ func TestStageServerStopsEarly(t *testing.T) {
 }
 
 func TestStageRejectsUnsafeTarballs(t *testing.T) {
+	t.Parallel()
 	const v = "v1.2.3"
 	extra := map[string]tarEntry{
 		"dotdot":    file("../x", 0o644, []byte("x")),
@@ -399,6 +414,7 @@ func TestStageRejectsUnsafeTarballs(t *testing.T) {
 	}
 	for name, e := range extra {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			r := serve(t, v, makeTarball(t, append(releaseEntries(t, v, v), e)), nil, nil)
 			s := newStore(t)
 			if _, err := stageAll(t, r, s); err == nil {
@@ -413,6 +429,7 @@ func TestStageRejectsUnsafeTarballs(t *testing.T) {
 }
 
 func TestStageVersionMismatch(t *testing.T) {
+	t.Parallel()
 	const v = "v1.2.3"
 	for name, es := range map[string][]tarEntry{
 		"VERSION.json differs": releaseEntries(t, v, "v9.9.9"),
@@ -429,6 +446,7 @@ func TestStageVersionMismatch(t *testing.T) {
 		}(),
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			r := serve(t, v, makeTarball(t, es), nil, nil)
 			s := newStore(t)
 			if _, err := stageAll(t, r, s); err == nil {
@@ -440,6 +458,7 @@ func TestStageVersionMismatch(t *testing.T) {
 }
 
 func TestStageStripsSpecialBits(t *testing.T) {
+	t.Parallel()
 	const v = "v1.2.3"
 	dir := t.TempDir()
 	es := append(releaseEntries(t, v, v), file("ui/suid", 0o4755, []byte("x")))
@@ -461,6 +480,7 @@ func TestStageStripsSpecialBits(t *testing.T) {
 }
 
 func TestStageContextCancel(t *testing.T) {
+	t.Parallel()
 	const v = "v1.2.3"
 	r := serve(t, v, makeTarball(t, releaseEntries(t, v, v)), nil, nil)
 	s := newStore(t)
@@ -477,6 +497,7 @@ func TestStageContextCancel(t *testing.T) {
 }
 
 func TestPickServices(t *testing.T) {
+	t.Parallel()
 	m := &Manifest{Version: "v1", Artifacts: []Artifact{{Kind: KindApp, OS: "linux", Arch: "amd64"}, {Kind: KindServices, OS: "linux", Arch: "amd64", Name: "a"}}}
 	if a, err := PickServices(m, "linux", "amd64"); err != nil || a.Name != "a" {
 		t.Errorf("got %+v, %v", a, err)
@@ -487,6 +508,7 @@ func TestPickServices(t *testing.T) {
 }
 
 func TestSafeName(t *testing.T) {
+	t.Parallel()
 	for _, n := range []string{"", "/a", "../a", "a/../../b", `a\b`, "a/.."} {
 		if _, err := safeName(n); err == nil {
 			t.Errorf("%q accepted", n)
