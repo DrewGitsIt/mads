@@ -171,14 +171,6 @@ func (d *Door) principalFor(tok string) Principal {
 	return Principal{}
 }
 
-// Authenticate returns who r is from.
-func (d *Door) Authenticate(r *http.Request) Principal {
-	if d.insecure {
-		return Principal{Kind: Install}
-	}
-	return d.principalFor(presented(r))
-}
-
 // endAll ends every open request whose credential the rotation killed. A
 // request already admitted on the *new* token — it can arrive while the
 // rotation hooks are still running — is left alone (round 2).
