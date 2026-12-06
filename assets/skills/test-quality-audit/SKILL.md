@@ -311,9 +311,12 @@ It writes:
 - `files.tsv`: per-file rollup, most signal first. **Start triage here.**
   `unused_export`/`unused_type` have their own column and are not scored;
   `ui/e2e/**` is left out of coverage findings and Go test-helper packages
-  (dir name ending `test`, or no `_test.go` of their own) are marked
-  `helper` and sorted last. Change with `--cov-exclude`, `--helper-suffix`,
-  `--helper-no-tests=false`.
+  (dir name ending `test`) are marked `helper` and sorted last. Change with
+  `--cov-exclude`, `--helper-suffix`. `--helper-no-tests` also marks packages
+  with no `_test.go` of their own; it's off by default because it hides real
+  untested packages (commands, tools).
+- Stryker findings have no enclosing function, so each UI file is one
+  "(file level)" row in 1a.
 - `crossref.md`: the joins:
   - a surviving mutant on an uncovered line means a test is missing;
   - on a covered line, the test doesn't check the right thing;

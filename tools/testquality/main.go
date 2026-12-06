@@ -72,7 +72,7 @@ func newFlagSet(c *config) *flag.FlagSet {
 	fs.Var(&c.VitestJSON, "vitest-json", "vitest --reporter=json output, optionally gzipped (repeatable); per-test durations")
 	fs.Var(&c.CovExclude, "cov-exclude", "repo-relative glob (** crosses dirs) excluded from low_coverage findings (repeatable; replaces the default <ui-dir>/e2e/**; pass '' to exclude nothing)")
 	fs.Var(&c.HelperSuffix, "helper-suffix", "Go package dir-name suffix marking a test-helper package (repeatable; replaces the default \"test\")")
-	fs.BoolVar(&c.HelperNoTests, "helper-no-tests", true, "also treat a Go package dir with no _test.go of its own as a test-helper package")
+	fs.BoolVar(&c.HelperNoTests, "helper-no-tests", false, "also treat a Go package dir with no _test.go of its own as a test-helper package (off: it hides real untested packages such as commands)")
 	fs.StringVar(&c.RawBase, "raw-base", "", "directory raw pointers are written relative to (default: the manifest's directory when --manifest is used, else paths as given)")
 	fs.IntVar(&c.SlowN, "slow-n", 15, "how many slowest tests crossref.md lists")
 	fs.Float64Var(&c.SlowSec, "slow-sec", 1.0, "seconds at or over which a leaf test becomes a slow_test finding")
