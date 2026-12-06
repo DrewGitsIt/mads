@@ -258,16 +258,26 @@ func startUp(t *testing.T, home string, env []string, args ...string) *upProc {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	exited := make(chan struct{})
 	go func() {
 		sc := bufio.NewScanner(out)
 		for sc.Scan() {
 			p.ready <- sc.Text()
 		}
 		p.done <- cmd.Wait()
+		close(exited)
 	}()
+	// Closing stdin makes mads up stop its services and exit. Killing it
+	// straight away orphaned data/router/mesh, which kept writing into home
+	// while t.TempDir removed it ("directory not empty") and outlived the test.
 	t.Cleanup(func() {
 		_ = p.stdin.Close()
-		_ = cmd.Process.Kill()
+		select {
+		case <-exited:
+		case <-time.After(30 * time.Second):
+			_ = cmd.Process.Kill()
+			<-exited
+		}
 	})
 	return p
 }
