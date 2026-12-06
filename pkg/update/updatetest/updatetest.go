@@ -163,39 +163,77 @@ func tarball(t testing.TB, version string) []byte {
 	return b
 }
 
+// buildTarball is the tree as tar.gz bytes, gzipped in members: headers and
+// small files share one, and each program's identical ~2 MB binary is
+// compressed once and its member repeated. gzip allows concatenated members
+// and the unpacker reads them as one stream.
 func buildTarball(t testing.TB, version string) []byte {
 	t.Helper()
 	bin := stampedBinary(t, version)
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
-	dir := func(name string) {
-		if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeDir, Mode: 0o755}); err != nil {
+	var out []byte
+	var pending bytes.Buffer // tar bytes not yet compressed
+	member := func(b []byte) []byte {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		if _, err := gz.Write(b); err != nil {
 			t.Fatal(err)
+		}
+		if err := gz.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	flush := func() {
+		if pending.Len() > 0 {
+			out = append(out, member(pending.Bytes())...)
+			pending.Reset()
 		}
 	}
-	file := func(name string, mode int64, b []byte) {
-		if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: mode, Size: int64(len(b))}); err != nil {
+	// entry is h's tar header bytes and, apart, its data blocks.
+	entry := func(h tar.Header, body []byte) (head, data []byte) {
+		var raw bytes.Buffer
+		tw := tar.NewWriter(&raw)
+		if err := tw.WriteHeader(&h); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := tw.Write(b); err != nil {
+		head = append([]byte{}, raw.Bytes()...)
+		if _, err := tw.Write(body); err != nil {
 			t.Fatal(err)
 		}
+		if err := tw.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		return head, raw.Bytes()[len(head):]
 	}
-	dir("bin/")
+	add := func(h tar.Header, body []byte) {
+		head, data := entry(h, body)
+		pending.Write(head)
+		pending.Write(data)
+	}
+	add(tar.Header{Name: "bin/", Typeflag: tar.TypeDir, Mode: 0o755}, nil)
+	var binData []byte // the binary's data blocks, compressed
 	for _, p := range installdir.Programs {
-		file("bin/"+p, 0o755, bin)
+		h := tar.Header{Name: "bin/" + p, Typeflag: tar.TypeReg, Mode: 0o755, Size: int64(len(bin))}
+		head, data := entry(h, bin)
+		if binData == nil {
+			binData = member(data)
+		}
+		pending.Write(head)
+		flush()
+		out = append(out, binData...)
 	}
-	dir("ui/")
-	file("ui/index.html", 0o644, []byte("<html>"))
-	file("VERSION.json", 0o644, []byte(`{"version":"`+version+`"}`))
-	if err := tw.Close(); err != nil {
+	add(tar.Header{Name: "ui/", Typeflag: tar.TypeDir, Mode: 0o755}, nil)
+	body := []byte("<html>")
+	add(tar.Header{Name: "ui/index.html", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))}, body)
+	body = []byte(`{"version":"` + version + `"}`)
+	add(tar.Header{Name: "VERSION.json", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))}, body)
+	var end bytes.Buffer
+	if err := tar.NewWriter(&end).Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := gz.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
+	pending.Write(end.Bytes())
+	flush()
+	return out
 }
 
 // stampedBinary builds a tiny Go program stamped with version, so the
