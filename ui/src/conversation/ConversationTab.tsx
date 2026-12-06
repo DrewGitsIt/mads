@@ -45,6 +45,7 @@ import { useAgentIndex } from "../router/useAgentIndex";
 import { useCompactionSupport } from "../router/compaction";
 import { CompactionStatus } from "./CompactionStatus";
 import { ChatRenderer } from "./ChatRenderer/ChatRenderer";
+import { latestAuthFailure } from "./ChatRenderer/failedSends";
 import { WorkingIndicator } from "./ChatRenderer/WorkingIndicator";
 import { ApprovalJump } from "./ApprovalJump/ApprovalJump";
 import type { PermissionReveal } from "./ApprovalJump/permissionReveal";
@@ -100,7 +101,7 @@ import { useCommitSettings } from "./Worktree/useCommitSettings";
 import { landRepos, pushFacts, uncommittedRepos, type LandRepo } from "./Worktree/workState";
 import { useWorktreeCards } from "./Worktree/useWorktreeCards";
 import { SHELL_TOGGLE_EVENT } from "./shellToggleSignal";
-import { STREAM_REATTACH_EVENT, type StreamReattachDetail } from "./streamReattachSignal";
+import { requestStreamReattach, STREAM_REATTACH_EVENT, type StreamReattachDetail } from "./streamReattachSignal";
 import { useStickToBottom } from "./useStickToBottom";
 import { useRunway } from "./useRunway";
 import { useDoubleEnter } from "./useDoubleEnter";
@@ -124,6 +125,7 @@ interface ChatHandlers {
   openTask: (toolUseId: string, tool: ToolUse) => void;
   retry: (text: string) => void;
   signIn: () => void;
+  afterSignIn: (provider: string) => void;
   openDelegate: (harnessId: string) => void;
 }
 
@@ -286,7 +288,7 @@ export function ConversationTab({
   const signInDone = useCallback(() => {
     setSigningIn(undefined);
     refetchAuth();
-    setCommandToast({ tone: "ok", message: `Signed in to ${signingInProvider}` });
+    chatHandlers.current?.afterSignIn(signingInProvider);
   }, [refetchAuth, signingInProvider]);
   // Closing reads the login again: the host may have said it's signed in.
   const closeSignIn = useCallback(() => {
@@ -1720,6 +1722,32 @@ export function ConversationTab({
       noteSendError(err instanceof Error ? err.message : String(err));
     }
   };
+  // Signed in from this session (docs/AUTH-SIGNIN-DESIGN.md): the agent's
+  // running harness still holds the expired login (claude-code caches its
+  // keychain read for 30 s), so restart it, as Restart agent does, and
+  // resend the latest send if, and only if, it failed for auth. No restart
+  // mid-turn (it would kill the turn) or while asleep (a send wakes it with
+  // a fresh harness anyway). A restart that fails resends nothing: Retry
+  // stays, with the reason.
+  const restartAfterSignIn = async (provider: string) => {
+    const restart = session?.activity === "active" && !turnLive;
+    const resend = turnLive ? undefined : latestAuthFailure(conv.rows, sendFailure);
+    if (restart) {
+      try {
+        await routerClient.bounce(sessionId);
+      } catch (err) {
+        const why = err instanceof Error ? err.message : String(err);
+        setCommandToast({
+          tone: "bad",
+          message: `Signed in to ${provider}, but restarting the agent failed (${why}). Retry may fail for another 30 seconds.`,
+        });
+        return;
+      }
+      requestStreamReattach(sessionId);
+    }
+    setCommandToast({ tone: "ok", message: `Signed in to ${provider}` });
+    if (resend !== undefined) await retrySend(resend);
+  };
   renderHandlers = {
     openTool,
     openDelegate: (harnessId) => onOpenDelegate?.(harnessId),
@@ -1733,6 +1761,7 @@ export function ConversationTab({
     signIn: () => {
       if (auth?.sign_in || auth?.login) setSigningIn(auth);
     },
+    afterSignIn: (provider) => void restartAfterSignIn(provider),
   };
   // "Send updates only": wakes a sleeping session within the request, as a
   // send does (the same "Waking the agent…" line, the same wake errors); the
@@ -2207,7 +2236,7 @@ export function ConversationTab({
                 signedIn={auth?.account === signingIn.account && !auth.signed_out}
                 onSignedIn={() => {
                   setSigningIn(undefined);
-                  setCommandToast({ tone: "ok", message: `Signed in to ${providerLabel(signingIn.provider)}` });
+                  chatHandlers.current?.afterSignIn(providerLabel(signingIn.provider));
                 }}
                 onClose={() => setSigningIn(undefined)}
               />

@@ -1,5 +1,6 @@
 import type { TranscriptMessage } from "../../router/types";
 import type { KeyedRow } from "../keyed/conversation";
+import { joinRows } from "../keyed/joinRule";
 
 /** One earlier send of the same text that failed. */
 export interface FailedAttempt {
@@ -94,6 +95,22 @@ export function collapseFailedSends(
     out.push(seg.user, ...kept);
   });
   return { rows: out, delivery };
+}
+
+/**
+ * The text of the conversation's latest send when that send failed because
+ * its login was signed out (its error row's `error_kind` is "auth"); else
+ * undefined. It is the one message mads resends by itself after a sign-in
+ * (docs/AUTH-SIGNIN-DESIGN.md): the latest send, and only for auth. An
+ * earlier failure, or a latest send that failed any other way, waits for
+ * Retry. `rows` and `reason` are what ChatRenderer is handed.
+ */
+export function latestAuthFailure(rows: KeyedRow[], reason?: string): string | undefined {
+  const { rows: shown, delivery } = collapseFailedSends(joinRows(rows), reason);
+  const latest = [...shown].reverse().find(isOwnSend);
+  if (!latest) return undefined;
+  const d = delivery.get(latest.key);
+  return d?.error && d.errorKind === "auth" ? (latest.text ?? "") : undefined;
 }
 
 /** The exchange's failure when every reply is a harness error; else undefined. */

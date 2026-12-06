@@ -50,8 +50,8 @@ export function RemoteSignInDialog({ auth, provider, host, signedIn, onSignedIn,
           Sign in to {provider} on {host}
         </h2>
         <p className={styles.description}>
-          This session runs on {host}. Its {provider} login is on that device, so sign in there, then press Retry
-          here.
+          This session runs on {host}. Its {provider} login is on that device, so sign in there. Once you have, your
+          message is sent again.
         </p>
         <p className={styles.description}>Command to run on {host}:</p>
         <CopyCommand command={commandLine(auth.login.argv, auth.login.env)} />

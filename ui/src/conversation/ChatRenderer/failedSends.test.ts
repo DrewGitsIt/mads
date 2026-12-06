@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TranscriptMessage } from "../../router/types";
 import type { KeyedRow } from "../keyed/conversation";
-import { collapseFailedSends, UNDELIVERED } from "./failedSends";
+import { collapseFailedSends, latestAuthFailure, UNDELIVERED } from "./failedSends";
 
 let n = 0;
 const user = (text: string, timestamp?: string): KeyedRow => ({ key: `u${n++}`, role: "user", text, timestamp });
@@ -117,5 +117,36 @@ describe("collapseFailedSends", () => {
     const hi = user("hi");
     const { delivery } = collapseFailedSends([hi, fail("ECONNREFUSED")]);
     expect(delivery.get(hi.key)?.errorKind).toBeUndefined();
+  });
+});
+
+describe("latestAuthFailure", () => {
+  const authFail = (text: string): KeyedRow => ({ ...fail(text), error_kind: "auth" });
+
+  it("is the latest send's text when it failed for auth", () => {
+    expect(latestAuthFailure([user("earlier"), reply("ok"), user("port it"), authFail("Login expired")])).toBe("port it");
+  });
+
+  it("follows a failed send's retries to the latest one", () => {
+    expect(latestAuthFailure([user("port it"), authFail("Login expired"), user("port it"), authFail("Login expired")])).toBe(
+      "port it",
+    );
+  });
+
+  it("is nothing when the latest send failed another way", () => {
+    expect(latestAuthFailure([user("port it"), fail("ECONNREFUSED")])).toBeUndefined();
+  });
+
+  it("is nothing when an earlier send failed for auth and the latest didn't", () => {
+    expect(latestAuthFailure([user("first"), authFail("Login expired"), user("second"), reply("done")])).toBeUndefined();
+    expect(latestAuthFailure([user("first"), authFail("Login expired"), user("second")])).toBeUndefined();
+  });
+
+  it("is nothing for a send the stream reported unsaved", () => {
+    expect(latestAuthFailure([{ ...user("port it"), failed: true }], "502 Bad Gateway")).toBeUndefined();
+  });
+
+  it("is nothing when the latest send was answered", () => {
+    expect(latestAuthFailure([user("port it"), authFail("Login expired"), user("again"), reply("done")])).toBeUndefined();
   });
 });

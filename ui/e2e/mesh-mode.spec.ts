@@ -769,12 +769,22 @@ test.describe("mesh mode", () => {
     const urls = await opened(page);
     expect(urls).toHaveLength(1);
     const { port, state } = loopbackOf(urls[0]);
+    // Signed in, the agent restarts and then the failed send goes again
+    // (docs/AUTH-SIGNIN-DESIGN.md, "Restart and resend after signing in").
+    const bounced = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith(`/sessions/${id}/bounce`));
+    const resent = page.waitForRequest(
+      (r) => r.method() === "POST" && r.url().endsWith(`/sessions/${id}/messages`) && r.postDataJSON()?.text === "authfail",
+    );
     // The browser's redirect, straight to the CLI on this machine.
     const res = await fetch(`http://127.0.0.1:${port}/callback?code=good&state=${state}`, { redirect: "manual" });
     expect(res.status).toBe(302);
     await expect(page.getByText("Signed in to fake")).toBeVisible({ timeout: 20_000 });
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByText("Not delivered")).toBeVisible();
+    await bounced;
+    await resent;
+    // The fake refuses "authfail" whatever its login, so the resend is
+    // refused again: one message, signed out once more.
+    await expect(page.getByText("Signed out of fake")).toBeVisible({ timeout: 20_000 });
   });
 
   test("sign in to another device's login from here: its CLI runs there, the callback is forwarded", async ({ page }) => {

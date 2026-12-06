@@ -107,7 +107,7 @@ describe("RemoteSignInDialog", () => {
     expect(screen.getByRole("heading", { name: "Sign in to Claude Code on thinkpad" })).toBeTruthy();
     expect(
       screen.getByText(
-        "This session runs on thinkpad. Its Claude Code login is on that device, so sign in there, then press Retry here.",
+        "This session runs on thinkpad. Its Claude Code login is on that device, so sign in there. Once you have, your message is sent again.",
       ),
     ).toBeTruthy();
     expect(screen.getByText("Command to run on thinkpad:")).toBeTruthy();

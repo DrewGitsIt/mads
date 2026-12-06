@@ -17,7 +17,9 @@ It worked, but nothing in mads helped.
   on its latest send (where Retry is): earlier auth failures read "Not delivered". Account
   scope decides when it clears: signing in from any session clears every session on that
   login.
-- **After signing in:** a toast ("Signed in to Claude") and Retry. No automatic resend.
+- **After signing in:** the agent restarts and the failed message goes again on its own
+  (Drew, 2026-12-05, replacing "a toast and Retry, no automatic resend"). See
+  [Restart and resend after signing in](#restart-and-resend-after-signing-in).
 
 ## What the user sees
 
@@ -27,10 +29,10 @@ It worked, but nothing in mads helped.
 2. Sign in opens a dialog with a small terminal running the provider's login command
    (`claude auth login`). The CLI opens the browser itself. A code-paste flow works because
    it is a real pty.
-3. The command exits 0: the dialog closes, the toast shows, and every failed message on
-   that login goes back to "Not delivered" with Retry (Retry still only on a session's
-   latest send, as today). A non-zero exit keeps the dialog open: "Sign-in didn't finish"
-   plus Try again.
+3. The command exits 0: the dialog closes, the agent restarts, the toast shows, and the
+   failed message is sent again. Failed messages in other sessions on that login go back
+   to "Not delivered" with Retry (Retry still only on a session's latest send, as
+   today). A non-zero exit keeps the dialog open: "Sign-in didn't finish" plus Try again.
 4. Without Electron (a browser preview) the dialog shows the command to copy instead.
 
 ## Flow
@@ -148,13 +150,48 @@ its dependency install.
 A session on another device (docs/MESH-MODE-DESIGN.md) runs on its host's login, and
 `POST /accounts/signed-in` is Deny over the mesh. Today its Sign in opens
 `RemoteSignInDialog`: "Sign in to {provider} on {host}", a line saying the login is on
-that device (sign in there, then Retry here), and the host's command to copy. No
+that device (sign in there; the message is sent again once you have), and the host's
+command to copy. No
 terminal runs here and nothing is marked signed in from here. `useSessionAuth` hears
 `account.auth_changed` on the host's peer lane (`subscribeToEvents({ peer })`, reading
 after `peerEventsReady`), so a sign-in done on the host closes the dialog with the usual
 "Signed in to {provider}" toast. For claude-code and codex this dialog is replaced by
 the headless sign-in (docs/SIGNIN-ANYWHERE-DESIGN.md), the same dialog locally and
 remotely; it stays for a provider without one (hermes).
+
+## Restart and resend after signing in
+
+**Why.** A harness that stays running keeps the expired login after a sign-in.
+claude-code 2.1.285 caches its keychain read for 30 s (`if(Date.now()-r.cachedAt<n8n)`,
+`n8n=30000`), so a Retry right after signing in hit the same process and failed again,
+and the account read signed out again. Seen 2026-12-05 ("Android to iOS port"):
+sign-in at 03:00:35, sends failing at +4 s and +11 s, a send working at +24 s, the
+same claude process throughout. A page reload changed nothing. Only time passing did.
+
+**What happens.** When a sign-in started from a session finishes (the login dialog's
+exit 0, the headless flow's `signed_in`, or a remote host's login flipping back),
+`ConversationTab` (`restartAfterSignIn`):
+
+1. Restarts the agent as Restart agent does (`POST /sessions/{id}/bounce`, then a
+   stream reattach), so the harness reads the new login. Not mid-turn (that would
+   kill the turn), and not while the session sleeps (no process; a send wakes a fresh one).
+2. Shows "Signed in to {provider}".
+3. Resends the failed message, as Retry would (same text, folding into it), **only
+   when all of these hold:**
+   - it is the session's **latest** send (the one Sign in was offered on),
+   - that send **failed for auth** (its error row's `error_kind` is `auth`;
+     `latestAuthFailure` in `failedSends.ts`),
+   - it is the session the sign-in was started from,
+   - no turn is running,
+   - the restart, when one was due, succeeded.
+
+**What doesn't resend.** An earlier failed send; a latest send that failed any other way
+(network, credits, a send the stream reported unsaved); failed sends in other sessions on
+the same login (they keep Retry, and their harnesses may still hold the old login for up
+to 30 s); anything after a failed restart. A failed restart says so in a toast ("…
+restarting the agent failed (reason). Retry may fail for another 30 seconds.") and leaves
+Retry. Over the mesh, a restart needs the Control grant (`POST /sessions/{id}/bounce`),
+so a device with only Chat gets that toast.
 
 ## Known edges
 
