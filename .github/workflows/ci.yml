@@ -106,8 +106,19 @@ jobs:
             go-${{ github.job }}-${{ runner.os }}-
       - run: make e2e-smoke
 
+  # Sharded with Playwright's --shard: each matrix job boots its own backend
+  # (globalSetup) and runs a disjoint subset of the spec files, serially as
+  # always. The slowest of 4 shards is ~4 min vs ~7 for the whole suite; more
+  # shards stop paying (every job repeats ~2 min of setup). `total` is a
+  # matrix axis only so the job name and --shard share one number.
   ui-smoke:
+    name: ui-smoke (${{ matrix.shard }}/${{ matrix.total }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+        total: [4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -143,7 +154,15 @@ jobs:
       # The Electron specs open a real window; the runner has no display.
       - name: Install Xvfb
         run: command -v xvfb-run >/dev/null || (sudo apt-get update -q && sudo apt-get install -y -q xvfb)
-      - run: xvfb-run -a make ui-smoke
+      - run: xvfb-run -a make ui-smoke PLAYWRIGHT_ARGS=--shard=${{ matrix.shard }}/${{ matrix.total }}
+      # Traces and screenshots (the config keeps them for failures only).
+      - name: Upload Playwright results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-smoke-results-${{ matrix.shard }}
+          path: ui/test-results/
+          if-no-files-found: ignore
 
   # The UI's own gates: types, eslint and the vitest suite (ui-smoke only
   # drives the built app through Playwright).

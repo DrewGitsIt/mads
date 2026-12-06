@@ -162,6 +162,8 @@ e2e-smoke:
 # giving up the warm-cache fast path on every other run. macOS ships no
 # flock(1), so there the install runs unlocked: the only exposure is two
 # worktrees cold-installing at once, which a warm cache already rules out.
+# PLAYWRIGHT_ARGS passes extra flags to Playwright (CI shards the suite with
+# PLAYWRIGHT_ARGS=--shard=1/4); empty by default, so a bare run is unchanged.
 ui-smoke: export PLAYWRIGHT_BROWSERS_PATH ?= $(HOME)/.cache/ms-playwright
 ui-smoke: ui-deps
 	VITE_ROUTER_URL="" npm --prefix ui run build
@@ -171,7 +173,7 @@ ui-smoke: ui-deps
 	else \
 		npx --prefix ui playwright install chromium; \
 	fi
-	npm --prefix ui run test:e2e
+	npm --prefix ui run test:e2e -- $(PLAYWRIGHT_ARGS)
 
 # Perf harness (tools/perf/README.md): local only, never in CI.
 #   make ui-perf BASE=<ref> CAND=<ref|worktree dir> PROFILE=S|M|L|XL N=5 BROWSER=chromium|electron
