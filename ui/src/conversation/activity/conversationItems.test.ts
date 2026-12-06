@@ -517,6 +517,62 @@ describe("reusing the last render's items", () => {
     expect(reuseAnchored(prev, new Map([["t1", [a]], ["t2", [b]]]))).toBe(prev);
     expect(reuseAnchored(prev, new Map([["t1", [a]]]))).not.toBe(prev);
   });
+
+  // reuseItems keeps last render's item only if it reads the same; each pair
+  // differs in exactly one compared field (or none).
+  describe("what makes two items the same", () => {
+    const m1 = { role: "agent" as const, text: "hi" };
+    const t1 = { id: "t1", name: "Read" };
+    const e1 = { type: "thinking" as const, text: "a" };
+    const e2 = { type: "thinking" as const, text: "a" };
+    type Item = Parameters<typeof reuseItems>[1][number];
+    type Status = "pending" | "in_progress" | "completed";
+    const message = (o: object = {}): Item => ({ key: "k", type: "message", message: m1, ...o });
+    const activity = (o: object = {}): Item => ({ key: "k", type: "activity", entries: [e1], ...o });
+    const plan = (todos: { content: string; status: Status }[], o: object = {}): Item => ({
+      key: "k",
+      type: "plan",
+      todos,
+      ...o,
+    });
+    const task = (o: object = {}): Item => ({ key: "k", type: "task", tool: t1, timestamp: "T1", ...o });
+    const card = (o: object = {}): Item => ({ key: "k", type: "card", id: "c1", ...o });
+    const todo = (content = "x", status: Status = "pending") => ({ content, status });
+
+    const cases: [string, Item, Item, boolean][] = [
+      ["message, equal", message(), message(), true],
+      ["message, other message object", message(), message({ message: { ...m1 } }), false],
+      ["message, liveness", message(), message({ live: true }), false],
+      ["message vs card", message(), card(), false],
+      ["activity, equal (entries in a new array)", activity(), activity({ entries: [e1] }), true],
+      ["activity, liveness", activity(), activity({ live: true }), false],
+      ["activity, fewer entries", activity({ entries: [e1, e2] }), activity({ entries: [e1] }), false],
+      ["activity, more entries", activity({ entries: [e1] }), activity({ entries: [e1, e2] }), false],
+      ["activity, another entry object", activity(), activity({ entries: [e2] }), false],
+      ["activity vs message", activity(), message(), false],
+      ["plan, equal (parsed anew)", plan([todo()]), plan([todo()]), true],
+      ["plan, liveness", plan([todo()]), plan([todo()], { live: true }), false],
+      ["plan, a todo added", plan([todo()]), plan([todo(), todo("y")]), false],
+      ["plan, a todo dropped", plan([todo(), todo("y")]), plan([todo()]), false],
+      ["plan, a todo's content", plan([todo("x")]), plan([todo("y")]), false],
+      ["plan, a todo's status", plan([todo("x", "pending")]), plan([todo("x", "completed")]), false],
+      ["plan, only the second todo changed", plan([todo("x"), todo("y")]), plan([todo("x"), todo("y", "completed")]), false],
+      ["plan vs activity", plan([todo()]), activity(), false],
+      ["task, equal", task(), task(), true],
+      ["task, other tool object", task(), task({ tool: { ...t1 } }), false],
+      ["task, timestamp", task(), task({ timestamp: "T2" }), false],
+      ["task, liveness", task(), task({ live: true }), false],
+      ["task vs plan", task(), plan([todo()]), false],
+      ["card, equal", card(), card(), true],
+      ["card, id", card(), card({ id: "c2" }), false],
+      ["card vs task", card(), task(), false],
+    ];
+
+    it.each(cases)("%s", (_name, prev, next, same) => {
+      const out = reuseItems(new Map([["k", prev]]), [next]).items[0];
+      expect(out).toBe(same ? prev : next);
+    });
+  });
 });
 
 describe("tasksByToolUse", () => {
