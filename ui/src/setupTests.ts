@@ -1,6 +1,7 @@
 import { afterEach, beforeEach } from "vitest";
 import { cleanup, configure } from "@testing-library/react";
 import { clearAllStagedAttachments } from "./components/Attachments/stagedAttachments";
+import { clearAllDrafts } from "./conversation/Composer/composerDrafts";
 import { clearLaunchpadDraft } from "./features/sessions/launchpad/launchpadDraft";
 
 // waitFor / findBy* give up after 1 s by default. A render that takes 100 ms
@@ -64,6 +65,8 @@ afterEach(async () => {
   // the first test to touch a session handed them) and the launchpad draft.
   clearAllStagedAttachments();
   clearLaunchpadDraft();
+  // And each session's composer draft, which would pre-fill the next test's composer.
+  clearAllDrafts();
   // And the window-wide session list, which otherwise hands one test's
   // sessions (and its in-flight fetch) to the next. Imported lazily: a module
   // a setup file imports up front is cached before the test file's vi.mock
@@ -78,4 +81,7 @@ afterEach(async () => {
   (await import("./conversation/Worktree/worktreeRefresh")).resetWorktreeRefreshForTests?.();
   // And which git state parts each session has "updating" (docs/GIT-STATE-DESIGN.md).
   (await import("./router/gitUpdating")).resetGitUpdatingForTests?.();
+  // And each session's in-memory Shell dock view state (open/height), which
+  // outlives the localStorage cleared above and would open the next test's dock.
+  (await import("./conversation/ShellDock/dockState")).resetShellDockCache?.();
 });

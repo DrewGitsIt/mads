@@ -38,6 +38,10 @@ function held(c: FakeRouterClient) {
 describe("useChangeSet's shared store", () => {
   beforeEach(() => {
     FakeEventSource.instances = [];
+    // Each test's bus starts at cursor 0, so each starts its own seqs from 1:
+    // a seq bumped past the fixture's announcements by an earlier test would
+    // otherwise put this one's emits above them, and the bus drops those as seen.
+    nextSeq = 1;
     vi.stubGlobal("EventSource", FakeEventSource);
     vi.useFakeTimers();
   });
@@ -344,7 +348,7 @@ describe("useChangeSet's shared store", () => {
     expect(baseReads()).toBe(b0 + 1);
     expect(startReads()).toBe(s0);
     // Base's own, changed: only base refetches; start's mark stands.
-    nextSeq += 1_000_000_000; // after the fixture's announcements, or the bus drops it as seen
+    nextSeq = 2_000_000_000; // after the fixture's announcements, or the bus drops it as seen
     act(() => emit("file.changed"));
     expect(getGitUpdating(SID)).toBe("changeset counts");
     act(() => FakeRouterClient.emitGitStateUpdated(SID, ["changeset"], { baseline: "base", seq: nextSeq++ }));

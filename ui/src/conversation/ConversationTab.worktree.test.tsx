@@ -428,7 +428,8 @@ describe("ConversationTab — Commit and Land", () => {
 
     // No composer in this view: the draft opens the dock's compose sheet.
     const sheet = await screen.findByTestId("dock-sheet");
-    expect(within(sheet).getByTestId("fake-monaco-editor")).toHaveProperty("value", tidyOutsidePrompt());
+    // The editor is lazy-loaded: only a test run after another that loaded it finds it at once.
+    expect(await within(sheet).findByTestId("fake-monaco-editor")).toHaveProperty("value", tidyOutsidePrompt());
     expect(screen.queryByTestId("work-popover")).toBeNull();
     expect(screen.queryByPlaceholderText(/message the agent/i)).toBeNull();
     expect(terminalWrite).not.toHaveBeenCalled();

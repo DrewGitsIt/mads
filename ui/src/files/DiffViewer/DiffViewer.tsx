@@ -10,10 +10,16 @@ import styles from "./DiffViewer.module.css";
 // HANDOFF §5/§11) never lands in the initial bundle and never has to mount
 // under happy-dom/jsdom in tests, which mock this import instead (see
 // DiffViewer.test.tsx).
-const MonacoDiffEditor = lazy(() =>
-  import("@monaco-editor/react").then((m) => ({ default: m.DiffEditor })),
-);
-const MonacoEditor = lazy(() => import("@monaco-editor/react").then((m) => ({ default: m.Editor })));
+//
+// One import() feeds both: two first import() calls of the same module in one
+// tick can resolve differently under vitest's mocking (the first gets the
+// mock, the second the real module, whose DiffEditor then fetches Monaco from
+// a CDN and never mounts), which failed whichever test first rendered an
+// added/deleted file with both editors lazy-loading at once.
+let monacoModule: Promise<typeof import("@monaco-editor/react")> | undefined;
+const loadMonaco = () => (monacoModule ??= import("@monaco-editor/react"));
+const MonacoDiffEditor = lazy(() => loadMonaco().then((m) => ({ default: m.DiffEditor })));
+const MonacoEditor = lazy(() => loadMonaco().then((m) => ({ default: m.Editor })));
 
 /** localStorage key: the last Inline / Side by side choice. A view preference, so local. */
 export const SIDE_BY_SIDE_KEY = "mads.diff.sideBySide";
