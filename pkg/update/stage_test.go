@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -85,27 +86,55 @@ func releaseEntries(t *testing.T, binVersion, jsonVersion string) []tarEntry {
 	return es
 }
 
-func makeTarball(t *testing.T, es []tarEntry) []byte {
+// memberCache holds the gzip member for each distinct tar entry. A release
+// carries the same ~2 MB binary once per program, and compressing it again
+// for every test is most of the suite's time under -race. gzip allows
+// concatenated members and the unpacker reads them as one stream, so each
+// distinct entry is compressed once per process.
+var memberCache sync.Map // sha256 of header and body -> []byte
+
+func gzipMember(t *testing.T, write func(*tar.Writer) error) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
-	for _, e := range es {
-		h := e.hdr
-		if err := tw.WriteHeader(&h); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tw.Write(e.body); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := tw.Close(); err != nil {
+	if err := write(tw); err != nil {
 		t.Fatal(err)
 	}
 	if err := gz.Close(); err != nil {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+// makeTarball is the entries as a tar.gz: one gzip member per entry and a
+// last one for the end-of-archive marker.
+func makeTarball(t *testing.T, es []tarEntry) []byte {
+	t.Helper()
+	var out []byte
+	for _, e := range es {
+		h := e.hdr
+		sum := sha256.New()
+		fmt.Fprintf(sum, "%+v\x00", h)
+		sum.Write(e.body)
+		key := string(sum.Sum(nil))
+		if m, ok := memberCache.Load(key); ok {
+			out = append(out, m.([]byte)...)
+			continue
+		}
+		m := gzipMember(t, func(tw *tar.Writer) error {
+			if err := tw.WriteHeader(&h); err != nil {
+				return err
+			}
+			if _, err := tw.Write(e.body); err != nil {
+				return err
+			}
+			return tw.Flush() // pad to the block size; no end marker yet
+		})
+		memberCache.Store(key, m)
+		out = append(out, m...)
+	}
+	return append(out, gzipMember(t, func(tw *tar.Writer) error { return tw.Close() })...)
 }
 
 // release is a signed manifest and a tarball served by an httptest server.
