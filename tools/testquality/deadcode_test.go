@@ -49,18 +49,17 @@ func TestFactDeadcodeTestModeYieldsEight(t *testing.T) {
 }
 
 func TestDeadcodeFindingsSpanTheFunction(t *testing.T) {
-	ds, err := parseDeadcodeJSON(open(t, "deadcode.json"), "/ROOT", "deadcode.json")
+	// The span comes from parsing the source, so this uses the synthetic
+	// package: the repo's own dead functions get deleted (that is what
+	// finding them is for), and a test that read them would break each time.
+	ds, err := parseDeadcodeJSON(open(t, "repo/foo-deadcode.json"), "/ROOT", "foo-deadcode.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs := deadcodeFindings(ds, newGoSrc(repoRoot(t)))
-	f := findOne(t, fs, func(f Finding) bool { return f.Symbol == "Door.Authenticate" })
-	if f.Path != "pkg/localauth/door.go" || f.Line != 175 || f.EndLine <= 175 || f.Kind != "unreachable_func" {
-		t.Errorf("Door.Authenticate finding = %+v", f)
-	}
-	f = findOne(t, fs, func(f Finding) bool { return f.Symbol == "EffectiveIntentsWithDenials" })
-	if f.Path != "pkg/contracts/permission.go" || f.Line != 108 || f.EndLine <= 108 {
-		t.Errorf("EffectiveIntentsWithDenials finding = %+v", f)
+	fs := deadcodeFindings(ds, newGoSrc("testdata/repo"))
+	f := findOne(t, fs, func(f Finding) bool { return f.Symbol == "Dead" })
+	if f.Path != "pkg/foo/foo.go" || f.Line != 12 || f.EndLine <= 12 || f.Kind != "unreachable_func" {
+		t.Errorf("Dead finding = %+v", f)
 	}
 	if f.Raw.Ptr == "" {
 		t.Errorf("finding without a raw pointer: %+v", f)

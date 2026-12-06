@@ -45,9 +45,6 @@ type Service struct {
 	busy atomic.Value
 }
 
-// SetBusy is what the (stubbed) Router says is working.
-func (s *Service) SetBusy(b upctl.Busy) { s.busy.Store(b) }
-
 // Start serves the Update Service on 127.0.0.1 for the test's lifetime,
 // and runs its switch watcher.
 func Start(t *testing.T, o Options) *Service {

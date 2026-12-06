@@ -19,7 +19,7 @@ const landTries = 3
 // concurrent land in the same repo would move the base.
 var afterStep1 func()
 
-// LandSteps is D6's two-step Land, after LandGate has passed:
+// landSteps is D6's two-step Land, after LandGate has passed:
 //
 //  1. In the session's folder, record B = the base's commit and merge it
 //     into the session branch. A conflict aborts the merge and comes back
@@ -39,14 +39,11 @@ var afterStep1 func()
 // Then, best-effort, the session branch fast-forwards to the base so the
 // session carries on from the landed work; a refusal there is not an error.
 // The caller holds the session lock and must not hold the repo lock
-// (LandSteps takes it); it records the merge commit. Only unexpected git
+// (landSteps takes it); it records the merge commit. Only unexpected git
 // failures are errors.
-func LandSteps(ctx context.Context, t Target, message string) (contracts.LandResult, error) {
-	return landSteps(ctx, t, 0, message)
-}
-
-// landSteps is LandSteps, waiting no longer than lockWait (zero: as long
-// as ctx allows) for the repo lock: a wait that runs out is a "locked"
+//
+// It waits no longer than lockWait (zero: as long as ctx allows) for the
+// repo lock: a wait that runs out is a "locked"
 // refusal. Step 1 may have merged the base into the session branch by
 // then, which is harmless — the session carries on from it.
 func landSteps(ctx context.Context, t Target, lockWait time.Duration, message string) (contracts.LandResult, error) {

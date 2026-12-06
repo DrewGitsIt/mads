@@ -454,10 +454,10 @@ func (o Ops) LandDraftInput(ctx context.Context, sessionID, repo, base string, l
 	return diff, truncated, subjects, nil
 }
 
-// Land is POST /sessions/{id}/land (D12): the gates, then LandSteps —
+// Land is POST /sessions/{id}/land (D12): the gates, then landSteps —
 // merge the base into the branch where it's checked out, then squash the
 // result into one commit on the base, with the user's message — under the
-// session lock (LandSteps adds the repo lock for step 2). Every outcome is
+// session lock (landSteps adds the repo lock for step 2). Every outcome is
 // a LandResult and a conversation event: merge.refused for a gate or a
 // refusing checkout, else merge.attempted then merge.completed,
 // merge.conflicted or merge.auto_resolved. A linked worktree's base is

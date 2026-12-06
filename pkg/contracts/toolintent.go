@@ -84,34 +84,3 @@ var LegacyToolToIntent = map[string]ToolIntent{
 	"run_command": IntentShell,
 	"fetch_url":   IntentFetch,
 }
-
-// LegacyCommandToIntent compiles an old `denied_commands` entry to the
-// single ToolIntent it most restrictively implies. The policy was
-// command-string-based (harness-leaky); the persona split expresses the
-// same intent-level restriction via a `Denylist` entry. The mapping is
-// intentionally coarse: any non-empty shell command denies `IntentShell`,
-// which is the strongest statement that entry could have made. Callers
-// should treat "" as "no restriction implied" and skip.
-func LegacyCommandToIntent(cmd string) ToolIntent {
-	trimmed := trimSpace(cmd)
-	if trimmed == "" {
-		return ""
-	}
-	// Every denied_commands entry is a shell-string blocklist, by
-	// construction. The persona split replaces the string list with the
-	// single "shell" ToolIntent deny — the user can still scope *paths*
-	// via AllowedPaths, and the harness itself can still restrict specific
-	// executables if it chooses to (the resolver is per-harness).
-	return IntentShell
-}
-
-func trimSpace(s string) string {
-	start, end := 0, len(s)
-	for start < end && (s[start] == ' ' || s[start] == '\t' || s[start] == '\n' || s[start] == '\r') {
-		start++
-	}
-	for end > start && (s[end-1] == ' ' || s[end-1] == '\t' || s[end-1] == '\n' || s[end-1] == '\r') {
-		end--
-	}
-	return s[:end-start]
-}

@@ -419,7 +419,3 @@ func EnsureHome(madsHome string) error { return ensureHome(madsHome) }
 // Flock takes the exclusive cross-process lock LoadOrCreate and Rotate use,
 // on path (created 0600 if needed), for another file's create-once.
 func Flock(path string) (release func() error, err error) { return acquireFlock(path) }
-
-// OwnerUID is the uid owning fi's file; false where there's no portable
-// answer (off unix).
-func OwnerUID(fi os.FileInfo) (int, bool) { return ownerUID(fi) }

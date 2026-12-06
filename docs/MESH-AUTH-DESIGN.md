@@ -381,7 +381,7 @@ Mesh Service reads them, so A4/A5 have something to enforce.
 - It's created on first need: Router start, Mesh Service start, or
   `mads device`. Creation takes a flock on `device.key.lock` and links the
   file into place exclusively (the same create-once as `local.token`, through
-  `localauth.EnsureHome` / `Flock` / `OwnerUID`), so concurrent first starts
+  `localauth.EnsureHome` / `Flock`), so concurrent first starts
   agree on one key. An existing key is never regenerated.
 - A key file that isn't a regular file, is readable or writable by group or
   others, or is owned by another user is **refused**, not repaired: the error

@@ -57,8 +57,8 @@ func (s IntentSet) Union(other IntentSet) IntentSet {
 // guarantee plus require_approval for whatever still asks. TrustFull, and
 // the zero value (which behaves identically — see
 // provider.StartOptions.Trust), impose none. deny_commands comes only from
-// an agent's own DeniedCommands/Denylist (AgentPermissions.Intents,
-// EffectiveIntentsWithDenials), never from trust.
+// an agent's own DeniedCommands/Denylist (AgentPermissions.Intents),
+// never from trust.
 func (t SessionTrust) Intents() IntentSet {
 	switch t {
 	case TrustAutoReview, TrustLimited:
@@ -92,32 +92,4 @@ func (p AgentPermissions) Intents() IntentSet {
 // it.
 func EffectiveIntents(trust SessionTrust, perms AgentPermissions) IntentSet {
 	return trust.Intents().Union(perms.Intents())
-}
-
-// EffectiveIntentsWithDenials is the redesign-era policy: the same as
-// EffectiveIntents, plus the persona's Denylist (abstract tool intents
-// the user explicitly blocked). A persona Denylist entry for IntentShell
-// (or its legacy equivalent, a non-empty denied_commands list — which
-// already lands in IntentDenyCommands via AgentPermissions.Intents) is
-// compiled to the matching PermissionIntent restrictions.
-//
-// This is the canonical read path the runner's StartOptions.ToolIntents
-// and the conformance suite go through. It accepts a nil Persona to
-// mean "no persona in scope" and still returns the Trust + Permissions
-// baseline.
-func EffectiveIntentsWithDenials(p *Agent, trust SessionTrust, perms AgentPermissions) IntentSet {
-	out := EffectiveIntents(trust, perms)
-	if p == nil {
-		return out
-	}
-	_, denied := p.EffectiveToolIntents()
-	for _, d := range denied {
-		switch d {
-		case IntentShell:
-			out[IntentDenyCommands] = true
-		case IntentWrite, IntentEdit:
-			out[IntentReadOnly] = true
-		}
-	}
-	return out
 }

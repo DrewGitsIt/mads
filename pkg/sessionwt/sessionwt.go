@@ -12,7 +12,7 @@
 //
 // Functions that change the repository assume the caller holds a lock (see
 // lock.go for the two tiers and their order): Ensure, CommitFiles,
-// UndoCommit and LandSteps the session lock — LandSteps then takes the repo
+// UndoCommit and landSteps the session lock — landSteps then takes the repo
 // lock itself for its write to the primary. Ops runs the user-facing
 // actions (Commit, Undo, Land) end to end, locks included, and Cleanup
 // takes its own. Functions that only read (IsGitRepo, CurrentBranch,
