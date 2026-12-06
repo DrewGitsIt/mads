@@ -432,6 +432,52 @@ func TestRemoteWritesAreDebounced(t *testing.T) {
 	}
 }
 
+// POST /devices/check re-reads what each device lets this node do, not
+// only whether it answers: a grant raised there shows on the device list
+// at once (here, within the minute a raise is held back from the row),
+// rather than at the next probe tick.
+func TestDevicesCheckReadsAChangedGrant(t *testing.T) {
+	h := newHarness(t)
+	p := newFakePeer(t, "pop-os")
+	no := false
+	if err := h.data.CreatePeer(context.Background(), &contracts.Peer{Name: "pop-os", MeshURL: p.meshURL(), Viewed: &no, Fingerprint: p.fp,
+		Grant: &contracts.PeerGrant{Level: contracts.GrantView}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	_ = h.mgr.Reload(ctx)
+	level := func() contracts.GrantLevel {
+		rows, err := h.mgr.deviceRows(ctx, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range rows {
+			if d.Fingerprint == p.fp && d.Remote != nil {
+				return d.Remote.Level
+			}
+		}
+		return "unset"
+	}
+	set := func(access ...string) {
+		p.mu.Lock()
+		p.hello.Access = access
+		p.mu.Unlock()
+	}
+	set("view", "chat", "control")
+	h.mgr.ProbeAll(ctx)
+	if level() != contracts.GrantControl {
+		t.Fatalf("first: %s", level())
+	}
+	h.clk.Add(10 * time.Second)
+	set("view", "chat", "control", "admin")
+	if err := h.mgr.checkAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if level() != contracts.GrantAdmin {
+		t.Fatalf("after a check: %s", level())
+	}
+}
+
 // A device's palette, from its hello, is kept on its row (so an
 // unreachable device keeps its colour) and shown at once on its status. A
 // hello without one (an older build) keeps the last; a malformed one is

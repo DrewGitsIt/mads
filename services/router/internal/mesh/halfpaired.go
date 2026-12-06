@@ -261,6 +261,8 @@ func (m *Manager) checkAll(ctx context.Context) error {
 		go func() {
 			defer wg.Done()
 			probe := m.ProbePeer(cctx, p)
+			// What it lets this device do, as the probe loop reads it.
+			m.noteRemote(context.WithoutCancel(ctx), p, probe)
 			// The removal isn't held to the check's clock.
 			m.noteThere(context.WithoutCancel(ctx), p, probe, true)
 		}()
