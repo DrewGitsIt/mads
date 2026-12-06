@@ -305,3 +305,23 @@ func TestAdoptParent(t *testing.T) {
 		t.Fatalf("unknown = %+v", out)
 	}
 }
+
+// Depth 0 means the harness didn't say (contracts.Delegate: 1 = spawned by
+// the main agent). A child of a parent whose depth is unknown is nested at
+// least two deep, but how deep isn't known either, so it stays 0: never 1,
+// which would claim the main agent spawned it. MissingParents relies on
+// unknown staying 0.
+func TestChildOfAnUnknownDepthParentStaysUnknown(t *testing.T) {
+	tr := delegates.New("ses_1", 0)
+	p := started("p", "toolu_p", true)
+	p.SpawnDepth = 0
+	if d := one(t, tr.Task(p, at(0))); d.Depth != 0 {
+		t.Fatalf("parent = %+v, want depth 0 (unknown)", d)
+	}
+	c := started("c", "toolu_c", true)
+	c.SpawnDepth, c.ParentToolUseID = 0, "toolu_p"
+	got := one(t, tr.Task(c, at(1)))
+	if got.ParentHarnessID != "p" || got.Depth != 0 {
+		t.Errorf("child = %+v, want parent p and depth 0 (unknown)", got)
+	}
+}
