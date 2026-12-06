@@ -698,21 +698,45 @@ func TestHeldBackRemoteIsWrittenAtShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { h.mgr.Run(ctx); close(done) }()
+	// LIFO: stops Run before the harness closes its server, which would
+	// otherwise wait on Run's open connections if this test fails early.
+	t.Cleanup(func() { cancel(); <-done })
 	waitFor(t, "the list", func() bool { return len(h.mgr.Statuses()) == 0 && pairedLoaded(h.mgr) })
 	h.mgr.ProbeAll(context.Background()) // control, written at once
+	// The Run loop's peer watcher probes on every row change too, and
+	// whichever probe answers first claims the write: ProbeAll can return
+	// while the other's write is still landing.
+	waitFor(t, "control stored", func() bool {
+		row, err := h.data.Peer(context.Background(), "pop-os")
+		return err == nil && row.Remote != nil && row.Remote.Level == contracts.GrantControl
+	})
 	p.mu.Lock()
 	p.hello.Access = []string{"view", "chat", "control", "admin"}
 	p.mu.Unlock()
 	h.clk.Add(time.Second)
 	h.mgr.ProbeAll(context.Background()) // admin, held back
-	if row, _ := h.data.Peer(context.Background(), "pop-os"); row.Remote.Level != contracts.GrantControl {
-		t.Fatalf("not held back: %s", row.Remote.Level)
+	if got := remoteLevel(t, h, "pop-os"); got != contracts.GrantControl {
+		t.Fatalf("not held back: %q", got)
 	}
 	cancel()
 	<-done
-	if row, _ := h.data.Peer(context.Background(), "pop-os"); row.Remote.Level != contracts.GrantAdmin {
-		t.Fatalf("after shutdown: %s", row.Remote.Level)
+	if got := remoteLevel(t, h, "pop-os"); got != contracts.GrantAdmin {
+		t.Fatalf("after shutdown: %q", got)
 	}
+}
+
+// remoteLevel is the level the stored row says the device lets this node
+// have, failing the test when the row or its answer is missing.
+func remoteLevel(t *testing.T, h *harness, name string) contracts.GrantLevel {
+	t.Helper()
+	row, err := h.data.Peer(context.Background(), name)
+	if err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	if row.Remote == nil {
+		t.Fatalf("%s has no stored remote answer", name)
+	}
+	return row.Remote.Level
 }
 
 func pairedLoaded(m *Manager) bool {
@@ -998,4 +1022,60 @@ func TestRemoteRaiseDuringTheFirstWriteIsHeldBack(t *testing.T) {
 	if err != nil || cur.Remote == nil || cur.Remote.Level != contracts.GrantControl {
 		t.Errorf("row after the raise = %+v (%v), want control", cur.Remote, err)
 	}
+}
+
+// Two probes of one device can be in flight together, and the one that
+// started first may land last: its older answer must not replace the newer
+// one (the shutdown flush would then write the old answer).
+func TestOlderProbeAnswerDoesNotReplaceANewerOne(t *testing.T) {
+	h, row := heldBackHarness(t)
+	answer := func(seq uint64, access ...string) Probe {
+		return Probe{State: contracts.PeerConnected, Status: 200, Seq: seq, Hello: Hello{MeshAPI: MeshAPI, Access: access}}
+	}
+	h.mgr.noteRemote(context.Background(), row, answer(1, "view", "chat", "control"))
+	h.clk.Add(time.Second)
+	h.mgr.noteRemote(context.Background(), row, answer(3, "view", "chat", "control", "admin")) // held back
+	h.mgr.noteRemote(context.Background(), row, answer(2, "view", "chat", "control"))          // started first, landed last
+	h.mgr.flushRemote(context.Background())
+	if got := remoteLevel(t, h, "pop-os"); got != contracts.GrantAdmin {
+		t.Fatalf("after the flush: %q, want the newest probe's answer", got)
+	}
+}
+
+// An answer whose first row write failed (cut short by shutdown, so its
+// claim was given back) is still written by the flush.
+func TestFlushWritesAnAnswerWhoseFirstWriteFailed(t *testing.T) {
+	h, row := heldBackHarness(t)
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	probe := Probe{State: contracts.PeerConnected, Status: 200, Hello: Hello{MeshAPI: MeshAPI, Access: []string{"view", "chat", "control"}}}
+	h.mgr.noteRemote(canceled, row, probe) // its write fails: nothing stored
+	if r, err := h.data.Peer(context.Background(), "pop-os"); err != nil || r.Remote != nil {
+		t.Fatalf("setup: the canceled write landed (%v): %+v", err, r.Remote)
+	}
+	h.mgr.flushRemote(context.Background())
+	if got := remoteLevel(t, h, "pop-os"); got != contracts.GrantControl {
+		t.Fatalf("after the flush: %q", got)
+	}
+}
+
+// heldBackHarness is a harness with one paired device row, loaded into the
+// Manager, which isn't running.
+func heldBackHarness(t *testing.T) (*harness, contracts.Peer) {
+	t.Helper()
+	h := newHarness(t)
+	p := newFakePeer(t, "pop-os")
+	no := false
+	if err := h.data.CreatePeer(context.Background(), &contracts.Peer{Name: "pop-os", MeshURL: p.meshURL(), Viewed: &no, Fingerprint: p.fp,
+		Grant: &contracts.PeerGrant{Level: contracts.GrantView}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.mgr.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	row, err := h.data.Peer(context.Background(), "pop-os")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h, row
 }

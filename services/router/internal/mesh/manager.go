@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/drewkidwell/mads/pkg/contracts"
@@ -132,6 +133,8 @@ type Manager struct {
 	joins map[string]*join
 	// self caches this node's own mesh.listening (pairing.go).
 	self selfCache
+	// probeSeq numbers probes as they start (Probe.Seq).
+	probeSeq atomic.Uint64
 	// reloadMu serializes Reload.
 	reloadMu sync.Mutex
 	// reloaded is closed (and replaced) by every Reload: a peer lane
@@ -263,7 +266,8 @@ func (m *Manager) Run(ctx context.Context) {
 	m.mu.Lock()
 	m.runCtx = ctx
 	m.mu.Unlock()
-	go m.watchPeers(ctx)
+	watching := make(chan struct{})
+	go func() { defer close(watching); m.watchPeers(ctx) }()
 	probe := time.NewTicker(m.opts.ProbeInterval)
 	defer probe.Stop()
 	index := time.NewTicker(m.opts.IndexInterval)
@@ -296,7 +300,11 @@ func (m *Manager) Run(ctx context.Context) {
 			m.upgradePaths(ctx)
 		case <-ctx.Done():
 			// What a device lets this node do, heard but held back by the
-			// write debounce, isn't lost with this process.
+			// write debounce, isn't lost with this process. The peer watcher
+			// goes first: a probe it has in flight writes its answer when it
+			// lands, and one landing after the flush would put an older
+			// answer back over the one just flushed.
+			<-watching
 			flush, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 			m.flushRemote(flush)
 			cancel()
@@ -610,6 +618,9 @@ type Probe struct {
 	// Refused: every path tried refused or reset the connection, so
 	// nothing listens there: mads isn't running on the device.
 	Refused bool
+	// Seq orders probes by when they started (ProbePeer): two of one device
+	// can be in flight together, and the older may land last. 0 is unordered.
+	Seq uint64
 }
 
 // certain reports whether a probe's answer can't be a blip, so it counts
@@ -632,6 +643,13 @@ func (p Probe) certain() bool {
 // before adding it. A peer with no pinned fingerprint is never dialled: it
 // is unpaired.
 func (m *Manager) ProbePeer(ctx context.Context, p contracts.Peer) Probe {
+	seq := m.probeSeq.Add(1)
+	probe := m.probePeer(ctx, p)
+	probe.Seq = seq
+	return probe
+}
+
+func (m *Manager) probePeer(ctx context.Context, p contracts.Peer) Probe {
 	if p.Fingerprint != "" {
 		defer m.beginProbe(p.Fingerprint)()
 	}

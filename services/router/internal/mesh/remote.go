@@ -35,7 +35,9 @@ type pairedState struct {
 // remoteSeen is a device's latest hello, and what this Router last wrote
 // of it to the row.
 type remoteSeen struct {
-	remote    contracts.PeerRemote
+	remote contracts.PeerRemote
+	// seq is the newest probe (Probe.Seq) folded into remote.
+	seq       uint64
 	written   *contracts.PeerRemote
 	writtenAt time.Time
 }
@@ -141,6 +143,13 @@ func (m *Manager) noteRemote(ctx context.Context, p contracts.Peer, probe Probe)
 	now := m.opts.Now().UTC()
 	m.mu.Lock()
 	seen, had := m.remote[p.ID]
+	if had && probe.Seq != 0 && probe.Seq < seen.seq {
+		// Two probes of one device were in flight together and this, the
+		// older, landed last: its answer is already out of date.
+		m.mu.Unlock()
+		return
+	}
+	seen.seq = max(seen.seq, probe.Seq)
 	merged := contracts.PeerRemote{}
 	switch {
 	case had:
@@ -233,7 +242,9 @@ func (m *Manager) flushRemote(ctx context.Context) {
 	var todo []pending
 	m.mu.Lock()
 	for id, seen := range m.remote {
-		if seen.written != nil && !sameRemote(&seen.remote, seen.written) {
+		// written is nil for an answer whose first write failed (a write
+		// cut short by shutdown gives its claim back): it still has to land.
+		if seen.written == nil || !sameRemote(&seen.remote, seen.written) {
 			if p, ok := m.all[id]; ok {
 				todo = append(todo, pending{p, seen.remote})
 			}
