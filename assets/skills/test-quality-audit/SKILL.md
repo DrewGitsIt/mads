@@ -54,8 +54,11 @@ say where in your feedback section; that is part of the job.
 7. **Isolation.** Work in a git worktree off `prod/main`. Never touch
    `~/.mads`, `~/.config/mads-ui`, or ports 17373-17380, and never stop or
    restart a running mads, Electron or AppImage process. A live mads may be
-   running on this machine. After every mutation run, `git status` must be
-   clean (an interrupted run can leave a mutated file).
+   running on this machine. **Your shell exports `MADS_HOME` pointing at
+   that live install**: anything that honours it reaches real data. Run every
+   test command (Go and vitest) through `config/isolated.sh` (below), which
+   unsets it. After every mutation run, `git status` must be clean (an
+   interrupted run can leave a mutated file).
 8. **Install tools outside the repo** (`/tmp/...`), pinned. The only
    repo-local addition allowed is `npm i --no-save` inside your worktree's
    `ui/`. Don't touch `go.mod`, `package.json` or a lockfile.
@@ -75,22 +78,64 @@ cd $W && npm i @stryker-mutator/core@10.1.1 @stryker-mutator/vitest-runner@10.1.
 ```
 
 `typescript@5.9.3` must be pinned: npm otherwise picks 7.x, which crashes
-Stryker (`ts.parseConfigFileTextToJson is not a function`).
+Stryker (`ts.parseConfigFileTextToJson is not a function`). `gremlins@v0.7.0`
+needs Go 1.27 or newer and downloads a newer 1.27 patch to build itself;
+that's harmless (it only builds the tool).
+
+Use `-tags=X`, not `-tags X` inside `${t:+...}`: zsh, the shell here, doesn't
+word-split.
+
+### Isolation: config/isolated.sh
+
+```sh
+cd <worktree>                                   # repo root
+<skill>/config/isolated.sh go test -count=1 -timeout 6m ./pkg/update
+```
+
+It runs the command in a fresh network namespace (its own ports), as your own
+uid with every capability dropped, with `HOME`/`XDG_*` in scratch,
+`MADS_HOME` unset, and Go's caches and toolchain pinned. With it the whole Go
+suite runs in about 2 minutes, so repo-wide runs are fine. Two traps it
+avoids, both seen in the first audit:
+
+- `unshare -rn` (the obvious recipe) makes you root in the namespace. Then
+  `pkg/githook TestHookV2StaysSilentWithoutAReadableToken` (root can read a
+  mode-000 file) and `pkg/meshnet/tailscale TestMacEndpointOwnership`
+  (unmapped uids) fail for reasons that aren't bugs.
+- Moving `HOME` moves Go's caches, and nothing downloads inside the
+  namespace, so builds fail. The script pins them.
+
+Give every Go run a `-timeout` (6m is enough; `cmd/mads` takes about 2 min):
+the default 10 minutes per package turns one hung test into a long wait.
 
 ### Go: mutation testing (gremlins)
 
 ```sh
-gremlins unleash ./pkg/update -o $W/out/g-pkg_update.json            # counts, JSON
-gremlins unleash ./pkg/update -S l --output-diff-statuses l \
-  > $W/out/g-pkg_update.txt                                          # LIVED + their diffs
+gremlins unleash ./pkg/update -o $W/out/g-pkg_update.json \
+  -S l --output-diff-statuses l > $W/out/g-pkg_update.txt
 ```
 
-- **One package per run**, from the repo root. Time: `pkg/upctl` 3 s,
-  `pkg/update` 61 s, `services/update/internal/api` 6 m 47 s. Run big
-  packages in the background with a 15-minute cap.
-- **Output names files by base name only** (`app.go:54:51`); the JSON has no
-  directory either. Always record which package a result came from (the
-  normaliser needs it).
+One run gives both: the JSON holds every status, the text the LIVED mutants'
+diffs.
+
+- **One package directory per run**, from the repo root. Time: `pkg/upctl`
+  3 s, `pkg/update` 61 s, `services/update/internal/api` 6 m 47 s,
+  `services/mesh/internal/server` 101 s. Run big packages in the background
+  with a 15-minute cap. Packages whose own test run takes 30 s or more
+  (`services/router/internal/api`, the data store, the session runner, the
+  pipeline engine) need `--diff` or excluded files to fit a round.
+- **It recurses into sub-directories**: `./pkg/meshnet` also mutated
+  `mdns/`, `tailscale/` and the test fake `tailscale/tailscaletest/`. Point
+  it at leaf packages, or exclude sub-directories (`-E`).
+- **File names are relative to the directory you gave** (`app.go`,
+  `mdns/mdns.go`), never repo paths, so two packages' `app.go` look alike.
+  Always record which directory a result came from (the normaliser needs
+  it).
+- **It runs only that package's own tests.** A survivor on something other
+  packages consume (a header, a stamp, a contract) may be caught elsewhere.
+  Check by hand: apply the mutant in a scratch copy, find consumers with
+  `git grep`, run their packages. In the first audit, the `X-Mads-Actor`
+  stamp in `pkg/localauth/door.go` survived everywhere.
 - **The default timeouts worked**; the timeout trap reported elsewhere didn't
   happen. A `TIMED OUT` mutant was a real hang: count it as killed.
 - `--diff <rev>` re-runs the **whole package** if it had no changes in the
@@ -101,7 +146,12 @@ gremlins unleash ./pkg/update -S l --output-diff-statuses l \
     1 GiB unpack cap, has no test);
   - noise: negating `err != nil` after Close/Chmod/Write (needs fault
     injection);
-  - equivalent: `> 0` on a value whose zero is the default.
+  - equivalent: `> 0` on a value whose zero is the default;
+  - equivalent: `ARITHMETIC_BASE` on a `make(map, a±b)` size hint (a
+    negative hint is treated as 0; it can't panic);
+  - real and common: "same record" equality helpers (decide "nothing
+    changed, don't publish"), where a mutant makes different things equal.
+    One table test of pairs that differ in one field each kills them all.
 
 ### Go: dead code (deadcode)
 
@@ -127,36 +177,57 @@ gotestsum tool slowest --jsonfile $W/out/gts.json --num 15
 go test -count=3 -shuffle=on ./pkg/upctl ./pkg/update     # order dependence
 ```
 
-- Per-package profiles are cheap. A repo-wide `-coverpkg=./...` run takes
-  about 3 minutes and writes a 300 MB profile, and some tests use ports
-  17373-17380. **Run repo-wide suites in CI or an isolated network namespace,
-  never next to a live install.** Delete the big profile afterwards.
+- **The whole Go suite with per-package coverage and timings is one cheap
+  run** through `config/isolated.sh` (about 2 minutes, 4235 tests):
+  `isolated.sh $W/bin/gotestsum --jsonfile $W/out/gts.json -- -count=1 -timeout 6m -coverprofile=$W/out/cov-all.out ./...`.
+  A repo-wide `-coverpkg=./...` run (coverage from every package's tests)
+  takes about 3 minutes and writes a 300 MB profile; delete it afterwards.
 - Coverage that comes mostly from other packages' tests: `pkg/dataclient`
   is 51% on its own, 95% overall. Look at this when judging the test
   pyramid. Only 6 test files use `-short`, so `-short` is not a unit-only
   switch.
 - Slowest test in the trial: `TestAutoDownloadStagesTheAppWhenTheShellAppearsLater`,
-  10.2 s, about 40% of its package. Shuffled Go runs found no order
-  dependence.
+  10.2 s, about 40% of its package.
+- **A shuffled repo-wide run is also a cheap load test.** It found a timing
+  flake that hangs a package for its whole timeout, which is not order
+  dependence. Before calling a failure order-dependent, re-run the same seed
+  (`-shuffle=<seed>`) on that package alone.
+- **Compare CI's `test` job (Linux, `-race`) with `macos` (no race)**: it's
+  the cheapest CI-time signal. Per-package times are in the job log
+  (`gh api repos/<repo>/actions/jobs/<id>/logs`); in the first audit
+  `pkg/update` ran 11.5x slower under race and `services/update/internal/api`
+  5.9x, against about 3x elsewhere.
+- `cmd/mads`'s up-tests run built binaries, so per-package coverage misses
+  them (`cmd/mads/up.go` reads 13.9%). Don't report that as a gap.
 
 ### UI: mutation testing (StrykerJS)
 
 Stryker can't use `ui/vitest.config.ts`: it crashes in the sandbox (`EISDIR`
-on `electron`). Give it a narrow vitest config per target, listing only that
-target's tests. Templates are in this skill's `config/` directory.
+on `electron`). Give it a narrow vitest config per target, listing **every
+test file that imports the target** (`config/importers.py`; not only the
+namesake test: `conversationItems.ts` is imported by 9 test files), with a
+bare `electron` aliased to the package (in the template). Each target gets
+its own directory, so runs don't overwrite each other.
 
 ```sh
 cd <worktree>/ui
-sed "s#__TESTS__#electron/links.test.ts#" <skill>/config/vitest.target.config.mjs > $W/vitest.target.config.mjs
-sed -e "s#__WORK__#$W#g" -e "s#__TARGET__#electron/links.ts#" -e "s#__NAME__#links#" \
-  <skill>/config/stryker.template.json > $W/stryker.links.json
-$W/node_modules/.bin/stryker run $W/stryker.links.json
+T=electron/links.ts N=links D=$W/stryker/$N; mkdir -p $D
+TESTS=$(python3 -I <skill>/config/importers.py $T | sed 's/.*/"&"/' | paste -sd, -)
+sed "s#__TESTS__#$TESTS#" <skill>/config/vitest.target.config.mjs > $D/vitest.config.mjs
+sed -e "s#__WORK__#$W#g" -e "s#__TARGET__#$T#" -e "s#__NAME__#$N#g" \
+  <skill>/config/stryker.template.json > $D/stryker.json
+$W/node_modules/.bin/stryker run $D/stryker.json
 ```
 
 - **`disableBail: true` is required** (it's in the template). With bail on,
   each mutant records only its first killer, so "unique kills" are
   meaningless and a test that merely ran later looks useless.
   tools/testquality warns when a report is bail-limited.
+- **Unique kills are relative to the mutated files.** A test with zero unique
+  kills against `model.ts` may exist for a component that renders it. In the
+  first audit, 123 of 200 tests had zero unique kills in single-target runs,
+  and none were deletion candidates on that evidence. Rule 4 needs a run whose
+  mutate set covers what the test is meant to protect.
 - Time: `updateView.ts` plus `links.ts` took 1.5 min; one component 20 s.
   Leave out the TypeScript checker: it turns many mutants into compile errors
   and is 6x slower (8m51s), worth it only with `incremental: true`.
@@ -197,10 +268,13 @@ npx vitest run --sequence.shuffle --sequence.seed=1 > $W/out/ui-shuffle-1.txt 2>
 - Unit coverage is about 86% of lines. Files at 0% were entry points and
   demos. On the UI side the pyramid isn't inverted: report only real code at
   0% and files under 60% with at least 40 lines.
-- **Shuffle found real order dependence:** `src/files/DiffViewer/DiffViewer.test.tsx`
-  and `src/files/useChangeSet.test.ts` fail deterministically with seeds 1
-  and 2 (14 and 11 failures) and pass in file order. Reproduce on the two
-  files alone with the same seed. In DiffViewer, one 5 s timeout is followed
+- **Shuffle found real order dependence** (as of `7ae4b2e8`):
+  `src/files/DiffViewer/DiffViewer.test.tsx` and
+  `src/files/useChangeSet.test.ts` fail with seeds 1 and 2 and pass in file
+  order; `src/App.test.tsx` (Shell dock state) and
+  `src/conversation/ConversationTab.worktree.test.tsx` (composer draft) leak
+  too. Counts change as tests change; reproduce on the file alone with the
+  same seed. In DiffViewer, one 5 s timeout is followed
   by a cascade of `Should not already be working`: **the first failure is
   the finding, the rest is fallout.** `useChangeSet` leaks module-level store
   state between tests. Fix the leak; don't reorder the tests.
@@ -219,7 +293,7 @@ go run ./tools/testquality --out $W/report \
   --gremlins-text ./pkg/update=$W/out/g-pkg_update.txt \
   --deadcode $W/out/deadcode.json \
   --gocover $W/out/cov-pkg_update.out --gotestsum $W/out/gts.json \
-  --stryker $W/stryker-links.json --knip $W/out/knip.json \
+  --stryker $W/stryker/links/report.json --knip $W/out/knip.json \
   --vitest-coverage $W/out/ui-cov/coverage-summary.json \
   --vitest-shuffle $W/out/ui-shuffle-1.txt
 ```
@@ -245,9 +319,10 @@ shuffle parser reports every cascading failure (use the first per file).
 
 ## Order of work and budget
 
-1. Setup, then **cheap whole-repo signals first**: `deadcode`, knip,
-   per-package Go coverage, UI coverage, gotestsum timings, one shuffled
-   vitest run. These take minutes in total.
+1. Setup, then **cheap whole-repo signals first**: `deadcode` (each build
+   tag), knip, the whole Go suite with coverage and timings, UI coverage,
+   one shuffled vitest run, one shuffled Go run, CI job and step timings
+   (`gh api`, read-only). These take minutes in total.
 2. Run tools/testquality and read `files.tsv` and `crossref.md`. Pick
    mutation targets: logic-heavy packages and files with the most signal.
 3. **Mutation testing on chosen targets only**, one package or file per

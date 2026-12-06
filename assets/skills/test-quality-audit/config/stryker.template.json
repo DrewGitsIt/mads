@@ -1,11 +1,11 @@
 {
   "testRunner": "vitest",
-  "vitest": { "configFile": "__WORK__/vitest.target.config.mjs" },
+  "vitest": { "configFile": "__WORK__/stryker/__NAME__/vitest.config.mjs" },
   "mutate": ["__TARGET__"],
   "coverageAnalysis": "perTest",
   "disableBail": true,
-  "tempDirName": "__WORK__/stryker-tmp",
+  "tempDirName": "__WORK__/stryker/__NAME__/tmp",
   "reporters": ["json", "clear-text"],
-  "jsonReporter": { "fileName": "__WORK__/stryker-__NAME__.json" },
+  "jsonReporter": { "fileName": "__WORK__/stryker/__NAME__/report.json" },
   "concurrency": 4
 }
