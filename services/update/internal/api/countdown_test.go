@@ -18,6 +18,7 @@ import (
 // The window answers a countdown through POST /update/countdown: proceed names
 // the pending request (so a stale answer releases nothing), cancel withdraws it.
 func TestCountdownProceedAndCancel(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	e := newReleaseEnv(t, "v1.0.0", rel)
 
@@ -53,6 +54,7 @@ func TestCountdownProceedAndCancel(t *testing.T) {
 
 // The status the window polls carries the countdown and its deadline.
 func TestStatusCarriesTheCountdown(t *testing.T) {
+	t.Parallel()
 	e := newReleaseEnv(t, "v1.0.0", updatetest.Serve(t, "v1.1.0", updatetest.Options{}))
 	dl := time.Now().Add(7 * time.Second).UTC().Truncate(time.Second)
 	writeSwitch(t, e.home, upctl.SwitchState{Phase: upctl.PhaseCountdown, From: "v1.0.0", To: "v1.1.0", Deadline: dl, CountdownSeconds: 3})
@@ -65,6 +67,7 @@ func TestStatusCarriesTheCountdown(t *testing.T) {
 // A flush writes the finished switch's milestone at once and says it is in
 // the log; the watcher and any number of flushes together still write it once.
 func TestFlushMilestoneWritesOnceAmongRacingWriters(t *testing.T) {
+	t.Parallel()
 	base := datatest.Start(t)
 	home := t.TempDir()
 	asked := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
@@ -108,6 +111,7 @@ func TestFlushMilestoneWritesOnceAmongRacingWriters(t *testing.T) {
 // With the Data Service down the milestone is not in the log, so the flush says
 // so (503) and `mads up` does not mark the outcome recorded.
 func TestFlushMilestoneIsNotRecordedWhileDataIsDown(t *testing.T) {
+	t.Parallel()
 	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
 	t.Cleanup(down.Close)
 	home := t.TempDir()

@@ -92,6 +92,7 @@ var imageShell = &upctl.AppInfo{Kind: upctl.AppAppImage, Version: "1.0.0", Shell
 // with no click; absent update_auto_download means on. update.staged is
 // written, update.requested is not (nobody has asked yet).
 func TestAutoDownloadStagesServicesAndAppAfterACheck(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{WithApp: true})
 	e := newStageEnv(t, "v1.0.0", rel, imageShell, true)
 	if c := e.check(t); !c.UpdateAvailable {
@@ -125,6 +126,7 @@ func TestAutoDownloadStagesServicesAndAppAfterACheck(t *testing.T) {
 // Off means a check records the release and downloads nothing; turning it on
 // again acts on the next look, without waiting for the next check.
 func TestAutoDownloadOffStagesNothing(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{WithApp: true})
 	e := newStageEnv(t, "v1.0.0", rel, imageShell, true)
 	e.setAutoDownload(t, ptr(false))
@@ -143,6 +145,7 @@ func TestAutoDownloadOffStagesNothing(t *testing.T) {
 
 // A dev build learns the newest release but never takes it (decision 7).
 func TestAutoDownloadDevBuildNeverStages(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{WithApp: true})
 	e := newStageEnv(t, "v1.0.0-dirty", rel, imageShell, true)
 	if c := e.check(t); !c.DevBuild || c.UpdateAvailable {
@@ -158,6 +161,7 @@ func TestAutoDownloadDevBuildNeverStages(t *testing.T) {
 // written its state, so the watcher looks again, and stages once it appears,
 // the shell's package included.
 func TestAutoDownloadWaitsForTheSupervisor(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{WithApp: true})
 	e := newStageEnv(t, "v1.0.0", rel, imageShell, false)
 	if c := e.check(t); !c.UpdateAvailable {
@@ -172,6 +176,7 @@ func TestAutoDownloadWaitsForTheSupervisor(t *testing.T) {
 // The services may already be staged when the shell shows up (a plain `mads
 // up` first, the app opened after): the package for it is fetched then.
 func TestAutoDownloadStagesTheAppWhenTheShellAppearsLater(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{WithApp: true})
 	e := newStageEnv(t, "v1.0.0", rel, nil, true) // headless `mads up`
 	e.check(t)
@@ -186,6 +191,7 @@ func TestAutoDownloadStagesTheAppWhenTheShellAppearsLater(t *testing.T) {
 // A failed download is not retried until the next check: the status says it
 // failed, and the click (or the next check) tries again.
 func TestAutoDownloadDoesNotRetryAFailure(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{WithApp: true, CorruptApp: true})
 	e := newStageEnv(t, "v1.0.0", rel, imageShell, true)
 	e.check(t)

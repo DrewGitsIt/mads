@@ -156,6 +156,7 @@ func (e *updateEnv) stage(t *testing.T) statusJSON {
 }
 
 func TestUpdateCheckDevBuildIsNotAnError(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	for _, v := range []string{"test", "unstamped", "v1.0.0-dirty", ""} {
 		e := newReleaseEnv(t, v, rel)
@@ -167,6 +168,7 @@ func TestUpdateCheckDevBuildIsNotAnError(t *testing.T) {
 }
 
 func TestUpdateCheckAvailable(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{Notes: "big release", WithApp: true})
 	e := newReleaseEnv(t, "v1.0.0", rel)
 	c := e.check(t)
@@ -183,6 +185,7 @@ func TestUpdateCheckAvailable(t *testing.T) {
 }
 
 func TestUpdateCheckNoAppPackage(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	if c := newReleaseEnv(t, "v1.0.0", rel).check(t); !c.UpdateAvailable || c.AppUpdateAvailable {
 		t.Fatalf("check = %+v, want an update and no app notice", c)
@@ -190,6 +193,7 @@ func TestUpdateCheckNoAppPackage(t *testing.T) {
 }
 
 func TestUpdateCheckUpToDateAndOlder(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.0.0", updatetest.Options{})
 	if c := newReleaseEnv(t, "v1.0.0", rel).check(t); c.UpdateAvailable || c.Detail != "" || c.LatestVersion != "v1.0.0" {
 		t.Errorf("same version: %+v, want up to date", c)
@@ -201,6 +205,7 @@ func TestUpdateCheckUpToDateAndOlder(t *testing.T) {
 }
 
 func TestUpdateCheckFailuresAreData(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	cases := map[string]*updateEnv{
 		"unreachable":   newUpdateEnv(t, "v1.0.0", "http://127.0.0.1:1/manifest.json", rel.Keys, rel.Client),
@@ -219,6 +224,7 @@ func TestUpdateCheckFailuresAreData(t *testing.T) {
 }
 
 func TestUpdateCheckUsesConfiguredManifestURL(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	e := newUpdateEnv(t, "v1.0.0", "http://127.0.0.1:1/manifest.json", rel.Keys, rel.Client)
 	if c := e.check(t); c.UpdateAvailable {
@@ -237,6 +243,7 @@ func TestUpdateCheckUsesConfiguredManifestURL(t *testing.T) {
 // injected/default manifest is used, and the newest-known record (keyed by
 // URL) follows whichever feed is in force.
 func TestStoredManifestURLNeedsDeveloperFlag(t *testing.T) {
+	t.Parallel()
 	rc := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	stable := updatetest.Serve(t, "v1.0.5", updatetest.Options{})
 	e := newUpdateEnv(t, "v1.0.0", stable.ManifestURL, append(stable.Keys, rc.Keys...), stable.Client)
@@ -278,6 +285,7 @@ func TestStoredManifestURLNeedsDeveloperFlag(t *testing.T) {
 }
 
 func TestUpdateStatusFresh(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	st := newReleaseEnv(t, "v1.0.0", rel).status(t)
 	if st.Check != nil || st.Stage.Phase != "idle" || st.Supervisor.Present || st.PendingRequest != nil || !st.Busy.Idle() {
@@ -286,6 +294,7 @@ func TestUpdateStatusFresh(t *testing.T) {
 }
 
 func TestUpdateStageRequiresCheck(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	e := newReleaseEnv(t, "v1.0.0", rel)
 	if resp := postJSON(t, e.url+"/update/stage", nil); resp.StatusCode != http.StatusConflict {
@@ -294,6 +303,7 @@ func TestUpdateStageRequiresCheck(t *testing.T) {
 }
 
 func TestUpdateStageAndApply(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	e := newReleaseEnv(t, "v1.0.0", rel)
 
@@ -375,6 +385,7 @@ func TestUpdateStageAndApply(t *testing.T) {
 
 // A staged release is found on disk, so it survives a Router restart.
 func TestUpdateStagedSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	e := newReleaseEnv(t, "v1.0.0", rel)
 	e.check(t)
@@ -391,6 +402,7 @@ func TestUpdateStagedSurvivesRestart(t *testing.T) {
 // rather than failing or starting another, and a paired device's asking is
 // what the staged milestone then names.
 func TestUpdateStageOneAtATime(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{Delay: 400 * time.Millisecond})
 	e := newReleaseEnv(t, "v1.0.0", rel)
 	e.check(t)
@@ -419,6 +431,7 @@ func TestUpdateStageOneAtATime(t *testing.T) {
 }
 
 func TestUpdateStageFailureIsReported(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	e := newReleaseEnv(t, "v1.0.0", rel)
 	e.check(t)
@@ -431,6 +444,7 @@ func TestUpdateStageFailureIsReported(t *testing.T) {
 }
 
 func TestUpdateStatusReportsBusy(t *testing.T) {
+	t.Parallel()
 	e := newUpdateEnv(t, "v1.0.0", "http://127.0.0.1:1/manifest.json", nil, nil)
 	e.busy.Store(upctl.Busy{Turns: 2, PipelineTasks: 1})
 	if b := e.status(t).Busy; b.Turns != 2 || b.PipelineTasks != 1 {
@@ -439,6 +453,7 @@ func TestUpdateStatusReportsBusy(t *testing.T) {
 }
 
 func TestUpdateStatusFailsWhenBusyUnknown(t *testing.T) {
+	t.Parallel()
 	// Not knowing the busy count must never read as idle to mads up.
 	srv := api.New(api.Options{
 		Data: dataclient.New(datatest.Start(t), "update"), Home: t.TempDir(), Version: "v1.0.0",

@@ -48,6 +48,7 @@ func (e *updateEnv) behind(t *testing.T, versions ...string) behindJSON {
 
 // Decision 24: the last verified check survives a restart, privately.
 func TestNewestKnownPersistsAcrossRestart(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{Notes: "n"})
 	e := newReleaseEnv(t, "v1.0.0", rel)
 	if nk := e.newest(t); nk != nil {
@@ -74,6 +75,7 @@ func TestNewestKnownPersistsAcrossRestart(t *testing.T) {
 
 // Up to date is still a verified check, and a failed one never replaces it.
 func TestNewestKnownFailedCheckKeepsIt(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	e := newReleaseEnv(t, "v1.1.0", rel) // up to date
 	e.check(t)
@@ -105,6 +107,7 @@ func (failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
 
 // A different manifest URL is a different feed: its answer isn't ours.
 func TestNewestKnownIgnoredForAnotherManifestURL(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	e := newReleaseEnv(t, "v1.0.0", rel)
 	e.check(t)
@@ -122,6 +125,7 @@ func TestNewestKnownIgnoredForAnotherManifestURL(t *testing.T) {
 // dev device must be able to tell its paired devices they are behind, and
 // offer to update them (Drew, 2026-12-03).
 func TestDevBuildKeepsNewestKnown(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	for _, v := range []string{"v1.0.0-dirty", "test", "unstamped"} {
 		e := newReleaseEnv(t, v, rel)
@@ -140,6 +144,7 @@ func TestDevBuildKeepsNewestKnown(t *testing.T) {
 }
 
 func TestBehindListsOnlyOlderCleanReleases(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	e := newReleaseEnv(t, "v1.0.0", rel)
 	if b := e.behind(t, "v1.0.0"); b.NewestKnown != nil || len(b.Behind) != 0 {
@@ -164,6 +169,7 @@ func TestBehindListsOnlyOlderCleanReleases(t *testing.T) {
 // newest_newer is what the Settings dot reads from the saved check alone: a
 // release build behind the newest known, never a dev build, never the newest.
 func TestStatusNewestNewer(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	for _, tc := range []struct {
 		version string

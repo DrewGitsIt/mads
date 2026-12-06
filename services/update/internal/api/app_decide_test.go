@@ -8,6 +8,7 @@ import (
 )
 
 func TestDecideApp(t *testing.T) {
+	t.Parallel()
 	appimage := &upctl.AppInfo{Kind: upctl.AppAppImage, Version: "0.9.0", ShellAPI: 1, Path: "/x/mads.AppImage"}
 	staged := &update.StagedApp{Version: "v1.0.0", Kind: upctl.AppAppImage, Name: "mads.AppImage", Dir: "/s"}
 	cases := []struct {
@@ -55,6 +56,7 @@ func TestDecideApp(t *testing.T) {
 }
 
 func TestShellGate(t *testing.T) {
+	t.Parallel()
 	app := func(api int) *upctl.AppInfo { return &upctl.AppInfo{Kind: upctl.AppAppImage, ShellAPI: api} }
 	cases := []struct {
 		name      string

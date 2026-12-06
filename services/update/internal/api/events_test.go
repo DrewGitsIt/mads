@@ -64,6 +64,7 @@ func newWatchedServer(t *testing.T, version, base, home string) *api.Server {
 // staged when the release is installed (the download is automatic or a click,
 // before anyone asks for the switch), requested when the user asks for it.
 func TestLocalUpdateWritesStagedThenRequested(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	e := newReleaseEnv(t, "v1.0.0", rel)
 	e.check(t)
@@ -105,6 +106,7 @@ func TestLocalUpdateWritesStagedThenRequested(t *testing.T) {
 // own verified check offers; its By lands in the staged event, the apply
 // request file and the status.
 func TestStageNamedVersionAndBy(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	by := &upctl.By{Device: "FP-MAC", Name: "mac"}
 
@@ -182,6 +184,7 @@ func TestStageNamedVersionAndBy(t *testing.T) {
 
 // A request file written before By existed reads, and has none.
 func TestRequestWithoutByReads(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(home, "run"), 0o700); err != nil {
 		t.Fatal(err)
@@ -207,6 +210,7 @@ func writeSwitch(t *testing.T, home string, sw upctl.SwitchState) {
 // of the Update Service, or the state being rewritten (a warning added
 // stamps a new time) , but again for a new request.
 func TestSwitchedIsWrittenExactlyOnce(t *testing.T) {
+	t.Parallel()
 	base := datatest.Start(t)
 	home := t.TempDir()
 	ctx := context.Background()
@@ -263,6 +267,7 @@ func TestSwitchedIsWrittenExactlyOnce(t *testing.T) {
 }
 
 func TestRolledBackAndFailedAreWrittenOnce(t *testing.T) {
+	t.Parallel()
 	base := datatest.Start(t)
 	home := t.TempDir()
 	ctx := context.Background()
@@ -291,6 +296,7 @@ func TestRolledBackAndFailedAreWrittenOnce(t *testing.T) {
 
 // Waiting is once per episode (a request), not per busy count or poll.
 func TestWaitingIsWrittenOncePerEpisode(t *testing.T) {
+	t.Parallel()
 	base := datatest.Start(t)
 	home := t.TempDir()
 	ctx := context.Background()
@@ -332,6 +338,7 @@ func TestWaitingIsWrittenOncePerEpisode(t *testing.T) {
 // A Data Service that is down leaves the milestone to be written on the
 // next pass, not lost and not remembered as written.
 func TestMilestoneRetriesWhenDataIsDown(t *testing.T) {
+	t.Parallel()
 	base := datatest.Start(t)
 	home := t.TempDir()
 	ctx := context.Background()

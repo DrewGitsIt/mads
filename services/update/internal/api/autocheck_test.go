@@ -127,6 +127,7 @@ func (a *autoEnv) getConfig(t *testing.T) contracts.Config { return a.e.getConfi
 func ptr(b bool) *bool { return &b }
 
 func TestAutoCheckRunsAtStartThenAboutDaily(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	a := startAuto(t, "v1.0.0", rel.ManifestURL, rel.Keys, rel.Client, 0.5)
 	// The start check happens before the first wait.
@@ -157,6 +158,7 @@ func TestAutoCheckRunsAtStartThenAboutDaily(t *testing.T) {
 }
 
 func TestAutoCheckJitterBounds(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		rnd  float64
@@ -181,6 +183,7 @@ func TestAutoCheckJitterBounds(t *testing.T) {
 }
 
 func TestAutoCheckOffSwitchIsLive(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	a := startAutoOff(t, rel)
 	// Off from the start: no fetch, and the scheduler comes back soon to
@@ -229,6 +232,7 @@ func startAutoOff(t *testing.T, rel *updatetest.Release) *autoEnv {
 }
 
 func TestAutoCheckUsesTheResolvedManifestURL(t *testing.T) {
+	t.Parallel()
 	stable := updatetest.Serve(t, "v1.0.5", updatetest.Options{})
 	rc := updatetest.Serve(t, "v1.1.0-rc.1", updatetest.Options{})
 	keys := append(append([]ed25519.PublicKey{}, stable.Keys...), rc.Keys...)
@@ -260,6 +264,7 @@ func TestAutoCheckUsesTheResolvedManifestURL(t *testing.T) {
 }
 
 func TestAutoCheckOnADevBuildRecordsButOffersNothing(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{})
 	a := startAuto(t, "dev", rel.ManifestURL, rel.Keys, rel.Client, 0.5)
 	a.nextWait(t)

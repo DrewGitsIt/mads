@@ -98,6 +98,7 @@ func (e *appEnv) apply(t *testing.T) (int, string) {
 }
 
 func TestAppStagedWithServices(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{AppKinds: []string{upctl.AppAppImage, upctl.AppDeb}})
 	e := newAppEnv(t, "v1.0.0", rel, &upctl.AppInfo{Kind: upctl.AppAppImage, Version: "1.0.0", ShellAPI: 1, Path: "/x/mads.AppImage"})
 	if c := e.check(t); !c.UpdateAvailable || !c.AppUpdateAvailable {
@@ -137,6 +138,7 @@ func TestAppStagedWithServices(t *testing.T) {
 }
 
 func TestAppDebKindStagesTheDeb(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{AppKinds: []string{upctl.AppAppImage, upctl.AppDeb}})
 	e := newAppEnv(t, "v1.0.0", rel, &upctl.AppInfo{Kind: upctl.AppDeb, Version: "1.0.0", ShellAPI: 1})
 	e.check(t)
@@ -148,6 +150,7 @@ func TestAppDebKindStagesTheDeb(t *testing.T) {
 }
 
 func TestAppHeadlessAndUnknownShellStageNothing(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{WithApp: true})
 	for name, app := range map[string]*upctl.AppInfo{"none": {Kind: upctl.AppNone}, "no up.json app": nil} {
 		e := newAppEnv(t, "v1.0.0", rel, app)
@@ -163,6 +166,7 @@ func TestAppHeadlessAndUnknownShellStageNothing(t *testing.T) {
 }
 
 func TestAppDownloadFailureLeavesServicesStaged(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{WithApp: true, CorruptApp: true})
 	e := newAppEnv(t, "v1.0.0", rel, &upctl.AppInfo{Kind: upctl.AppAppImage, Version: "1.0.0", ShellAPI: 1})
 	e.check(t)
@@ -179,6 +183,7 @@ func TestAppDownloadFailureLeavesServicesStaged(t *testing.T) {
 }
 
 func TestAppNoPackageForThisKind(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{WithApp: true}) // an AppImage only
 	e := newAppEnv(t, "v1.0.0", rel, &upctl.AppInfo{Kind: upctl.AppMac, Version: "1.0.0", ShellAPI: 1, Path: "/Applications/mads.app"})
 	if c := e.check(t); !c.UpdateAvailable || c.AppUpdateAvailable {
@@ -192,6 +197,7 @@ func TestAppNoPackageForThisKind(t *testing.T) {
 }
 
 func TestAppOnlyUpdateWhenServicesAreCurrent(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{WithApp: true})
 	// The services already run v1.1.0 (switched without the app); the app lags.
 	e := newAppEnv(t, "v1.1.0", rel, &upctl.AppInfo{Kind: upctl.AppAppImage, Version: "1.0.0", ShellAPI: 1})
@@ -226,6 +232,7 @@ func TestAppOnlyUpdateWhenServicesAreCurrent(t *testing.T) {
 }
 
 func TestShellAPIGateRefusesApplyUntilAppInstalled(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{WithApp: true, ShellAPI: 2})
 	e := newAppEnv(t, "v1.0.0", rel, &upctl.AppInfo{Kind: upctl.AppAppImage, Version: "1.0.0", ShellAPI: 1})
 	e.check(t)
@@ -250,6 +257,7 @@ func TestShellAPIGateRefusesApplyUntilAppInstalled(t *testing.T) {
 }
 
 func TestShellAPIGateAllowsWhenNoShellOrEnough(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{WithApp: true, ShellAPI: 2})
 	for name, app := range map[string]*upctl.AppInfo{
 		"headless":     {Kind: upctl.AppNone},
@@ -266,6 +274,7 @@ func TestShellAPIGateAllowsWhenNoShellOrEnough(t *testing.T) {
 }
 
 func TestShellAPIGateUsesTheSignedManifestOnDisk(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{WithApp: true, ShellAPI: 2})
 	app := &upctl.AppInfo{Kind: upctl.AppAppImage, Version: "1.0.0", ShellAPI: 1}
 	e := newAppEnv(t, "v1.0.0", rel, app)

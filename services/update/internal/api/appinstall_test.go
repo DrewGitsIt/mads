@@ -34,6 +34,7 @@ func (e *appEnv) install(t *testing.T) (int, string) {
 }
 
 func TestAppInstallForShellWithoutBridge(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{AppKinds: []string{upctl.AppAppImage}})
 	dest, old := oldAppImage(t)
 	e := newAppEnv(t, "v1.0.0", rel, &upctl.AppInfo{
@@ -72,6 +73,7 @@ func TestAppInstallForShellWithoutBridge(t *testing.T) {
 }
 
 func TestAppInstallRefusals(t *testing.T) {
+	t.Parallel()
 	rel := updatetest.Serve(t, "v1.1.0", updatetest.Options{AppKinds: []string{upctl.AppAppImage}})
 	t.Run("a shell that installs itself", func(t *testing.T) {
 		dest, _ := oldAppImage(t)
