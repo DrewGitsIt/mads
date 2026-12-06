@@ -1,0 +1,17 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "electron/main.ts",
+    "electron/preload.ts",
+    "electron/pty/shellHost.ts",
+    "e2e/**/*.spec.ts",
+    "e2e/globalSetup.ts",
+    "e2e/perf/*.perf.ts",
+    "e2e/perf/globalTeardown.ts",
+    "e2e/perf/*.config.ts",
+    "vitest.orphanGuard.cjs"
+  ],
+  "project": ["src/**/*.{ts,tsx}", "electron/**/*.ts", "e2e/**/*.ts", "*.ts", "*.cjs"],
+  "ignoreBinaries": ["go", "sqlite3", "netstat", "electron-builder"],
+  "ignoreDependencies": ["electron-builder", "@types/dompurify"]
+}

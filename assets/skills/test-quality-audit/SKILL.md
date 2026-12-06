@@ -1,0 +1,277 @@
+---
+name: test-quality-audit
+description: Audit this repo's tests and CI with measuring tools (mutation testing, dead code, coverage, slow and order-dependent tests), cross-reference the results with tools/testquality, and propose evidence-backed fixes. Use for a CI/test-quality review of mads; the first pass audits and proposes only.
+---
+
+# Auditing mads's tests and CI
+
+You are reviewing how well this repo's tests protect the product, and how
+CI spends its time. Every claim you make must come from a tool's output, with
+a pointer to the raw record. Your opinion of a test is not evidence.
+
+Everything below was learned by running these tools on parts of this repo in
+December 2026 (pkg/update, pkg/upctl, services/update/internal/api,
+ui/electron/links.ts, the update view model, one component, and whole-repo
+dead code, coverage and shuffle runs). Where something wasn't tried, it says
+so; numbers outside those areas are yours to find. If you find this manual wrong,
+say where in your feedback section; that is part of the job.
+
+## Rules (hard; read before anything else)
+
+1. **This pass audits and proposes.** Write findings and proposed diffs. Change
+   nothing on main; open nothing. Drew approves changes.
+2. **The quality baseline may not go backwards.** Any proposed change must
+   show, before and after, for the packages it touches: mutation efficacy or
+   score, coverage, and test count (unless the change is a justified
+   deletion, below). Main's CI and the release upgrade test must stay green.
+3. **Never propose**: skipping a test; weakening an assertion; adding retries;
+   raising a timeout without naming the root cause; removing a CI job or
+   making one non-blocking; changing product code in a test-quality change.
+4. **Deleting a test is allowed only with evidence** that it protects
+   nothing, meeting one of:
+   - **No unique kills:** in a Stryker report run with `disableBail: true`,
+     every mutant it kills is also killed by another test
+     (`stryker-tests.tsv` from tools/testquality). For Go, which has no
+     per-test attribution: remove it in a scratch copy and show the package's
+     gremlins efficacy and coverage don't change.
+   - It only exercises dead code or test-only scaffolding deleted in the
+     same proposal.
+   - It duplicates another test (same covered lines, same killed mutants).
+
+   Zero unique kills makes a test a *candidate*, not a verdict: a short,
+   readable test of the basic case ("splits plain words") can be worth
+   keeping as documentation. Say which you recommend and why. Never delete a
+   test because it is flaky or slow: fix the cause, or speed it up.
+5. **Deleting product code** (dead code) is a separate proposal from test
+   changes, with: callers searched across all build tags (`perf`,
+   `updatetest`, `mesh_loopback`, `release_gate`) and in `ui/`, the doc
+   comment checked for intent ("parked", "legacy", "redesign"), and a note that
+   the release build and the macOS CI job must pass. `deadcode` cannot see
+   reflection, build tags or Electron entry points.
+6. **A new or rewritten test must prove itself:** it fails with the mutant
+   it targets applied by hand (scratch copy) and passes on the real code.
+   This rules out tests that pin incidental strings, and equivalent mutants.
+7. **Isolation.** Work in a git worktree off `prod/main`. Never touch
+   `~/.mads`, `~/.config/mads-ui`, or ports 17373-17380, and never stop or
+   restart a running mads, Electron or AppImage process. A live mads may be
+   running on this machine. After every mutation run, `git status` must be
+   clean (an interrupted run can leave a mutated file).
+8. **Install tools outside the repo** (`/tmp/...`), pinned. The only
+   repo-local addition allowed is `npm i --no-save` inside your worktree's
+   `ui/`. Don't touch `go.mod`, `package.json` or a lockfile.
+
+## Tools (versions and commands that worked here)
+
+Set up once:
+
+```sh
+W=/tmp/tqa                      # your scratch dir: tool installs, outputs
+mkdir -p $W/out
+GOBIN=$W/bin go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.7.0
+GOBIN=$W/bin go install golang.org/x/tools/cmd/deadcode@v0.53.0
+GOBIN=$W/bin go install gotest.tools/gotestsum@v1.13.0
+cd $W && npm i @stryker-mutator/core@10.1.1 @stryker-mutator/vitest-runner@10.1.1 \
+  typescript@5.9.3 knip@6.52.0
+```
+
+`typescript@5.9.3` must be pinned: npm otherwise picks 7.x, which crashes
+Stryker (`ts.parseConfigFileTextToJson is not a function`).
+
+### Go: mutation testing (gremlins)
+
+```sh
+gremlins unleash ./pkg/update -o $W/out/g-pkg_update.json            # counts, JSON
+gremlins unleash ./pkg/update -S l --output-diff-statuses l \
+  > $W/out/g-pkg_update.txt                                          # LIVED + their diffs
+```
+
+- **One package per run**, from the repo root. Time: `pkg/upctl` 3 s,
+  `pkg/update` 61 s, `services/update/internal/api` 6 m 47 s. Run big
+  packages in the background with a 15-minute cap.
+- **Output names files by base name only** (`app.go:54:51`); the JSON has no
+  directory either. Always record which package a result came from (the
+  normaliser needs it).
+- **The default timeouts worked**; the timeout trap reported elsewhere didn't
+  happen. A `TIMED OUT` mutant was a real hang: count it as killed.
+- `--diff <rev>` re-runs the **whole package** if it had no changes in the
+  range. Check `git diff --stat <rev> -- <pkg>` first.
+- **Triage of LIVED** (about half were real in pure logic):
+  - likely real: `CONDITIONALS_BOUNDARY`/`ARITHMETIC_BASE` on version
+    comparison, size caps, parsing (e.g. `pkg/update/stage.go:347`, the
+    1 GiB unpack cap, has no test);
+  - noise: negating `err != nil` after Close/Chmod/Write (needs fault
+    injection);
+  - equivalent: `> 0` on a value whose zero is the default.
+
+### Go: dead code (deadcode)
+
+```sh
+GOTOOLCHAIN=local deadcode -test -json ./... > $W/out/deadcode.json
+```
+
+- `GOTOOLCHAIN=local` is needed: otherwise the repo's go1.27 toolchain loads
+  and deadcode fails with "generic method requires go1.27 or later".
+- **Always `-test`.** Without it: 164 findings, 156 of them test-only
+  helpers. With it: 8 unreachable functions.
+- It also reports a Go package inside `ui/node_modules` (flatted). Ignore
+  anything under `node_modules` (the normaliser drops it).
+- Repeat with `-tags perf` (one more finding there). The other tags changed
+  nothing.
+
+### Go: coverage and timing
+
+```sh
+go test -count=1 -coverprofile=$W/out/cov-pkg_update.out ./pkg/update
+gotestsum --jsonfile $W/out/gts.json --format pkgname -- -count=1 ./pkg/... ./services/update/...
+gotestsum tool slowest --jsonfile $W/out/gts.json --num 15
+go test -count=3 -shuffle=on ./pkg/upctl ./pkg/update     # order dependence
+```
+
+- Per-package profiles are cheap. A repo-wide `-coverpkg=./...` run takes
+  about 3 minutes and writes a 300 MB profile, and some tests use ports
+  17373-17380. **Run repo-wide suites in CI or an isolated network namespace,
+  never next to a live install.** Delete the big profile afterwards.
+- Coverage that comes mostly from other packages' tests: `pkg/dataclient`
+  is 51% on its own, 95% overall. Look at this when judging the test
+  pyramid. Only 6 test files use `-short`, so `-short` is not a unit-only
+  switch.
+- Slowest test in the trial: `TestAutoDownloadStagesTheAppWhenTheShellAppearsLater`,
+  10.2 s, about 40% of its package. Shuffled Go runs found no order
+  dependence.
+
+### UI: mutation testing (StrykerJS)
+
+Stryker can't use `ui/vitest.config.ts`: it crashes in the sandbox (`EISDIR`
+on `electron`). Give it a narrow vitest config per target, listing only that
+target's tests. Templates are in this skill's `config/` directory.
+
+```sh
+cd <worktree>/ui
+sed "s#__TESTS__#electron/links.test.ts#" <skill>/config/vitest.target.config.mjs > $W/vitest.target.config.mjs
+sed -e "s#__WORK__#$W#g" -e "s#__TARGET__#electron/links.ts#" -e "s#__NAME__#links#" \
+  <skill>/config/stryker.template.json > $W/stryker.links.json
+$W/node_modules/.bin/stryker run $W/stryker.links.json
+```
+
+- **`disableBail: true` is required** (it's in the template). With bail on,
+  each mutant records only its first killer, so "unique kills" are
+  meaningless and a test that merely ran later looks useless.
+  tools/testquality warns when a report is bail-limited.
+- Time: `updateView.ts` plus `links.ts` took 1.5 min; one component 20 s.
+  Leave out the TypeScript checker: it turns many mutants into compile errors
+  and is 6x slower (8m51s), worth it only with `incremental: true`.
+- **Noise among survivors (about a third):** string literals in lookup tables
+  (`links.ts:97-100`, 26 mutants); tone and text strings; optional chaining
+  on values that are never undefined. Don't write tests that pin these.
+- **Real in the trial:** `splitCommand` trailing backslash and escapes in
+  double quotes (`links.ts:143,148`), bare `~` (`links.ts:75`),
+  `updateView.ts:94` and `:101`.
+- **Scope:** logic modules first (state/view models, parsers, `electron/*`
+  helpers). Component files score low on catch blocks no test reaches. Fine,
+  but lower value.
+
+### UI: dead code (knip)
+
+```sh
+cd <worktree>/ui && $W/node_modules/.bin/knip --no-progress -c <skill>/config/knip.json --reporter json > $W/out/knip.json
+```
+
+- Without the config: 9 false-positive "unused files" (Electron main/preload,
+  shell host, perf). With it: files, dependencies and binaries are clean, so
+  **any new entry there is probably real**.
+- About 196 "unused exports" remain. Every one sampled was an `export` keyword
+  on something still used in its own file. That's low priority, not a
+  test-quality finding. Don't spend the budget on them.
+- **Don't use `--production`:** it reported 10 real dependencies as unused.
+
+### UI: coverage and order dependence
+
+```sh
+cd <worktree>/ui && npm i --no-save --no-audit --no-fund @vitest/coverage-v8@3.2.7
+npx vitest run --coverage --coverage.reporter=json-summary --coverage.reportsDirectory=$W/out/ui-cov
+npx vitest run --sequence.shuffle --sequence.seed=1 > $W/out/ui-shuffle-1.txt 2>&1
+```
+
+- `@vitest/coverage-v8` must match vitest (3.2.7); the latest is 5.x and
+  won't do. The text table truncates names, so use `json-summary`.
+- Unit coverage is about 86% of lines. Files at 0% were entry points and
+  demos. On the UI side the pyramid isn't inverted: report only real code at
+  0% and files under 60% with at least 40 lines.
+- **Shuffle found real order dependence:** `src/files/DiffViewer/DiffViewer.test.tsx`
+  and `src/files/useChangeSet.test.ts` fail deterministically with seeds 1
+  and 2 (14 and 11 failures) and pass in file order. Reproduce on the two
+  files alone with the same seed. In DiffViewer, one 5 s timeout is followed
+  by a cascade of `Should not already be working`: **the first failure is
+  the finding, the rest is fallout.** `useChangeSet` leaks module-level store
+  state between tests. Fix the leak; don't reorder the tests.
+- Playwright: `npm run test:e2e -- <specs> --repeat-each 2` (always through
+  `npm run test:e2e`, which loads the config; build first). The three specs
+  tried were clean. The suite is single-worker by design (shared backend);
+  don't propose parallelism without per-worker backends.
+
+## Cross-referencing: tools/testquality
+
+Don't join tool outputs by hand. Save each output, then:
+
+```sh
+go run ./tools/testquality --out $W/report \
+  --gremlins ./pkg/update=$W/out/g-pkg_update.json \
+  --gremlins-text ./pkg/update=$W/out/g-pkg_update.txt \
+  --deadcode $W/out/deadcode.json \
+  --gocover $W/out/cov-pkg_update.out --gotestsum $W/out/gts.json \
+  --stryker $W/stryker-links.json --knip $W/out/knip.json \
+  --vitest-coverage $W/out/ui-cov/coverage-summary.json \
+  --vitest-shuffle $W/out/ui-shuffle-1.txt
+```
+
+(or list the same in a `--manifest` file, one `<flag> <value>` per line).
+It writes:
+
+- `findings.jsonl`: one finding per line, repo-relative path, enclosing
+  function, and `raw`, a pointer to the record in the tool's output. Quote
+  `raw` with every claim.
+- `files.tsv`: per-file rollup, most signal first. **Start triage here.**
+- `crossref.md`: the joins:
+  - a surviving mutant on an uncovered line means a test is missing;
+  - on a covered line, the test doesn't check the right thing;
+  - inside an unreachable function: delete the code, don't add a test;
+  - tests with zero unique kills;
+  - the slowest tests.
+- `stryker-tests.tsv`: kills, unique kills and mutants touched per test.
+
+Known limits: TS findings have no enclosing symbol; Go `switch` case lines
+have no coverage blocks, so mutants there come out as "cannot tell"; the
+shuffle parser reports every cascading failure (use the first per file).
+
+## Order of work and budget
+
+1. Setup, then **cheap whole-repo signals first**: `deadcode`, knip,
+   per-package Go coverage, UI coverage, gotestsum timings, one shuffled
+   vitest run. These take minutes in total.
+2. Run tools/testquality and read `files.tsv` and `crossref.md`. Pick
+   mutation targets: logic-heavy packages and files with the most signal.
+3. **Mutation testing on chosen targets only**, one package or file per
+   run. Budget about 30 minutes of mutation runtime per round; record what
+   you ran.
+4. Re-run tools/testquality with the mutation results, then triage each
+   finding: real gap / equivalent / noise / dead code. Write the reason.
+5. Write the report (below). Stop there.
+
+## The report
+
+Write to `docs/ci-review/<date>/` in your worktree (not committed unless
+Drew asks): the raw outputs, the tools/testquality outputs, and
+`REPORT.md` with:
+
+1. **What was run:** each command, version, scope and time.
+2. **Findings, ranked by impact:** real test gaps (with the surviving mutant
+   and a proposed test that kills it), order-dependent tests (root cause),
+   dead code (with the rule-5 evidence), deletion candidates (with the
+   rule-4 criterion and the before/after numbers), CI time (the slowest jobs
+   and tests and why).
+   For each: evidence (`raw` pointers), verdict, proposed change, and the
+   baseline numbers it must hold.
+3. **What you didn't do and why.**
+4. **Feedback on this manual and the tools:** where it was wrong, what was
+   missing, which tool misled you, what tools/testquality got wrong or
+   couldn't join. This section is how the next pass gets better. Be specific.
