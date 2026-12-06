@@ -6,6 +6,24 @@ import (
 	"time"
 )
 
+// waitQueued waits until q holds n tickets (taken and waiting).
+func waitQueued(t *testing.T, q *landQueue, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		q.mu.Lock()
+		got := len(q.waiters)
+		q.mu.Unlock()
+		if got >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("queue holds %d tickets, want %d", got, n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 // landQueue must serialize land attempts in stable FIFO order (spec:
 // "Exactly one land attempt at a time; queue order is stable FIFO") — a bare
 // sync.Mutex doesn't guarantee arrival order under contention, which is why
@@ -22,20 +40,19 @@ func TestLandQueueFIFO(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			// Staggered arrival: each goroutine enqueues (acquire's initial
-			// lock+append, before it blocks) well after the previous one, so
-			// the queue's waiter order matches i even though every ticket
-			// here blocks on ticket 0 until it releases below.
-			time.Sleep(time.Duration(i) * 10 * time.Millisecond)
 			release := q.acquire()
 			mu.Lock()
 			order = append(order, i)
 			mu.Unlock()
 			release()
 		}(i)
+		// Arrival order is the order tickets join the queue, so wait until
+		// this one has joined before starting the next (ticket 0 plus i+1).
+		// A sleep between starts only made that likely: on a loaded runner
+		// goroutine 4 enqueued before 3.
+		waitQueued(t, &q, i+2)
 	}
 
-	time.Sleep(time.Duration(n)*10*time.Millisecond + 50*time.Millisecond)
 	release0()
 	wg.Wait()
 
