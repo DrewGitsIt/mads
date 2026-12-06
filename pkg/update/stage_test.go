@@ -120,7 +120,7 @@ func makeTarball(t *testing.T, es []tarEntry) []byte {
 	for _, e := range es {
 		h := e.hdr
 		sum := sha256.New()
-		fmt.Fprintf(sum, "%+v\x00", h)
+		_, _ = fmt.Fprintf(sum, "%+v\x00", h)
 		sum.Write(e.body)
 		key := string(sum.Sum(nil))
 		if m, ok := memberCache.Load(key); ok {
