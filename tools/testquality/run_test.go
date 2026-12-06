@@ -72,7 +72,8 @@ func TestCrossrefJoinsOnSyntheticRepo(t *testing.T) {
 	md := readFile(t, filepath.Join(out, "crossref.md"))
 
 	needs := section(t, md, "### 1a.", "### 1b.")
-	if !strings.Contains(needs, "pkg/foo/foo.go:21") || !strings.Contains(needs, "Uncovered") {
+	// 1a is a per-function rollup: Uncovered starts at line 20, its mutant is at 21.
+	if !strings.Contains(needs, "pkg/foo/foo.go:20` Uncovered | 1 | 1 | 0 | 0 | 0%") {
 		t.Errorf("Uncovered's NOT COVERED mutant should need a test:\n%s", needs)
 	}
 	noAssert := section(t, md, "### 1b.", "### 1c.")
@@ -104,7 +105,7 @@ func TestCrossrefJoinsOnSyntheticRepo(t *testing.T) {
 	}
 
 	tsv := strings.Split(strings.TrimSpace(readFile(t, filepath.Join(out, "files.tsv"))), "\n")
-	if tsv[0] != "path\tline_cov_pct\tlived\tno_coverage\tunreachable_funcs\tunused_exports\tunused_file\torder_dependent\tother\tscore" {
+	if tsv[0] != "path\tline_cov_pct\tlived\tno_coverage\tunreachable_funcs\tunused_exports\tunused_file\torder_dependent\tother\thelper\tscore" {
 		t.Errorf("header = %q", tsv[0])
 	}
 	cols := strings.Split(tsv[1], "\t")

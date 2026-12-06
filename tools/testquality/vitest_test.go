@@ -22,7 +22,7 @@ func TestVitestCoveragePathsAreRebasedToUI(t *testing.T) {
 	if len(cs) != 4 {
 		t.Errorf("got %d files, want 4 (total is not a file)", len(cs))
 	}
-	fs := vitestCovFindings(cs, 50)
+	fs := vitestCovFindings(cs, 50, nil)
 	f := findOne(t, fs, func(f Finding) bool { return f.Path == "ui/vitest.electron.config.ts" })
 	if f.Kind != "low_coverage" || f.Raw.Ptr == "" || !strings.HasPrefix(f.Status, "0.0") {
 		t.Errorf("finding = %+v", f)

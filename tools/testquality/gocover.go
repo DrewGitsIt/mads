@@ -175,10 +175,14 @@ func (c *goCover) sortedFiles() []string {
 }
 
 // coverFindings emits low_coverage for every function whose statement
-// coverage is under threshold percent.
-func coverFindings(c *goCover, src *goSrc, threshold float64) []Finding {
+// coverage is under threshold percent. Files the policy excludes and Go
+// test-helper packages (whose 0% is by design) produce none.
+func coverFindings(c *goCover, src *goSrc, threshold float64, pol *policy) []Finding {
 	var out []Finding
 	for _, file := range c.sortedFiles() {
+		if pol != nil && (pol.excluded(file) || pol.helperGo(file)) {
+			continue
+		}
 		for _, fn := range src.funcsOf(file) {
 			cv, st, first := c.funcStats(file, fn)
 			if st == 0 {

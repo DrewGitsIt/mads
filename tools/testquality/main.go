@@ -6,11 +6,14 @@
 //	    --gremlins ./pkg/update=update.json --gremlins-text ./pkg/update=g-update.txt \
 //	    --deadcode dct.json --gocover cov.out --gotestsum gts.json \
 //	    --stryker report.json --knip knip.json \
-//	    --vitest-coverage coverage-summary.json --vitest-shuffle shuffle.txt
+//	    --vitest-coverage coverage-summary.json --vitest-shuffle shuffle.txt \
+//	    --vitest-json vitest-timings.json.gz
 //
 // Every input is optional and every flag repeatable. The same inputs may be
 // listed in a --manifest file, one "<flag> <value>" per line ('#' comments),
-// with relative file names resolved against the manifest's directory.
+// with relative file names resolved against the manifest's directory. The
+// `raw` pointers in the outputs are then relative to that directory too (or to
+// --raw-base), so they keep resolving after the inputs are copied elsewhere.
 //
 // Outputs in --out: findings.jsonl (one normalized finding per line, each with
 // a pointer back to the original record), files.tsv (per-file rollup, most
@@ -41,6 +44,10 @@ type config struct {
 	GoCover, Gotestsum                   multi
 	Stryker, Knip                        multi
 	VitestCov, VitestShuffle             multi
+	VitestJSON                           multi
+	CovExclude, HelperSuffix             multi
+	RawBase                              string
+	HelperNoTests                        bool
 	SlowN                                int
 	SlowSec, LowCov                      float64
 }
@@ -62,6 +69,11 @@ func newFlagSet(c *config) *flag.FlagSet {
 	fs.Var(&c.Knip, "knip", "knip --reporter json output (repeatable)")
 	fs.Var(&c.VitestCov, "vitest-coverage", "vitest v8 coverage-summary.json (repeatable)")
 	fs.Var(&c.VitestShuffle, "vitest-shuffle", "vitest text output of a shuffled run (repeatable)")
+	fs.Var(&c.VitestJSON, "vitest-json", "vitest --reporter=json output, optionally gzipped (repeatable); per-test durations")
+	fs.Var(&c.CovExclude, "cov-exclude", "repo-relative glob (** crosses dirs) excluded from low_coverage findings (repeatable; replaces the default <ui-dir>/e2e/**; pass '' to exclude nothing)")
+	fs.Var(&c.HelperSuffix, "helper-suffix", "Go package dir-name suffix marking a test-helper package (repeatable; replaces the default \"test\")")
+	fs.BoolVar(&c.HelperNoTests, "helper-no-tests", true, "also treat a Go package dir with no _test.go of its own as a test-helper package")
+	fs.StringVar(&c.RawBase, "raw-base", "", "directory raw pointers are written relative to (default: the manifest's directory when --manifest is used, else paths as given)")
 	fs.IntVar(&c.SlowN, "slow-n", 15, "how many slowest tests crossref.md lists")
 	fs.Float64Var(&c.SlowSec, "slow-sec", 1.0, "seconds at or over which a leaf test becomes a slow_test finding")
 	fs.Float64Var(&c.LowCov, "low-cov", 50, "percent under which a Go function / TS file becomes a low_coverage finding")
@@ -98,7 +110,7 @@ func applyManifest(fs *flag.FlagSet, file string) error {
 				return fmt.Errorf("%s:%d: %s wants <pkgdir>=<file>", file, n, name)
 			}
 			val = pkg + "=" + resolveAgainst(dir, p)
-		case "deadcode", "deadcode-text", "gocover", "gotestsum", "stryker", "knip", "vitest-coverage", "vitest-shuffle":
+		case "deadcode", "deadcode-text", "gocover", "gotestsum", "stryker", "knip", "vitest-coverage", "vitest-shuffle", "vitest-json":
 			val = resolveAgainst(dir, val)
 		}
 		if err := fs.Set(name, val); err != nil {
@@ -159,6 +171,9 @@ func mainErr(args []string) error {
 	if m := fs.Lookup("manifest").Value.String(); m != "" {
 		if err := applyManifest(fs, m); err != nil {
 			return err
+		}
+		if c.RawBase == "" {
+			c.RawBase = filepath.Dir(m)
 		}
 	}
 	if c.Out == "" {

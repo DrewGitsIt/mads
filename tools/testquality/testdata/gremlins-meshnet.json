@@ -1,0 +1,88 @@
+{
+ "go_module": "github.com/drewkidwell/mads",
+ "files": [
+  {
+   "file_name": "direct.go",
+   "mutations": [
+    {
+     "type": "CONDITIONALS_NEGATION",
+     "status": "LIVED",
+     "line": 78,
+     "column": 11
+    },
+    {
+     "type": "CONDITIONALS_NEGATION",
+     "status": "KILLED",
+     "line": 62,
+     "column": 10
+    }
+   ]
+  },
+  {
+   "file_name": "tailscale/client.go",
+   "mutations": [
+    {
+     "type": "ARITHMETIC_BASE",
+     "status": "NOT COVERED",
+     "line": 22,
+     "column": 31
+    },
+    {
+     "type": "ARITHMETIC_BASE",
+     "status": "NOT COVERED",
+     "line": 22,
+     "column": 24
+    }
+   ]
+  },
+  {
+   "file_name": "tailscale/locate.go",
+   "mutations": [
+    {
+     "type": "ARITHMETIC_BASE",
+     "status": "NOT COVERED",
+     "line": 78,
+     "column": 78
+    },
+    {
+     "type": "ARITHMETIC_BASE",
+     "status": "NOT COVERED",
+     "line": 78,
+     "column": 72
+    }
+   ]
+  },
+  {
+   "file_name": "mdns/mdns.go",
+   "mutations": [
+    {
+     "type": "ARITHMETIC_BASE",
+     "status": "KILLED",
+     "line": 72,
+     "column": 78
+    },
+    {
+     "type": "ARITHMETIC_BASE",
+     "status": "KILLED",
+     "line": 72,
+     "column": 72
+    }
+   ]
+  }
+ ],
+ "test_efficacy": 72.60579064587974,
+ "mutations_coverage": 82.23443223443223,
+ "mutants_total": 449,
+ "mutants_killed": 326,
+ "mutants_lived": 123,
+ "mutants_not_viable": 0,
+ "mutants_not_covered": 97,
+ "elapsed_time": 61.703061008,
+ "mutator_statistics": {
+  "arithmetic_base": 104,
+  "conditionals_negation": 361,
+  "conditionals_boundary": 82,
+  "increment_decrement": 9,
+  "invert_negatives": 18
+ }
+}

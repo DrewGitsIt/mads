@@ -88,10 +88,10 @@ func parseVitestCoverage(r io.Reader, uiDir, vitestRoot, input string) ([]vitest
 	return out, nil
 }
 
-func vitestCovFindings(cs []vitestCov, threshold float64) []Finding {
+func vitestCovFindings(cs []vitestCov, threshold float64, pol *policy) []Finding {
 	var out []Finding
 	for _, c := range cs {
-		if c.Lines == 0 || c.Pct >= threshold {
+		if c.Lines == 0 || c.Pct >= threshold || pol != nil && pol.excluded(c.Path) {
 			continue
 		}
 		out = append(out, Finding{

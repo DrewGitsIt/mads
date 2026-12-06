@@ -261,6 +261,7 @@ cd <worktree>/ui && $W/node_modules/.bin/knip --no-progress -c <skill>/config/kn
 cd <worktree>/ui && npm i --no-save --no-audit --no-fund @vitest/coverage-v8@3.2.7
 npx vitest run --coverage --coverage.reporter=json-summary --coverage.reportsDirectory=$W/out/ui-cov
 npx vitest run --sequence.shuffle --sequence.seed=1 > $W/out/ui-shuffle-1.txt 2>&1
+npx vitest run --reporter=json --outputFile=$W/out/vitest-timings.json   # per-test durations
 ```
 
 - `@vitest/coverage-v8` must match vitest (3.2.7); the latest is 5.x and
@@ -295,22 +296,33 @@ go run ./tools/testquality --out $W/report \
   --gocover $W/out/cov-pkg_update.out --gotestsum $W/out/gts.json \
   --stryker $W/stryker/links/report.json --knip $W/out/knip.json \
   --vitest-coverage $W/out/ui-cov/coverage-summary.json \
-  --vitest-shuffle $W/out/ui-shuffle-1.txt
+  --vitest-shuffle $W/out/ui-shuffle-1.txt \
+  --vitest-json $W/out/vitest-timings.json   # .gz is fine
 ```
 
-(or list the same in a `--manifest` file, one `<flag> <value>` per line).
+(or list the same in a `--manifest` file, one `<flag> <value>` per line;
+`raw` pointers are then relative to the manifest's directory, or to
+`--raw-base`, so they survive copying the outputs into docs/).
 It writes:
 
 - `findings.jsonl`: one finding per line, repo-relative path, enclosing
   function, and `raw`, a pointer to the record in the tool's output. Quote
   `raw` with every claim.
 - `files.tsv`: per-file rollup, most signal first. **Start triage here.**
+  `unused_export`/`unused_type` have their own column and are not scored;
+  `ui/e2e/**` is left out of coverage findings and Go test-helper packages
+  (dir name ending `test`, or no `_test.go` of their own) are marked
+  `helper` and sorted last. Change with `--cov-exclude`, `--helper-suffix`,
+  `--helper-no-tests=false`.
 - `crossref.md`: the joins:
   - a surviving mutant on an uncovered line means a test is missing;
   - on a covered line, the test doesn't check the right thing;
+  - 1a is one row per function (mutants inside unreachable functions are
+    only in section 2); individual mutants are listed only for functions
+    that also have lived mutants on covered lines;
   - inside an unreachable function: delete the code, don't add a test;
   - tests with zero unique kills;
-  - the slowest tests.
+  - the slowest tests: Go (gotestsum) and UI (vitest json, with per-file totals).
 - `stryker-tests.tsv`: kills, unique kills and mutants touched per test.
 
 Known limits: TS findings have no enclosing symbol; Go `switch` case lines

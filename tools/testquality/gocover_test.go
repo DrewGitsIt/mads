@@ -57,7 +57,7 @@ func TestCoverLineAndFuncStats(t *testing.T) {
 			t.Errorf("funcStats(%s) = %d/%d first=%v, want %d/%d", fn.Name, cv, st, first, w[0], w[1])
 		}
 	}
-	fs := coverFindings(c, src, 50)
+	fs := coverFindings(c, src, 50, nil)
 	if len(fs) != 2 || fs[0].Symbol != "Dead" || fs[1].Symbol != "Uncovered" || fs[0].Raw.Line == 0 {
 		t.Errorf("low_coverage findings = %+v", fs)
 	}

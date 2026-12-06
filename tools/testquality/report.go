@@ -44,11 +44,13 @@ type fileRow struct {
 	UnusedFile    int
 	OrderDep      int
 	Other         int
+	Helper        bool // Go test-helper package: listed, never ranked above real code
 	orderTests    map[string]bool
 }
 
 func (f *fileRow) score() float64 {
-	s := 3*float64(f.Lived) + float64(f.NoCov) + 3*float64(f.Unreachable) + 0.5*float64(f.UnusedExports) +
+	// UnusedExports is deliberately not scored: it is a cleanup list, kept in its own column.
+	s := 3*float64(f.Lived) + float64(f.NoCov) + 3*float64(f.Unreachable) +
 		5*float64(f.UnusedFile) + 3*float64(f.OrderDep) + 0.25*float64(f.Other)
 	if f.Cov >= 0 {
 		s += (100 - f.Cov) / 10
@@ -60,7 +62,7 @@ func buildRows(c *config, r *results) []*fileRow {
 	rows := map[string]*fileRow{}
 	row := func(p string) *fileRow {
 		if rows[p] == nil {
-			rows[p] = &fileRow{Path: p, Cov: -1, orderTests: map[string]bool{}}
+			rows[p] = &fileRow{Path: p, Cov: -1, Helper: r.Policy.helperGo(p), orderTests: map[string]bool{}}
 		}
 		return rows[p]
 	}
@@ -94,7 +96,7 @@ func buildRows(c *config, r *results) []*fileRow {
 		}
 	}
 	for _, v := range r.VCov {
-		if fr, ok := rows[v.Path]; ok && v.Lines > 0 {
+		if fr, ok := rows[v.Path]; ok && v.Lines > 0 && !r.Policy.excluded(v.Path) {
 			fr.Cov = v.Pct
 		}
 	}
@@ -104,6 +106,9 @@ func buildRows(c *config, r *results) []*fileRow {
 		out = append(out, fr)
 	}
 	sort.Slice(out, func(i, j int) bool {
+		if out[i].Helper != out[j].Helper {
+			return !out[i].Helper
+		}
 		if si, sj := out[i].score(), out[j].score(); si != sj {
 			return si > sj
 		}
@@ -113,14 +118,18 @@ func buildRows(c *config, r *results) []*fileRow {
 }
 
 func writeFilesTSV(w *strings.Builder, c *config, r *results) error {
-	fmt.Fprintln(w, "path\tline_cov_pct\tlived\tno_coverage\tunreachable_funcs\tunused_exports\tunused_file\torder_dependent\tother\tscore")
+	fmt.Fprintln(w, "path\tline_cov_pct\tlived\tno_coverage\tunreachable_funcs\tunused_exports\tunused_file\torder_dependent\tother\thelper\tscore")
 	for _, f := range buildRows(c, r) {
 		cov := "-"
 		if f.Cov >= 0 {
 			cov = fmt.Sprintf("%.1f", f.Cov)
 		}
-		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%.2f\n",
-			f.Path, cov, f.Lived, f.NoCov, f.Unreachable, f.UnusedExports, f.UnusedFile, f.OrderDep, f.Other, f.score())
+		helper := "-"
+		if f.Helper {
+			helper = "helper"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%.2f\n",
+			f.Path, cov, f.Lived, f.NoCov, f.Unreachable, f.UnusedExports, f.UnusedFile, f.OrderDep, f.Other, helper, f.score())
 	}
 	return nil
 }
@@ -182,16 +191,15 @@ func (r *results) classifyMutants() (needs, noAssert, unknown []mutVerdict) {
 		if f.Kind != "mutant_lived" && f.Kind != "mutant_no_coverage" {
 			continue
 		}
-		note := ""
-		if d, _, ok := r.deadAt(f.Path, f.Line); ok {
-			note = " [inside unreachable func " + d.Name + "; see section 2]"
+		if _, _, ok := r.deadAt(f.Path, f.Line); ok {
+			continue // listed once, in section 2
 		}
 		switch f.Tool {
 		case "stryker":
 			if f.Kind == "mutant_no_coverage" {
-				needs = append(needs, mutVerdict{f, "needs a test", "Stryker status NoCoverage: no test executes this code" + note})
+				needs = append(needs, mutVerdict{f, "needs a test", "Stryker status NoCoverage: no test executes this code"})
 			} else {
-				noAssert = append(noAssert, mutVerdict{f, "test exists but does not assert", "Stryker status Survived: tests ran this code and none failed" + note})
+				noAssert = append(noAssert, mutVerdict{f, "test exists but does not assert", "Stryker status Survived: tests ran this code and none failed"})
 			}
 		default: // gremlins
 			st, rawCov := coverVerdictOf(r.Cover, f)
@@ -203,7 +211,6 @@ func (r *results) classifyMutants() (needs, noAssert, unknown []mutVerdict) {
 			} else {
 				ev += "; no coverprofile covers this file"
 			}
-			ev += note
 			switch {
 			case f.Kind == "mutant_no_coverage":
 				needs = append(needs, mutVerdict{f, "needs a test", ev})
@@ -265,8 +272,11 @@ func writeCrossref(w *strings.Builder, c *config, r *results) error {
 	fmt.Fprintln(w, "Go: gremlins LIVED/NOT COVERED joined to the coverage profile at the mutant's line and column. "+
 		"TS: Stryker NoCoverage vs Survived.")
 	fmt.Fprintln(w)
-	fmt.Fprintf(w, "### 1a. Needs a test (%d)\n\n", len(needs))
-	writeMutTable(w, needs)
+	roll := r.rollupNeeds(needs, noAssert)
+	fmt.Fprintf(w, "### 1a. Needs a test (%d mutants in %d functions)\n\n", len(needs), len(roll))
+	fmt.Fprintln(w, "One row per function, most mutants first. Mutants inside functions deadcode reports are not listed here (see section 2).")
+	fmt.Fprintln(w)
+	writeRollup(w, roll)
 	fmt.Fprintf(w, "### 1b. A test exists but does not assert (%d)\n\n", len(noAssert))
 	writeMutTable(w, noAssert)
 	fmt.Fprintf(w, "### 1c. Cannot tell (%d)\n\n", len(unknown))
@@ -301,6 +311,8 @@ func writeCrossref(w *strings.Builder, c *config, r *results) error {
 	}
 
 	fmt.Fprintf(w, "## 4. Slowest tests (top %d leaf tests)\n\n", c.SlowN)
+	fmt.Fprintln(w, "### 4a. Go (gotestsum)")
+	fmt.Fprintln(w)
 	sl := slowest(r.Tests, c.SlowN)
 	if len(sl) == 0 {
 		fmt.Fprintln(w, "_no gotestsum input_")
@@ -315,6 +327,27 @@ func writeCrossref(w *strings.Builder, c *config, r *results) error {
 				at = fmt.Sprintf("%s:%d", l.Path, l.Line)
 			}
 			fmt.Fprintf(w, "| %d | %.3fs | `%s` | %s | `%s` | `%s` |\n", i+1, t.Elapsed, t.Pkg, cell(t.Test), at, t.Raw)
+		}
+		fmt.Fprintln(w)
+	}
+
+	fmt.Fprintln(w, "### 4b. UI (vitest --reporter=json)")
+	fmt.Fprintln(w)
+	if len(r.VTimings) == 0 {
+		fmt.Fprintln(w, "_no vitest-json input_")
+		fmt.Fprintln(w)
+	} else {
+		fmt.Fprintln(w, "| # | elapsed | test file | test | raw |")
+		fmt.Fprintln(w, "|---|---|---|---|---|")
+		for i, t := range slowestVitest(r.VTimings, c.SlowN) {
+			fmt.Fprintf(w, "| %d | %.3fs | `%s` | %s | `%s` |\n", i+1, t.T.Seconds, t.File, cell(t.T.Name), t.T.Raw)
+		}
+		fmt.Fprintln(w)
+		fmt.Fprintf(w, "Per-file total (sum of test durations; top %d of %d files):\n\n", min(c.SlowN, len(r.VTimings)), len(r.VTimings))
+		fmt.Fprintln(w, "| # | total | tests | test file | raw |")
+		fmt.Fprintln(w, "|---|---|---|---|---|")
+		for i, f := range slowestVitestFiles(r.VTimings, c.SlowN) {
+			fmt.Fprintf(w, "| %d | %.3fs | %d | `%s` | `%s` |\n", i+1, f.Total, len(f.Tests), f.Path, f.Raw)
 		}
 		fmt.Fprintln(w)
 	}

@@ -1,0 +1,78 @@
+{
+ "numTotalTests": 0,
+ "success": true,
+ "testResults": [
+  {
+   "name": "/work/checkout/ui/electron/relaunchWatch.test.ts",
+   "assertionResults": [
+    {
+     "fullName": "RELAUNCH_WATCH_SCRIPT (real shell) neither an old ready file nor another version's counts as up",
+     "status": "passed",
+     "title": "neither an old ready file nor another version's counts as up",
+     "duration": 4103.705224999999
+    },
+    {
+     "fullName": "RELAUNCH_WATCH_SCRIPT (real shell) a new app that never reports ready is killed, the previous one is put back and started with the same flags",
+     "status": "passed",
+     "title": "a new app that never reports ready is killed, the previous one is put back and started with the same flags",
+     "duration": 2148.060016
+    },
+    {
+     "fullName": "RELAUNCH_WATCH_SCRIPT (real shell) with no previous app to restore it says so and still leaves a running app to try",
+     "status": "skipped",
+     "title": "with no previous app to restore it says so and still leaves a running app to try",
+     "duration": null
+    }
+   ],
+   "status": "passed"
+  },
+  {
+   "name": "/work/checkout/ui/src/App.test.tsx",
+   "assertionResults": [
+    {
+     "fullName": "App says to restart mads when the services are older than this window (no GET /events/head)",
+     "status": "passed",
+     "title": "says to restart mads when the services are older than this window (no GET /events/head)",
+     "duration": 1555.6192580000006
+    },
+    {
+     "fullName": "App leaving Settings with unsaved edits asks first: Keep editing stays, Discard goes",
+     "status": "passed",
+     "title": "leaving Settings with unsaved edits asks first: Keep editing stays, Discard goes",
+     "duration": 699.5852010000008
+    },
+    {
+     "fullName": "App Settings rail item renders SettingsSurface",
+     "status": "skipped",
+     "title": "Settings rail item renders SettingsSurface",
+     "duration": null
+    }
+   ],
+   "status": "passed"
+  },
+  {
+   "name": "/work/checkout/ui/src/router/events.mesh.test.ts",
+   "assertionResults": [
+    {
+     "fullName": "the event bus, per device a peer's Mesh Service answering 403 not_exposed (a build without the route) is an old mads, not a retry loop",
+     "status": "passed",
+     "title": "a peer's Mesh Service answering 403 not_exposed (a build without the route) is an old mads, not a retry loop",
+     "duration": 2515.6559019999995
+    },
+    {
+     "fullName": "the event bus, per device each bus reads its own log's head, keeps its own cursor and resumes from it",
+     "status": "passed",
+     "title": "each bus reads its own log's head, keeps its own cursor and resumes from it",
+     "duration": 183.70446300000003
+    },
+    {
+     "fullName": "the event bus, per device one session's bus finding the peer updated clears the mark an idle sibling bus left",
+     "status": "skipped",
+     "title": "one session's bus finding the peer updated clears the mark an idle sibling bus left",
+     "duration": null
+    }
+   ],
+   "status": "passed"
+  }
+ ]
+}
