@@ -12,6 +12,9 @@ import {
   selfVersion,
   updateBadge,
   isCustomBuild,
+  hostsSessions,
+  isViewed,
+  noAddress,
   updateOffer,
   versionDetail,
   versionNote,
@@ -299,5 +302,82 @@ describe("harness actions in the activity log", () => {
       "mac chose which copy of goose runs: /usr/lib/goose/resources/bin/goose",
     );
     expect(activityLine(env("harness.update_failed", { harness: "goose" }, dev), [MAC]).chip).toEqual({ tone: "bad", label: "Agents" });
+  });
+});
+
+describe("which devices count as viewed, hosting, or missing an address", () => {
+  type Over = Partial<Parameters<typeof row>[0]>;
+  const d = (over: Over) => row({ name: "d", ...over });
+  const ADDR = "http://d.ts.net:17380";
+
+  it("a device is viewed when this one has its address and hasn't turned the view off", () => {
+    const cases: [string, Over, boolean][] = [
+      ["address, no choice made", { mesh_url: ADDR }, true],
+      ["address, view on", { mesh_url: ADDR, viewed: true }, true],
+      ["address, view off", { mesh_url: ADDR, viewed: false }, false],
+      ["no address, no choice made", {}, false],
+      ["no address, view on", { viewed: true }, false],
+      ["an empty address", { mesh_url: "", viewed: true }, false],
+    ];
+    for (const [name, over, want] of cases) expect(isViewed(d(over)), name).toBe(want);
+  });
+
+  it("a device hosts sessions as it says; when silent, unless it's a phone or has no address", () => {
+    const cases: [string, Over, boolean][] = [
+      ["says yes, though a phone with no address", { remote: { platform: "ios", hosts_sessions: true } }, true],
+      ["says no, though a computer with an address", { mesh_url: ADDR, remote: { platform: "linux", hosts_sessions: false } }, false],
+      ["silent computer with an address", { mesh_url: ADDR, remote: { platform: "linux" } }, true],
+      ["silent computer, no address", { remote: { platform: "linux" } }, false],
+      ["silent phone with an address", { mesh_url: ADDR, remote: { platform: "ios" } }, false],
+      ["no hello, an address", { mesh_url: ADDR }, true],
+      ["no hello, no address", {}, false],
+    ];
+    for (const [name, over, want] of cases) expect(hostsSessions(d(over)), name).toBe(want);
+  });
+
+  it("a host with no address is flagged; a device that hosts nothing, or has an address, is not", () => {
+    const cases: [string, Over, boolean][] = [
+      ["has an address", { mesh_url: ADDR, remote: { platform: "linux", hosts_sessions: true } }, false],
+      ["says it hosts, no address, though a phone", { remote: { platform: "ios", hosts_sessions: true } }, true],
+      ["says it hosts nothing, a computer", { remote: { platform: "linux", hosts_sessions: false } }, false],
+      ["silent computer", { remote: { platform: "linux" } }, true],
+      ["silent phone", { remote: { platform: "ios" } }, false],
+      ["no hello at all", {}, false],
+    ];
+    for (const [name, over, want] of cases) expect(noAddress(d(over)), name).toBe(want);
+  });
+});
+
+describe("the pairing window in the activity log", () => {
+  const at = "2026-12-01T10:00:00.000Z";
+  const shift = (ms: number) => new Date(Date.parse(at) + ms).toISOString();
+  const line = (payload: object) => text({ ...env("device.discoverable", payload), timestamp: at });
+
+  it("reads as open only while it has an end still ahead", () => {
+    expect(line({ until: shift(60_000) })).toMatch(/^Setup opened/);
+    expect(line({ until: shift(1) })).toMatch(/^Setup opened/);
+  });
+
+  it("reads as closed once it ended, at the very moment included", () => {
+    expect(line({ until: shift(0) })).toMatch(/^Setup closed/);
+    expect(line({ until: shift(-1) })).toMatch(/^Setup closed/);
+    expect(line({ until: shift(-60_000) })).toMatch(/^Setup closed/);
+  });
+
+  it("reads as closed when it says so or has no end, whatever the clock", () => {
+    expect(line({ closed_at: shift(0), until: shift(60_000) })).toMatch(/^Setup closed/);
+    expect(line({ until: undefined })).toMatch(/^Setup closed/);
+    expect(line({})).toMatch(/^Setup closed/);
+    expect(line({ closed_at: shift(0) })).toMatch(/^Setup closed/);
+  });
+});
+
+describe("telling a dev build from a clean release", () => {
+  it("accepts any number of digits in each part, and a multi-character prerelease", () => {
+    for (const v of ["v10.20.30", "v0.10.0", "v0.0.10", "v1.2.3-rc.10", "v1.2.3-beta.2.10"]) expect(isCustomBuild(v), v).toBe(false);
+  });
+
+  it("takes a release only when the whole string is one", () => {
+    for (const v of ["xv1.2.3", "a 1.2.3", "v1.2.3 ", "v1.2.3+build", "v1.2.3.4", "v1.2", "v1.2.3-"]) expect(isCustomBuild(v), v).toBe(true);
   });
 });
