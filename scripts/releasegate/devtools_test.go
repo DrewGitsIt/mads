@@ -150,10 +150,11 @@ func TestPerfCodeIsTagged(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			// tools/release is the release pipeline's own helper: it is
-			// never linked into a release program (the test above), but
-			// it is not perf code and runs untagged in `go test ./...`.
-			if d.IsDir() && p == filepath.Join(root, "tools", "release") {
+			// tools/release (the release pipeline's helper) and
+			// tools/testquality (the test-quality audit's normaliser) are
+			// dev tools, never linked into a release program (the test
+			// above), but not perf code: they run untagged in `go test ./...`.
+			if d.IsDir() && (p == filepath.Join(root, "tools", "release") || p == filepath.Join(root, "tools", "testquality")) {
 				return filepath.SkipDir
 			}
 			if !d.IsDir() && strings.HasSuffix(p, ".go") {
