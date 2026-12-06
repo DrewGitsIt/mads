@@ -87,6 +87,20 @@ describe("links:open", () => {
     expect(openExternal.mock.calls.map((c) => c[0])).toEqual(["https://example.com/x", "http://localhost:5173/"]);
   });
 
+  it("refuses an href that isn't a string", async () => {
+    expect(await invoke("links:open", 42, dir)).toBe("none");
+    expect(await invoke("links:open", { length: 5000 }, dir)).toBe("none");
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it("refuses an over-long href, and accepts one at the cap", async () => {
+    const url = (length: number) => "https://example.com/" + "a".repeat(length - "https://example.com/".length);
+    expect(await invoke("links:open", url(4097), dir)).toBe("none");
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(await invoke("links:open", url(4096), dir)).toBe("opened");
+    expect(openExternal).toHaveBeenCalledTimes(1);
+  });
+
   it("says missing for a file that isn't there, and opens nothing", async () => {
     expect(await invoke("links:open", "nope.md", dir)).toBe("missing");
     expect(openPath).not.toHaveBeenCalled();
@@ -201,6 +215,36 @@ describe("links:open", () => {
       });
     });
 
+    it("asks again when the saved answer isn't a real yes or no", async () => {
+      for (const saved of [{ command: editorCommand, approved: "yes" }, { command: editorCommand }]) {
+        writeFileSync(join(userData, "editor-command.json"), JSON.stringify(saved));
+        showMessageBox.mockClear();
+        answer("Cancel");
+        expect(await invoke("links:open", "a.ts", dir)).toBe("cancelled");
+        expect(showMessageBox).toHaveBeenCalledTimes(1);
+        expect(spawnMock).not.toHaveBeenCalled();
+      }
+    });
+
+    it("turns away a second file while the approval prompt is up, and prompts again afterwards", async () => {
+      let release: (r: { response: number }) => void = () => {};
+      showMessageBox.mockImplementationOnce(
+        () => new Promise((resolve) => { release = resolve; }),
+      );
+      const first = invoke("links:open", "a.ts", dir);
+      await vi.waitFor(() => expect(showMessageBox).toHaveBeenCalledTimes(1));
+      expect(await invoke("links:open", "a.ts", dir)).toBe("cancelled");
+      expect(showMessageBox).toHaveBeenCalledTimes(1);
+      expect(spawnMock).not.toHaveBeenCalled();
+
+      release({ response: 2 }); // Cancel
+      expect(await first).toBe("cancelled");
+
+      answer("Use This Command");
+      expect(await invoke("links:open", "a.ts", dir)).toBe("opened");
+      expect(showMessageBox).toHaveBeenCalledTimes(2);
+    });
+
     it("reports a command that can't start", async () => {
       spawnMock.mockImplementation(() => {
         const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
@@ -239,6 +283,12 @@ describe("links:open-file", () => {
     expect(openPath).not.toHaveBeenCalled();
   });
 
+  it("refuses an over-long path, and treats one at the cap as just missing", async () => {
+    const path = (length: number) => "/" + "a".repeat(length - 1);
+    expect(await invoke("links:open-file", path(4097))).toBe("none");
+    expect(await invoke("links:open-file", path(4096))).toBe("missing");
+  });
+
   it("says missing for a file that's gone, and refuses a relative path", async () => {
     expect(await invoke("links:open-file", join(dir, "gone.go"))).toBe("missing");
     writeFileSync(join(dir, "rel.md"), "");
@@ -253,6 +303,11 @@ describe("links:describe", () => {
     expect(
       await invoke("links:describe", ["here.md", "gone.md", "https://e.com", "http://localhost:1/", "mailto:a@b"], dir),
     ).toEqual(["file", "missing", "web", "localhost", "none"]);
+  });
+
+  it("calls an over-long href nothing, and one at the cap what it is", async () => {
+    const url = (length: number) => "https://example.com/" + "a".repeat(length - "https://example.com/".length);
+    expect(await invoke("links:describe", [url(4097), url(4096)], dir)).toEqual(["none", "web"]);
   });
 
   it("ignores junk input", async () => {
