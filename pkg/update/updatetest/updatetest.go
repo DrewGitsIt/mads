@@ -143,7 +143,27 @@ func Key(t testing.TB) ed25519.PublicKey {
 	return pub
 }
 
+var (
+	tarballMu    sync.Mutex
+	tarballCache = map[string][]byte{}
+)
+
+// tarball is version's services tree as a tar.gz. It depends on nothing but
+// version, and compressing seven copies of a ~2 MB binary is slow under
+// -race, so each version is built once per process; callers only read it.
 func tarball(t testing.TB, version string) []byte {
+	t.Helper()
+	tarballMu.Lock()
+	defer tarballMu.Unlock()
+	if b, ok := tarballCache[version]; ok {
+		return b
+	}
+	b := buildTarball(t, version)
+	tarballCache[version] = b
+	return b
+}
+
+func buildTarball(t testing.TB, version string) []byte {
 	t.Helper()
 	bin := stampedBinary(t, version)
 	var buf bytes.Buffer
