@@ -27,6 +27,15 @@ describe("resolveLinkTarget", () => {
     expect(resolve("file:///tmp/a%20b.txt")).toEqual({ kind: "file", candidates: ["/tmp/a b.txt"] });
   });
 
+  it("takes a bare ~ as the home folder", () => {
+    expect(resolve("~")).toEqual({ kind: "file", candidates: [HOME] });
+  });
+
+  it("drops a query string, however short", () => {
+    expect(resolve("src/foo.ts?plain=1")).toEqual({ kind: "file", candidates: [`${BASE}/src/foo.ts`] });
+    expect(resolve("src/foo.ts?x")).toEqual({ kind: "file", candidates: [`${BASE}/src/foo.ts`] });
+  });
+
   it("decodes the percent-encoding markdown adds", () => {
     expect(resolve("docs/My%20Notes.md")).toEqual({ kind: "file", candidates: [`${BASE}/docs/My Notes.md`] });
   });
@@ -100,6 +109,23 @@ describe("splitCommand", () => {
     expect(splitCommand(`'/opt/My Editor/bin/ed' --wait`)).toEqual(["/opt/My Editor/bin/ed", "--wait"]);
     expect(splitCommand(`/opt/My\\ Editor/ed`)).toEqual(["/opt/My Editor/ed"]);
     expect(splitCommand(`ed ""`)).toEqual(["ed", ""]);
+  });
+
+  it("reads a backslash inside double quotes as an escape only before a quote, backslash, $ or backtick", () => {
+    expect(splitCommand('ed "a\\"b"')).toEqual(["ed", 'a"b']);
+    expect(splitCommand('ed "a\\\\b"')).toEqual(["ed", "a\\b"]);
+    expect(splitCommand('ed "\\$HOME x\\`y"')).toEqual(["ed", "$HOME x`y"]);
+    expect(splitCommand('ed "a\\nb"')).toEqual(["ed", "a\\nb"]);
+  });
+
+  it("keeps a trailing backslash as a literal one", () => {
+    expect(splitCommand("ed\\")).toEqual(["ed\\"]);
+    expect(splitCommand("ed \\")).toEqual(["ed", "\\"]);
+    expect(splitCommand('ed "x\\')).toBeUndefined();
+  });
+
+  it("counts an escaped space as a word of its own", () => {
+    expect(splitCommand("ed \\ ")).toEqual(["ed", " "]);
   });
 
   it("does no shell expansion", () => {
