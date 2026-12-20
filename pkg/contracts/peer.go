@@ -219,6 +219,32 @@ type PeerHeard struct {
 	Fingerprint string `json:"fingerprint"`
 }
 
+// PeerPresence is POST /peers/presence, from the local Mesh Service to its
+// Router: a paired device's presence report (pkg/presence), as its hellos
+// carried it (docs/NOTIFICATIONS-DESIGN.md). Sent when it changes and at
+// least every PeerPresenceRefresh while hellos keep carrying it; the Router
+// forgets a report PeerPresenceTTL after the last one.
+type PeerPresence struct {
+	Fingerprint string `json:"fingerprint"`
+	// Kind is "desktop" or "phone"; empty when the device didn't say.
+	Kind string `json:"kind,omitempty"`
+	// LastInputAt is the device's last input, on this host's clock: the
+	// hello's arrival minus the idle age it reported. Zero when it didn't
+	// report one.
+	LastInputAt time.Time `json:"last_input_at,omitzero"`
+	// Focus is the session focused on the device, when it's one of this
+	// host's.
+	Focus string `json:"focus,omitempty"`
+	// Gone: the device is going away; drop it now.
+	Gone bool `json:"gone,omitempty"`
+}
+
+// PeerPresenceRefresh and PeerPresenceTTL pace PeerPresence (above).
+const (
+	PeerPresenceRefresh = 10 * time.Second
+	PeerPresenceTTL     = 25 * time.Second
+)
+
 // PeerRemote is what a device reports, as this node last heard it.
 type PeerRemote struct {
 	// Platform is the device's OS as it reports it (runtime.GOOS: darwin,

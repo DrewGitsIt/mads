@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>mads notifications v1 mockups</title>
+<style>
+  :root { --bg:#14161b; --panel:#1c1f26; --line:#2c313b; --ink:#e6e8ee; --dim:#8a91a0; --acc:#7c9cff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 -apple-system,"Segoe UI",system-ui,sans-serif; }
+  header { padding:20px 28px 4px; } h1 { font-size:19px; margin:0 0 4px; } .sub { color:var(--dim); max-width:980px; }
+  section { padding:18px 28px 8px; } h2 { font-size:15px; margin:0 0 4px; } .note { color:var(--dim); max-width:980px; margin:0 0 12px; }
+  .row { display:flex; flex-wrap:wrap; gap:22px; align-items:flex-start; }
+  .cap { color:var(--dim); font-size:12.5px; margin-top:7px; max-width:380px; }
+  .q { background:#2c2716; border:1px solid #5a4b1e; border-radius:8px; padding:8px 11px; max-width:980px; color:#e8d7a8; margin-top:10px; font-size:13px; }
+  .appicon { width:34px; height:34px; border-radius:8px; flex:none; display:grid; place-items:center; font-weight:700; font-size:13px; color:#fff;
+    background:linear-gradient(140deg,#6d7cff,#9b6bff); }
+  .appicon.sm { width:18px; height:18px; border-radius:5px; font-size:9px; }
+
+  /* macOS */
+  .mac-desk { width:430px; height:250px; border-radius:12px; background:linear-gradient(160deg,#3a5a8a,#20304f 60%,#1b2236); position:relative; overflow:hidden; border:1px solid var(--line); }
+  .mac-menubar { height:24px; background:#0005; backdrop-filter:blur(8px); font-size:12px; display:flex; align-items:center; padding:0 10px; gap:14px; color:#eef; }
+  .mac-n { position:absolute; right:10px; width:345px; border-radius:16px; background:#2b2d33ee; box-shadow:0 8px 30px #0008; border:1px solid #ffffff14;
+    display:flex; gap:10px; padding:11px 12px; color:#f2f2f5; }
+  .mac-n .t { font-weight:600; font-size:13px; display:flex; justify-content:space-between; gap:8px; }
+  .mac-n .t span { color:#a9abb3; font-weight:400; font-size:11.5px; }
+  .mac-n .b { font-size:13px; color:#d9dae0; }
+  .mac-n .h { font-size:11.5px; color:#a9abb3; }
+  .stack { position:absolute; right:16px; width:333px; height:14px; border-radius:0 0 14px 14px; background:#2b2d33aa; }
+
+  /* GNOME */
+  .gn-desk { width:430px; height:250px; border-radius:12px; background:linear-gradient(160deg,#4b2d55,#2a1f3a 60%,#1c1828); position:relative; overflow:hidden; border:1px solid var(--line); }
+  .gn-top { height:26px; background:#000; display:flex; align-items:center; justify-content:center; font-size:12.5px; color:#eee; font-weight:600; }
+  .gn-n { position:absolute; left:50%; transform:translateX(-50%); width:370px; border-radius:14px; background:#353535; color:#fff; padding:12px 14px; box-shadow:0 6px 24px #0009; }
+  .gn-n .hdr { display:flex; align-items:center; gap:7px; font-size:12px; color:#ccc; margin-bottom:6px; } .gn-n .hdr .tm { margin-left:auto; }
+  .gn-n .t { font-weight:700; font-size:13.5px; } .gn-n .b { font-size:13px; color:#ddd; }
+
+  /* Android */
+  .phone { width:270px; height:540px; border-radius:34px; border:9px solid #0c0d10; background:#101216; position:relative; overflow:hidden; box-shadow:0 0 0 1px #2c313b; }
+  .phone.lock { background:linear-gradient(170deg,#24324a,#111723 70%); }
+  .status { height:26px; font-size:11.5px; display:flex; justify-content:space-between; padding:6px 16px 0; color:#dfe3ea; }
+  .an { margin:8px 9px; background:#262a33; border-radius:22px; padding:11px 13px; color:#eef0f4; }
+  .an .hdr { display:flex; align-items:center; gap:6px; font-size:11px; color:#b6bbc6; margin-bottom:4px; }
+  .an .t { font-weight:600; font-size:13.5px; } .an .b { font-size:12.5px; color:#cfd3db; }
+  .clock { text-align:center; font-size:58px; font-weight:300; margin-top:42px; color:#e8ecf4; } .date { text-align:center; color:#b9c1cf; font-size:13px; margin-bottom:24px; }
+  .app { position:absolute; inset:26px 0 0 0; background:#14161b; }
+  .app .bar { height:44px; display:flex; align-items:center; gap:10px; padding:0 12px; border-bottom:1px solid #2a2f39; font-weight:600; font-size:14px; }
+  .msg { margin:10px 12px; padding:9px 11px; border-radius:12px; background:#1f232c; font-size:12.5px; color:#cfd3db; }
+  .msg.you { background:#2b3550; margin-left:46px; }
+  .heads { position:absolute; top:30px; left:0; right:0; }
+
+  /* settings */
+  .settings { width:560px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px 18px; }
+  .settings h3 { margin:0 0 10px; font-size:13px; color:var(--dim); text-transform:uppercase; letter-spacing:.06em; }
+  .set { display:flex; justify-content:space-between; gap:20px; padding:10px 0; border-top:1px solid var(--line); }
+  .set:first-of-type { border-top:0; }
+  .set .l { font-weight:600; } .set .d { color:var(--dim); font-size:12.5px; max-width:380px; }
+  .sw { width:38px; height:22px; border-radius:11px; background:var(--acc); position:relative; flex:none; margin-top:2px; }
+  .sw::after { content:""; position:absolute; right:3px; top:3px; width:16px; height:16px; border-radius:50%; background:#fff; }
+  .sw.off { background:#3a404c; } .sw.off::after { right:auto; left:3px; }
+  .warn { margin-top:6px; font-size:12.5px; color:#e8c37a; } .warn a { color:var(--acc); }
+
+  /* dock */
+  .dock { display:flex; gap:10px; background:#ffffff1a; padding:9px 12px; border-radius:16px; border:1px solid #ffffff22; }
+  .dicon { width:52px; height:52px; border-radius:12px; position:relative; background:#3a404c; }
+  .dicon.m { background:linear-gradient(140deg,#6d7cff,#9b6bff); display:grid; place-items:center; font-weight:700; color:#fff; }
+  .badge { position:absolute; top:-5px; right:-6px; min-width:21px; height:21px; border-radius:11px; background:#ff453a; color:#fff; font-size:12px; font-weight:700; display:grid; place-items:center; padding:0 5px; }
+  table { border-collapse:collapse; font-size:13px; } th,td { border:1px solid var(--line); padding:6px 9px; text-align:left; } th { background:var(--panel); }
+  .y { color:#5fd08f; } .n { color:#8a91a0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>mads notifications v1: what you'd see</h1>
+  <div class="sub">Mockups for <code>docs/NOTIFICATIONS-DESIGN.md</code>. Text and look are a first pass, meant to be tuned once you see them for real. The host decides which device gets each one; these show what that device shows.</div>
+</header>
+
+<section>
+  <h2>1 · The four kinds, on macOS</h2>
+  <p class="note">Title: the session name, plus its device when it isn't this one. Body: what happened. Clicking a notification brings mads forward on that session. Remote sessions name their device the way the rail's glyph does.</p>
+  <div class="row">
+    <div>
+      <div class="mac-desk"><div class="mac-menubar"><b></b> mads &nbsp; File &nbsp; Edit &nbsp; View<span style="margin-left:auto">Sat 9:41</span></div>
+        <div class="mac-n" style="top:34px"><div class="appicon">m</div><div style="flex:1"><div class="t">api-refactor<span>now</span></div><div class="h">pop-os</div><div class="b">Done · your turn</div></div></div>
+        <div class="mac-n" style="top:128px"><div class="appicon">m</div><div style="flex:1"><div class="t">train-run<span>2m ago</span></div><div class="h">DGX Spark</div><div class="b">Needs approval · Bash</div></div></div>
+      </div>
+      <div class="cap">Finished turn and approval. The device line appears only for remote sessions.</div>
+    </div>
+    <div>
+      <div class="mac-desk"><div class="mac-menubar"><b></b> mads<span style="margin-left:auto">Sat 9:41</span></div>
+        <div class="mac-n" style="top:34px"><div class="appicon">m</div><div style="flex:1"><div class="t">docs-sweep<span>now</span></div><div class="b">Crashed</div><div class="h">Stopped mid-turn · send a message to restart it</div></div></div>
+        <div class="mac-n" style="top:128px"><div class="appicon">m</div><div style="flex:1"><div class="t">nightly-tasks<span>now</span></div><div class="b">Pipeline finished · 12 tasks done</div></div></div>
+        <div class="stack" style="top:204px"></div>
+      </div>
+      <div class="cap">Crash (a lone mid-turn one, never a restart) and pipeline finished. Several from mads stack as one group in Notification Center, as macOS does for every app.</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>2 · Linux (GNOME on pop-os)</h2>
+  <p class="note">The same text through the desktop's standard notification service. GNOME shows the banner at the top and keeps it in the calendar drop-down until it's cleared.</p>
+  <div class="row">
+    <div>
+      <div class="gn-desk"><div class="gn-top">Sat 09:41</div>
+        <div class="gn-n" style="top:40px"><div class="hdr"><div class="appicon sm">m</div>mads<span class="tm">now</span></div><div class="t">api-refactor · MacBook Air</div><div class="b">Done · your turn</div></div>
+      </div>
+      <div class="cap">GNOME shows one line for the title, so the device goes after the session name.</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>3 · Android</h2>
+  <p class="note">The host sends a push with no content; the app wakes, fetches the session name over the mesh, and shows the same text. On the lock screen, Android's own "sensitive content" setting decides whether the text shows. Tapping opens the session (after the app lock, if it's due).</p>
+  <div class="row">
+    <div>
+      <div class="phone lock"><div class="status"><span>9:41</span><span>▾ ▮</span></div>
+        <div class="clock">9:41</div><div class="date">Saturday, 20 December</div>
+        <div class="an"><div class="hdr"><div class="appicon sm">m</div>mads · now</div><div class="t">api-refactor · pop-os</div><div class="b">Done · your turn</div></div>
+        <div class="an"><div class="hdr"><div class="appicon sm">m</div>mads · 2m</div><div class="t">train-run · DGX Spark</div><div class="b">Needs approval · Bash</div></div>
+      </div>
+      <div class="cap">Lock screen, content shown.</div>
+    </div>
+    <div>
+      <div class="phone lock"><div class="status"><span>9:41</span><span>▾ ▮</span></div>
+        <div class="clock">9:41</div><div class="date">Saturday, 20 December</div>
+        <div class="an"><div class="hdr"><div class="appicon sm">m</div>mads · now</div><div class="t">mads</div><div class="b">Contents hidden</div></div>
+      </div>
+      <div class="cap">Lock screen with Android's "hide sensitive content" on. mads doesn't add its own setting for this.</div>
+    </div>
+    <div>
+      <div class="phone"><div class="status"><span>9:41</span><span>▾ ▮</span></div>
+        <div class="app"><div class="bar">☰ &nbsp;docs-sweep</div>
+          <div class="msg you">Can you also check the README links?</div>
+          <div class="msg">Checked 41 links; 3 were broken. Fixed in README.md…</div>
+        </div>
+        <div class="heads"><div class="an" style="box-shadow:0 6px 20px #000a"><div class="hdr"><div class="appicon sm">m</div>mads · now</div><div class="t">api-refactor · pop-os</div><div class="b">Done · your turn</div></div></div>
+      </div>
+      <div class="cap">Inside the app on another session: a heads-up for api-refactor. The session on screen (docs-sweep) would never notify.</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>4 · Clearing on seen</h2>
+  <p class="note">Opening a session anywhere removes its notification from every device the host told. Nothing new appears to say so: copies just disappear from Notification Center, GNOME's list and the phone's shade.</p>
+  <div class="row">
+    <table>
+      <tr><th>You open api-refactor on…</th><th>Mac</th><th>pop-os</th><th>Phone</th></tr>
+      <tr><td>the Mac</td><td class="y">opened</td><td class="n">removed</td><td class="n">removed</td></tr>
+      <tr><td>the phone</td><td class="n">removed</td><td class="n">removed</td><td class="y">opened</td></tr>
+      <tr><td>pop-os, without clicking the notification</td><td class="n">removed</td><td class="n">removed</td><td class="n">removed</td></tr>
+    </table>
+  </div>
+</section>
+
+<section>
+  <h2>5 · Settings: one switch</h2>
+  <p class="note">In Settings, per device, with no per-session mute. Turned off, the device stops reporting presence, so hosts never pick it. The rest of the routing works as if it were away.</p>
+  <div class="row">
+    <div class="settings">
+      <h3>Notifications</h3>
+      <div class="set"><div><div class="l">Notifications on this device</div><div class="d">mads notifies the device you're using when a turn finishes, an approval is needed, a pipeline finishes or a session crashes. Nothing shows for the session you're looking at.</div></div><div class="sw"></div></div>
+    </div>
+    <div class="settings">
+      <h3>Notifications</h3>
+      <div class="set"><div><div class="l">Notifications on this device</div><div class="d">mads notifies the device you're using when a turn finishes, an approval is needed, a pipeline finishes or a session crashes. Nothing shows for the session you're looking at.</div>
+        <div class="warn">macOS isn't letting mads show notifications. <a>Open System Settings</a></div></div><div class="sw"></div></div>
+    </div>
+  </div>
+  <div class="cap" style="max-width:900px">Right: switched on in mads, but blocked by the OS. With the OS blocking it, this device reports no presence either, so the host sends to your other devices instead of a desktop that can't show anything.</div>
+</section>
+
+<section>
+  <h2>6 · The dock badge, fixed</h2>
+  <p class="note">It counts exactly what the rail's "Needs you" filter shows, across every device in view. Today it only counts local sleeping sessions with blocked tasks.</p>
+  <div class="row" style="align-items:center">
+    <div><div class="dock"><div class="dicon"></div><div class="dicon m">m</div><div class="dicon"></div></div><div class="cap">Today: no badge, though two sessions need you.</div></div>
+    <div><div class="dock"><div class="dicon"></div><div class="dicon m">m<span class="badge">2</span></div><div class="dicon"></div></div><div class="cap">Fixed: train-run (approval, Spark) + docs-sweep (crashed).</div></div>
+  </div>
+  <div class="cap" style="max-width:900px">"Done · your turn" isn't in "Needs you", so it isn't counted: the badge stays a count of blocked things, not a count of unread replies. Say if you want unread replies counted too.</div>
+</section>
+
+<section>
+  <h2>Questions these raise</h2>
+  <div class="q">A · <b>Approvals: Allow / Deny buttons on the notification?</b> Fast, but you'd approve a tool call without seeing its arguments. I'd leave them out of v1: the notification opens the session, where the card shows the full call.</div>
+  <div class="q">B · <b>The crash body:</b> "Stopped mid-turn · send a message to restart it". Sending to a crashed session respawns it today (<code>ensureSession</code>), so that's accurate. Is it the hint you want, or just "Crashed"?</div>
+  <div class="q">C · <b>The badge and "Done · your turn":</b> blocked things only (as shown), or count unread replies too?</div>
+</section>
+</body>
+</html>
