@@ -156,7 +156,7 @@ type devices struct {
 	host, mac, phone, chatter, idle, stranger *devicekey.Identity
 }
 
-func newDevices(t *testing.T) devices {
+func newDevices(t testing.TB) devices {
 	t.Helper()
 	gen := func() *devicekey.Identity {
 		id, err := devicekey.Generate()
@@ -182,13 +182,20 @@ type fixture struct {
 	// out of seen: a ring is asynchronous, and would land among the
 	// requests other tests read in order.
 	heard []string
+	// presence is the reports the Router got at POST /peers/presence, in
+	// order, kept out of seen for the same reason. presenceHold, when set,
+	// blocks that route until it's closed (a slow Router); presenceStatus,
+	// when nonzero, is what it answers.
+	presence       []contracts.PeerPresence
+	presenceHold   chan struct{}
+	presenceStatus int
 	// trust is each session's trust on the fake Router; defaultTrust what
 	// its GET /sessions/defaults resolves.
 	trust        map[string]contracts.SessionTrust
 	defaultTrust contracts.SessionTrust
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t testing.TB) *fixture {
 	t.Helper()
 	f := &fixture{
 		tn: &fakeTailnet{callers: map[string]tailnet.Caller{
@@ -215,6 +222,28 @@ func newFixture(t *testing.T) *fixture {
 			f.heard = append(f.heard, h.Fingerprint)
 			f.mu.Unlock()
 			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.URL.Path == "/peers/presence" {
+			var p contracts.PeerPresence
+			_ = json.Unmarshal(body, &p)
+			f.mu.Lock()
+			hold, status := f.presenceHold, f.presenceStatus
+			f.mu.Unlock()
+			if hold != nil {
+				select {
+				case <-hold:
+				case <-r.Context().Done():
+					return
+				}
+			}
+			f.mu.Lock()
+			f.presence = append(f.presence, p)
+			f.mu.Unlock()
+			if status == 0 {
+				status = http.StatusNoContent
+			}
+			w.WriteHeader(status)
 			return
 		}
 		f.mu.Lock()
@@ -268,7 +297,7 @@ func newFixture(t *testing.T) *fixture {
 
 // tlsState is the connection state of a handshake in which id presented
 // its device certificate.
-func tlsState(t *testing.T, id *devicekey.Identity) *tls.ConnectionState {
+func tlsState(t testing.TB, id *devicekey.Identity) *tls.ConnectionState {
 	t.Helper()
 	if id == nil {
 		return &tls.ConnectionState{}
@@ -290,7 +319,7 @@ type req struct {
 	body   string
 }
 
-func (f *fixture) serve(t *testing.T, q req) *httptest.ResponseRecorder {
+func (f *fixture) serve(t testing.TB, q req) *httptest.ResponseRecorder {
 	t.Helper()
 	var body io.Reader
 	if q.body != "" {
@@ -311,7 +340,7 @@ func (f *fixture) serve(t *testing.T, q req) *httptest.ResponseRecorder {
 
 // do is a request from the mac (control, tailnet 100.0.0.1) unless as says
 // otherwise.
-func (f *fixture) do(t *testing.T, from, method, target string, header map[string]string) *httptest.ResponseRecorder {
+func (f *fixture) do(t testing.TB, from, method, target string, header map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	return f.serve(t, req{from: from, as: f.deviceFor(from), method: method, target: target, header: header})
 }

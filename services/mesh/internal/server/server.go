@@ -199,6 +199,8 @@ type Server struct {
 	uncapped map[devicekey.Fingerprint]bool
 	// bell notes each paired device's last hello (doorbell.go).
 	bell doorbell
+	// pres queues devices' presence reports for the Router (presence.go).
+	pres presenceFwd
 
 	mu    sync.Mutex
 	cache map[string]cachedCaller
@@ -231,6 +233,7 @@ func New(opts Options) *Server {
 		refused:    newRefusals(opts.Audit, opts.Now),
 		pairLimits: newPairLimits(opts.Now),
 		discovered: newDiscoveries(opts.Audit, opts.Now),
+		pres:       newPresenceFwd(),
 	}
 	s.requireTailnet.Store(opts.RequireTailnet)
 	target := opts.RouterURL
@@ -900,10 +903,12 @@ func (s *Server) RevalidateEvery(ctx context.Context, d time.Duration) {
 
 // --- Hello ---------------------------------------------------------------------
 
-func (s *Server) handleHello(w http.ResponseWriter, _ *http.Request, c caller) {
-	if s.bell.heard(c.fp, s.opts.Now()) {
+func (s *Server) handleHello(w http.ResponseWriter, r *http.Request, c caller) {
+	now := s.opts.Now()
+	if s.bell.heard(c.fp, now) {
 		go s.ring(c.fp)
 	}
+	s.helloPresence(r, c, now)
 	self := s.self()
 	h := Hello{
 		Node:          firstNonEmpty(self.HostName, s.opts.Name),

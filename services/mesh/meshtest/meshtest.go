@@ -159,6 +159,7 @@ func Start(t *testing.T, opts Options) *Mesh {
 	srv := &http.Server{Handler: gate, TLSConfig: gate.TLSConfig(tlsConfig), ConnContext: gate.ConnContext, ReadHeaderTimeout: 10 * time.Second}
 	ctx, cancel := context.WithCancel(context.Background())
 	go devices.Run(ctx)
+	go gate.RunPresence(ctx)
 	for _, dl := range m.nets {
 		ln := gate.Listen(dl, server.DefaultListenLimits)
 		go func() { _ = srv.ServeTLS(ln, "", "") }()

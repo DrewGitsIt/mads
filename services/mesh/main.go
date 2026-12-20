@@ -261,6 +261,7 @@ func main() {
 		every = 10 * time.Second
 	}
 	go gate.RevalidateEvery(runCtx, every)
+	go gate.RunPresence(runCtx)
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, os.Interrupt)
