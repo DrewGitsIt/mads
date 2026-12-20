@@ -227,15 +227,65 @@ in memory.
   per-session mute. Switched off, the device reports no presence, so it's never
   a target, and the rest of the policy runs as if it were away.
 
-## Build order (proposed)
+## Built (2026-12-20, branch `notifications`)
 
-0. Wayland idle spike on pop-os, plus the hello baseline benchmark.
-1. The presence header: prober, host parse and table, allocation test.
-2. Viewer presence reporting: Electron idle and focus, then the Router.
-3. Notifier: the trigger filter (primary turns, approvals, pipelines, crashes
-   with the restart rules), the policy, and the outstanding notifications list.
-   Includes the restart-path tests.
-4. Desktop delivery: the notify stream, Electron notifications, clear on seen.
-5. The dock badge counts "Needs you" across devices.
-6. Phone: a brief to the mobile session (presence header, push token route,
-   Firebase sender, introductions).
+1. `pkg/presence`: the header. Parse takes 31 ns with 0 allocations (M5), and
+   is fuzzed.
+2. The Mesh Service reads the header on hellos and forwards it to its Router.
+   - The hello costs about 630 ns either way, with 4 allocations with or
+     without presence. An allocation gate holds that.
+   - A report the Router misses is re-sent by the next hello.
+3. The Router: `PUT /presence` (local only) and `POST /peers/presence`
+   (the Mesh Service's reports, in memory, 25 s TTL).
+   - Each check to a viewed device carries this device's presence; building
+     the header takes 81 ns.
+   - A focus change checks the affected devices at once, at most once a
+     second each, with a trailing check.
+4. The Runner adds `origin` to `session.turn_ended`.
+5. `services/router/internal/notify`:
+   - triggers, the crash and restart rules, the pure `Targets` policy, and
+     clearing on seen;
+   - delivery on `GET /notifications/stream` (view; a relayed device gets
+     only its own frames; a catch-up replay, then `{"type":"synced"}`);
+   - `Config.notifications_enabled`, per device, left out of profiles.
+6. Viewer delivery: one background follower per viewed device republishes its
+   frames for this device's app with `host` and `remote`. A replay never
+   re-buzzes, and after `synced` anything missed is cleared. Refused or older
+   devices are parked until they come back.
+7. The desktop app:
+   - Electron main reports presence (OS idle age, the focused session while a
+     window is focused and visible, off on switch-off, suspend or quit) and
+     shows notifications. Remote titles read "title · device". A click opens
+     the session.
+   - Settings has one switch, in Appearance. Switched off, nothing shows here.
+8. The dock badge counts "Needs you" plus "Done · your turn", from one
+   App-level agent-state fold.
+9. e2e `notifications.spec.ts`, on the real stack: told on a turn of yours,
+   taken back on focus, quiet while you watch, quiet when switched off.
+
+**Not done yet:**
+- The restart paths have unit coverage only: following live from the head,
+  lost runs skipped, and the crash uptime, mid-turn and lone rules. A real
+  `mads restart` / `mads up` / killed-Router run hasn't been driven.
+- Idle time on COSMIC (Wayland) is unverified: the app logs what
+  `getSystemIdleTime` returns at start.
+- The phone (below).
+
+## The phone's side (for the mobile app)
+
+- **Presence:** while the app is in the foreground, the Go core adds
+  `X-Mads-Presence: v1;kind=phone;focus=<session>` to its `/mesh/hello` to
+  each paired host. The focus goes only to the session's host. It sends
+  `v1;gone` when the app goes to the background.
+  - The phone needs no idle age: it's the fallback.
+  - A phone report focused on a session counts as seen.
+- **Targets:** a host already picks phones (rule 3) once a phone report is
+  live. To reach a backgrounded phone it needs two more pieces:
+  - a push-token route. The phone registers its Firebase token with each
+    host; this is a new mesh route at view level, kept per device;
+  - a Firebase sender on the host. It sends content-free data messages
+    (`show` with an id, or `clear` with an id). The app wakes, fetches the
+    session name over the mesh, and shows or clears the notification.
+- **The Spark:** the Mac introduces the phone (MESH-AUTH D5). The phone app
+  needs a step to accept introduced devices, and the Spark needs the P-256
+  key change first.
