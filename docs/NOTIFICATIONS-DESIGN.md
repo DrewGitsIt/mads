@@ -210,11 +210,12 @@ in memory.
 
 - **Crashes notify, with the restart rules above** (Drew, 2026-12-20).
 - **Fix the dock badge in the same piece of work.** It counts what the rail's
-  "Needs you" counts **plus "Done · your turn"** (Drew, 2026-12-20) (needs approval, crashed, stalled, plus sleeping sessions
-  with blocked work) for every device shown, not only local sessions with
-  blocked tasks. `attentionCount` reuses `filterBucketOf` instead of
-  `dotState`. Remote blocked tasks need the peer's task counts, which
-  `useOpenTaskCounts` doesn't read today.
+  "Needs you" counts (needs approval, crashed, stalled, and sleeping sessions
+  with blocked work) **plus "Done · your turn"** (Drew, 2026-12-20), for every
+  device shown, not only local sessions with blocked tasks. `attentionCount`
+  reuses `statusOf` and `filterBucketOf` instead of `dotState`. Remote blocked
+  tasks would need the peer's task counts, which `useOpenTaskCounts` doesn't
+  read today.
 - **Text, to iterate on once it's visible:**
   - Desktop: title is the session name (plus its device when remote); body is
     "Done · your turn", "Needs approval · <tool>", "Crashed" or "Pipeline
