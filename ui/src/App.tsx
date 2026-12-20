@@ -14,6 +14,7 @@ import { buildCommands, type Command } from "./features/command-palette/commandS
 import { useAttentionBadge } from "./features/command-palette/state/useAttentionBadge";
 import { useCommandPaletteData } from "./features/command-palette/state/useCommandPaletteData";
 import { RetroSurface } from "./features/retro/RetroSurface";
+import { SessionAgentStateProvider, useSessionAgentStates } from "./features/sessions/state/SessionAgentStateProvider";
 import { SessionsSurface } from "./features/sessions/SessionsSurface";
 import { SettingsSurface } from "./features/settings/SettingsSurface";
 import { PairRequestWatcher } from "./features/settings/sections/paired/pairing/PairRequestWatcher";
@@ -68,6 +69,15 @@ const SURFACES: Partial<Record<string, ComponentType>> = {
 };
 
 export function App() {
+  return (
+    <SessionAgentStateProvider>
+      <AppShell />
+    </SessionAgentStateProvider>
+  );
+}
+
+function AppShell() {
+  const { agentStates } = useSessionAgentStates();
   const [activeId, setActiveIdState] = useState("sessions");
   // Every surface switch goes through here: leaving the current surface asks
   // its leave guard first (Settings holds it while it has unsaved edits), and
@@ -120,7 +130,7 @@ export function App() {
   const [jumpToRun, setJumpToRun] = useState<{ run: number | "new" }>();
   const { sessions, tasks, openTaskCounts } = useCommandPaletteData();
 
-  useAttentionBadge(sessions, openTaskCounts);
+  useAttentionBadge(sessions, agentStates, openTaskCounts);
   // Mesh mode: the devices this window views, kept live for the rail's
   // toggle and Settings → Paired devices (docs/MESH-MODE-DESIGN.md D3).
   useMeshLive();

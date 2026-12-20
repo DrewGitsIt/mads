@@ -19,7 +19,7 @@ import { LinkModal, type NodeStatus } from "./links/LinkModal";
 import { useLinkEditor, useRailLinkEditor } from "./links/useLinkEditor";
 import { SessionSleepPrompt, useSessionSleep } from "./actions/useSessionSleep";
 import { useOpenTaskCounts } from "./state/useOpenTaskCounts";
-import { useSessionAgentState } from "./state/useSessionAgentState";
+import { useSessionAgentStates } from "./state/SessionAgentStateProvider";
 import { useOpenDelegateRecords } from "./state/useOpenDelegateRecords";
 import { useSessionLinks } from "./state/useSessionLinks";
 import { useSessionsList } from "./state/useSessionsList";
@@ -70,11 +70,16 @@ export function SessionsSurface({ jumpToSessionId, jumpToTab, jumpToRun, pipelin
   );
   const delegateSettings = useDelegateSettings(router);
   const fadeMs = delegateFadeMs(delegateSettings.fade);
-  // One subscription for the whole rail, however many cards are listed. The
-  // list is handed in too: each record mirrors its session's latest agent
-  // state, which is what makes a reload mid-turn correct before the next
-  // transition arrives. Opening a session retires its sticky "Done · your turn".
-  const agentStates = useSessionAgentState(sessions, selectedId, fadeMs);
+  // One subscription for the whole rail, however many cards are listed — held
+  // at App level (SessionAgentStateProvider) so the dock badge counts from the
+  // same states while another surface shows. Reporting the open session is
+  // what retires its sticky "Done · your turn".
+  const { agentStates, setOpenSessionId } = useSessionAgentStates();
+  useEffect(() => {
+    setOpenSessionId(selectedId);
+  }, [selectedId, setOpenSessionId]);
+  // Away from the surface nothing is open: a turn that ends meanwhile is news.
+  useEffect(() => () => setOpenSessionId(undefined), [setOpenSessionId]);
   const [initialTab, setInitialTab] = useState<WorkspaceTabId>();
   const [openRun, setOpenRun] = useState<{ run: number | "new" }>();
   const [actionError, setActionError] = useState<{ title: string; message: string; sessionId: string }>();

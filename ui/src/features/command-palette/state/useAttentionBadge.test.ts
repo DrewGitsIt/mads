@@ -24,7 +24,7 @@ describe("useAttentionBadge", () => {
     (window as { mads?: unknown }).mads = { badge: { setCount } };
     const sessions = [makeSession({ id: "s1" })];
 
-    renderHook(() => useAttentionBadge(sessions, { s1: { running: 0, ready: 0, blocked: 1 } }));
+    renderHook(() => useAttentionBadge(sessions, {}, { s1: { running: 0, ready: 0, blocked: 1 } }));
 
     expect(setCount).toHaveBeenCalledWith(1);
   });
@@ -35,7 +35,7 @@ describe("useAttentionBadge", () => {
     const sessions = [makeSession({ id: "s1" })];
 
     const { rerender } = renderHook(
-      ({ openTaskCounts }) => useAttentionBadge(sessions, openTaskCounts),
+      ({ openTaskCounts }) => useAttentionBadge(sessions, {}, openTaskCounts),
       { initialProps: { openTaskCounts: { s1: { running: 0, ready: 0, blocked: 0 } } } },
     );
     expect(setCount).toHaveBeenLastCalledWith(0);
@@ -44,10 +44,24 @@ describe("useAttentionBadge", () => {
     expect(setCount).toHaveBeenLastCalledWith(1);
   });
 
+  it("counts an agent-state signal (Done · your turn) pushed from outside the Sessions surface", () => {
+    const setCount = vi.fn();
+    (window as { mads?: unknown }).mads = { badge: { setCount } };
+    const sessions = [makeSession({ id: "s1", activity: "active" })];
+
+    const { rerender } = renderHook(({ agentStates }) => useAttentionBadge(sessions, agentStates, {}), {
+      initialProps: { agentStates: {} as Record<string, { subagents: number; done?: boolean }> },
+    });
+    expect(setCount).toHaveBeenLastCalledWith(0);
+
+    rerender({ agentStates: { s1: { subagents: 0, done: true } } });
+    expect(setCount).toHaveBeenLastCalledWith(1);
+  });
+
   it("does not throw when no Electron badge bridge is present", () => {
     const sessions = [makeSession({ id: "s1" })];
     expect(() =>
-      renderHook(() => useAttentionBadge(sessions, { s1: { running: 0, ready: 0, blocked: 1 } })),
+      renderHook(() => useAttentionBadge(sessions, {}, { s1: { running: 0, ready: 0, blocked: 1 } })),
     ).not.toThrow();
   });
 });

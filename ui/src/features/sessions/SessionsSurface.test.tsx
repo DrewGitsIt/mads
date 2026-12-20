@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SessionsSurface } from "./SessionsSurface";
+import { SessionAgentStateProvider } from "./state/SessionAgentStateProvider";
 import { FakePipelineClient } from "../../pipeline/client/fixtures";
 import { FakeEventSource } from "../../router/testFakeEventSource";
 import type { Session } from "../../router/types";
@@ -63,7 +64,7 @@ describe("SessionsSurface", () => {
       vi.fn().mockImplementation(() => Promise.resolve(new Response("[]", { status: 200 }))),
     );
 
-    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />);
+    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />, { wrapper: SessionAgentStateProvider });
 
     await waitFor(() => expect(screen.getByText("No sessions yet")).toBeTruthy());
     expect(screen.getByText("What can I help you with?")).toBeTruthy();
@@ -80,7 +81,7 @@ describe("SessionsSurface", () => {
   it("marks the rail's scrolling box, not the unbounded list inside it, as the scroll viewport", async () => {
     stubSessionsAndConversationFetch([makeSession({ id: "a", name: "Alpha" })]);
 
-    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />);
+    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />, { wrapper: SessionAgentStateProvider });
     await waitFor(() => expect(rail().getByText("Alpha")).toBeTruthy());
 
     const marked = document.querySelectorAll("[data-rail-scroll]");
@@ -115,7 +116,7 @@ describe("SessionsSurface", () => {
           return json([]);
         }),
       );
-      render(<SessionsSurface pipelineClient={new FakePipelineClient()} />);
+      render(<SessionsSurface pipelineClient={new FakePipelineClient()} />, { wrapper: SessionAgentStateProvider });
       await waitFor(() => expect(rail().getByText("Alpha")).toBeTruthy());
 
       const pane = document.querySelector("[data-session-pane]")!;
@@ -154,7 +155,7 @@ describe("SessionsSurface", () => {
       }),
     );
 
-    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />);
+    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />, { wrapper: SessionAgentStateProvider });
     await waitFor(() => expect(screen.getByText("No sessions yet")).toBeTruthy());
 
     sessions = [makeSession({})];
@@ -171,7 +172,7 @@ describe("SessionsSurface", () => {
     const sessions = [makeSession({ id: "s1", name: "Alpha" }), makeSession({ id: "s2", name: "Bravo" })];
     stubSessionsAndConversationFetch(sessions);
 
-    render(<SessionsSurface jumpToSessionId="s2" pipelineClient={new FakePipelineClient()} />);
+    render(<SessionsSurface jumpToSessionId="s2" pipelineClient={new FakePipelineClient()} />, { wrapper: SessionAgentStateProvider });
 
     await waitFor(() => {
       const row = rail().getByText("Bravo").closest('[role="button"]');
@@ -186,7 +187,7 @@ describe("SessionsSurface", () => {
     const sessions = [makeSession({ id: "s1", name: "Alpha" }), makeSession({ id: "s2", name: "Bravo" })];
     stubSessionsAndConversationFetch(sessions);
 
-    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />);
+    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />, { wrapper: SessionAgentStateProvider });
     await waitFor(() => expect(rail().getByText("Alpha")).toBeTruthy());
 
     fireEvent.click(rail().getByText("Alpha"));
@@ -202,7 +203,7 @@ describe("SessionsSurface", () => {
     const sessions = [makeSession({ id: "s1", name: "Alpha" })];
     stubSessionsAndConversationFetch(sessions);
 
-    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />);
+    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />, { wrapper: SessionAgentStateProvider });
     await waitFor(() => expect(rail().getByText("Alpha")).toBeTruthy());
 
     fireEvent.click(rail().getByText("Alpha"));
@@ -226,7 +227,7 @@ describe("SessionsSurface", () => {
       }),
     );
 
-    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />);
+    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />, { wrapper: SessionAgentStateProvider });
     await waitFor(() => expect(rail().getByText("Worktree merge-back UX")).toBeTruthy());
 
     sessions = [];
@@ -263,7 +264,7 @@ describe("SessionsSurface", () => {
       }),
     );
 
-    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />);
+    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />, { wrapper: SessionAgentStateProvider });
     await waitFor(() => expect(screen.getByText("What can I help you with?")).toBeTruthy());
 
     fireEvent.change(screen.getByLabelText("Describe your goal"), {
@@ -291,7 +292,7 @@ describe("SessionsSurface", () => {
     const sessions = [makeSession({ id: "s1", name: "Alpha" })];
     stubSessionsAndConversationFetch(sessions);
 
-    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />);
+    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />, { wrapper: SessionAgentStateProvider });
     await waitFor(() => expect(rail().getByText("Alpha")).toBeTruthy());
 
     fireEvent.click(rail().getByText("Alpha"));
@@ -332,7 +333,7 @@ describe("SessionsSurface", () => {
       }),
     );
 
-    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />);
+    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />, { wrapper: SessionAgentStateProvider });
     await waitFor(() => expect(rail().getByText("Alpha")).toBeTruthy());
 
     fireEvent.click(rail().getByText("Alpha"));
@@ -364,7 +365,7 @@ describe("SessionsSurface", () => {
 
     async function renderSurface() {
       stubSessionsAndConversationFetch([isolated]);
-      render(<SessionsSurface pipelineClient={new FakePipelineClient()} />);
+      render(<SessionsSurface pipelineClient={new FakePipelineClient()} />, { wrapper: SessionAgentStateProvider });
       await waitFor(() => expect(rail().getByText("Alpha")).toBeTruthy());
     }
 
@@ -396,7 +397,7 @@ describe("SessionsSurface", () => {
     const sessions = [makeSession({ id: "s1", name: "Alpha", activity: "inactive" })];
     stubSessionsAndConversationFetch(sessions);
 
-    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />);
+    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />, { wrapper: SessionAgentStateProvider });
     await waitFor(() => expect(rail().getByText("Alpha")).toBeTruthy());
 
     fireEvent.click(rail().getByText("Alpha"));
@@ -420,7 +421,7 @@ describe("SessionsSurface", () => {
       }),
     );
 
-    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />);
+    render(<SessionsSurface pipelineClient={new FakePipelineClient()} />, { wrapper: SessionAgentStateProvider });
     await waitFor(() => expect(rail().getByText("Alpha")).toBeTruthy());
 
     failSessions = true;

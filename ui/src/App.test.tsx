@@ -142,6 +142,42 @@ describe("App", () => {
     await waitFor(() => expect(screen.getByText("Palette")).toBeTruthy());
   });
 
+  // The agent state lives at App level, so the dock badge keeps counting
+  // "needs you" sessions while another surface has unmounted the Sessions one.
+  it("counts a crashed session on the dock badge while the Sessions surface is not mounted", async () => {
+    const setCount = vi.fn();
+    (window as { mads?: unknown }).mads = { badge: { setCount } };
+    vi.stubGlobal(
+      "fetch",
+      routedFetch({ "GET /config": fixtureConfig, "GET /sessions": [fixtureSessions["session-active"]] }),
+    );
+    try {
+      render(<App />);
+      await waitFor(() => expect(screen.getByLabelText("Settings")).toBeTruthy());
+      fireEvent.click(screen.getByLabelText("Settings"));
+      await waitFor(() => expect(screen.getByText("Palette")).toBeTruthy());
+      expect(setCount).toHaveBeenLastCalledWith(0);
+
+      const source = FakeEventSource.instances.filter((s) => !s.closed)[0];
+      act(() => {
+        source.emit(
+          "session.crashed",
+          JSON.stringify({
+            seq: 1,
+            timestamp: new Date(Date.now() + 1000).toISOString(),
+            type: "session.crashed",
+            actor: "agent",
+            session_id: "session-active",
+            payload: { reason: "exit status 1" },
+          }),
+        );
+      });
+      await waitFor(() => expect(setCount).toHaveBeenLastCalledWith(1));
+    } finally {
+      delete (window as { mads?: unknown }).mads;
+    }
+  });
+
   it("leaving Settings with unsaved edits asks first: Keep editing stays, Discard goes", async () => {
     vi.stubGlobal("fetch", routedFetch({ "GET /config": fixtureConfig }));
     render(<App />);
