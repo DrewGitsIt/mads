@@ -122,6 +122,7 @@ func attachedAsInjection(p pendingInjection) pendingInjection {
 	return pendingInjection{
 		text: strings.Join(texts, "\n\n"), attribution: attribution, preWire: strings.Join(wires, "\n\n"),
 		injectID: newQueueID(), queuedAt: p.queuedAt, msgID: newMessageID(),
+		partOrigin: partsOrigin(p.attached),
 	}
 }
 

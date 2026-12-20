@@ -425,7 +425,10 @@ type pendingInjection struct {
 	// injectID is a queued injection's id in the queue API, which lists it
 	// (with its Attribution) but won't cancel it.
 	injectID string
-	queuedAt time.Time
+	// partOrigin is a multi-part injection's origin (partsOrigin), which
+	// attribution (the first part's) alone can't say; empty otherwise.
+	partOrigin string
+	queuedAt   time.Time
 	// msgID is the send's message id, minted when it was accepted into the
 	// queue: its user_message key is "user:"+msgID (chatstream.go).
 	msgID string
@@ -1117,7 +1120,7 @@ func (r *Runner) Send(ctx context.Context, text string, attached ...contracts.In
 	}
 
 	r.synthEngine.OnUserSend(text)
-	r.digest.recordUser(text, false)
+	r.digest.recordUser(text, false, originUser)
 
 	if terminal {
 		if err := r.typeInto(ctx, sess, wire, note); err != nil {
@@ -1200,7 +1203,7 @@ func (r *Runner) InjectParts(ctx context.Context, parts []contracts.InjectPart) 
 	}
 	if r.busy || r.landing {
 		entry := pendingInjection{text: text, attribution: attribution, msgID: newMessageID(),
-			injectID: newQueueID(), queuedAt: time.Now().UTC()}
+			injectID: newQueueID(), queuedAt: time.Now().UTC(), partOrigin: partsOrigin(parts)}
 		if len(parts) > 1 {
 			// Already a combined turn: delivered as built, never coalesced
 			// further (drainNextLocked).
@@ -1226,7 +1229,7 @@ func (r *Runner) InjectParts(ctx context.Context, parts []contracts.InjectPart) 
 	r.mu.Unlock()
 
 	r.synthEngine.OnUserSend(text)
-	r.digest.recordUser(text, attribution.DigestAttributed)
+	r.digest.recordUser(text, attribution.DigestAttributed, partsOrigin(parts))
 	audit()
 
 	if terminal {
@@ -1374,7 +1377,7 @@ func (r *Runner) deliverNextLocked() {
 	}
 
 	r.synthEngine.OnUserSend(next.text)
-	r.digest.recordUser(next.text, next.attribution.DigestAttributed)
+	r.digest.recordUser(next.text, next.attribution.DigestAttributed, next.origin())
 	if delivered != nil {
 		r.publishQueue(contracts.QueueChanged{Queued: remaining, Delivered: delivered})
 	}
@@ -1465,25 +1468,48 @@ func (r *Runner) drainNextLocked() pendingInjection {
 	return head
 }
 
+// origin is who this entry's prompt came from: the user for their own
+// queued message, else its attribution's.
+func (p pendingInjection) origin() string {
+	switch {
+	case p.userID != "":
+		return originUser
+	case p.partOrigin != "":
+		return p.partOrigin
+	}
+	return attributionOrigin(p.attribution)
+}
+
+// partsOrigin is the highest-precedence origin among an injection's parts.
+func partsOrigin(parts []contracts.InjectPart) string {
+	best := ""
+	for _, p := range parts {
+		best = bestOrigin(best, attributionOrigin(p.Attribution))
+	}
+	return best
+}
+
 // pushTurnEnded renders and resets the digest accumulator, appending a
 // TurnEnded envelope carrying the raw delta if the turn produced any
 // activity. The Router's digest reactor does the actual compression and
 // per-link fan-out (docs/REACTIONS-DESIGN.md) — this is just the hint.
-// digest_only marks a turn whose entries were solely digest-attributed
-// injections (a monitor's own forced turn): the digest reactor consumes it
-// without a digest, so monitor chains can't self-amplify.
+// origin ("user", "link", "signal", "inbound", "digest") says who started the
+// turn, by precedence over every prompt in it. digest_only marks a turn
+// whose entries were solely digest-attributed injections (a monitor's own
+// forced turn): the digest reactor consumes it without a digest, so monitor
+// chains can't self-amplify.
 // Best-effort: a failure here logs and is skipped, never surfaced to the
 // caller, so a digest problem can never perturb the watched session's own
 // turn (docs/LINKED-SESSIONS-DESIGN.md decision 4).
 func (r *Runner) pushTurnEnded() {
-	delta, digestOnly := r.digest.renderAndReset()
+	delta, digestOnly, origin := r.digest.renderAndReset()
 	if delta == "" {
 		return
 	}
 	env := contracts.Envelope{
 		Type:      contracts.TurnEnded,
 		SessionID: r.sessionID,
-		Payload:   mustJSON(map[string]any{"delta": delta, "digest_only": digestOnly}),
+		Payload:   mustJSON(map[string]any{"delta": delta, "digest_only": digestOnly, "origin": origin}),
 	}
 	if err := r.data.Append(context.Background(), &env); err != nil {
 		log.Printf("runner: append session.turn_ended: %v", err)

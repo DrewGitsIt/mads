@@ -3,6 +3,7 @@ package runner
 import (
 	"sync"
 
+	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/turndigest"
 	"github.com/drewkidwell/mads/providers/provider"
 )
@@ -30,11 +31,68 @@ type digestAccumulator struct {
 	// forced turn (self-amplification guard).
 	sawUser                 bool
 	allUserDigestAttributed bool
+
+	// origin is the highest-precedence prompt origin recorded this turn
+	// (originRank); "" when no prompt was recorded.
+	origin string
 }
 
-func (d *digestAccumulator) recordUser(text string, digestAttributed bool) {
+// Who started a turn, as session.turn_ended's "origin" (the notification
+// primary-session rule, docs/NOTIFICATIONS-DESIGN.md).
+const (
+	originUser    = "user"    // the human: composer, mesh-relayed device send, their queued message
+	originLink    = "link"    // a linked session's message
+	originSignal  = "signal"  // a Router signal or notice
+	originInbound = "inbound" // a harness peer message or self-wake
+	originDigest  = "digest"  // a monitor's digest push
+)
+
+// originRank orders origins by precedence: a turn any prompt of which came
+// from the user is the user's.
+func originRank(o string) int {
+	switch o {
+	case originUser:
+		return 0
+	case originLink:
+		return 1
+	case originSignal:
+		return 2
+	case originInbound:
+		return 3
+	case originDigest:
+		return 4
+	}
+	return 5
+}
+
+// attributionOrigin maps an injection's Attribution to its origin: digest
+// (Kind or DigestAttributed), signal/notice -> signal, anything else (a
+// linked session's message) -> link.
+func attributionOrigin(a contracts.Attribution) string {
+	switch {
+	case a.DigestAttributed || a.Kind == "digest":
+		return originDigest
+	case a.Kind == "signal" || a.Kind == "notice":
+		return originSignal
+	}
+	return originLink
+}
+
+// bestOrigin is the highest-precedence of origins ("" when none).
+func bestOrigin(origins ...string) string {
+	best := ""
+	for _, o := range origins {
+		if best == "" || originRank(o) < originRank(best) {
+			best = o
+		}
+	}
+	return best
+}
+
+func (d *digestAccumulator) recordUser(text string, digestAttributed bool, origin string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.origin = bestOrigin(d.origin, origin)
 	d.buf = append(d.buf, turndigest.Entry{Kind: turndigest.KindUser, Text: text})
 	if !d.sawUser {
 		d.allUserDigestAttributed = true
@@ -50,7 +108,7 @@ func (d *digestAccumulator) recordUser(text string, digestAttributed bool) {
 // turn when it woke the agent. It counts as a real message for digestOnly,
 // like an ordinary user turn's.
 func (d *digestAccumulator) recordInbound(from, text string) {
-	d.recordUser("(message from "+from+") "+text, false)
+	d.recordUser("(message from "+from+") "+text, false, originInbound)
 }
 
 func (d *digestAccumulator) recordEvent(ev provider.Event) {
@@ -73,17 +131,24 @@ func (d *digestAccumulator) recordEvent(ev provider.Event) {
 // resets it for the next turn. Empty when nothing accumulated (e.g. a turn
 // with no assistant text or tool use) — the caller skips the push entirely.
 // digestOnly reports whether every recordUser call this turn was a
-// digest push, with no real user/leader message mixed in.
-func (d *digestAccumulator) renderAndReset() (out string, digestOnly bool) {
+// digest push, with no real user/leader message mixed in. origin is the
+// turn's highest-precedence prompt origin; a turn with no recorded prompt
+// (a harness self-wake) is "inbound".
+func (d *digestAccumulator) renderAndReset() (out string, digestOnly bool, origin string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if len(d.buf) == 0 {
-		return "", false
+		return "", false, ""
 	}
 	out = turndigest.Render(d.buf)
 	digestOnly = d.sawUser && d.allUserDigestAttributed
+	origin = d.origin
+	if origin == "" {
+		origin = originInbound
+	}
+	d.origin = ""
 	d.buf = nil
 	d.sawUser = false
 	d.allUserDigestAttributed = false
-	return out, digestOnly
+	return out, digestOnly, origin
 }

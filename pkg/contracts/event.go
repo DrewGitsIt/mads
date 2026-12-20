@@ -476,10 +476,18 @@ const (
 	// activity (docs/LINKED-SESSIONS-DESIGN.md decision 4) — the trigger the
 	// Router's digest watcher subscribes to in order to compress and push a
 	// per-turn digest to every session holding a `read` grant on the subject.
-	// Payload: {"delta": string} — the turn's rendered transcript delta, the
-	// same shape synth's Fast Model prompt body uses. Envelope SessionID is
-	// the session whose turn just ended (the subject, from the monitor's
-	// point of view).
+	// Payload: {"delta": string, "digest_only": bool, "origin": string}.
+	// delta is the turn's rendered transcript delta, the same shape synth's
+	// Fast Model prompt body uses. digest_only is true when every prompt in
+	// the turn was a digest push (a monitor's own forced turn). origin is who
+	// started the turn: "user" (the human's composer or device send, or their
+	// queued message), "link" (a linked session's message), "signal" (a
+	// Router signal or notice), "inbound" (a harness peer message or
+	// self-wake), or "digest" (a digest push only). With several prompts the
+	// first of that order wins, so any user prompt makes the turn the user's
+	// (docs/NOTIFICATIONS-DESIGN.md: only a user-origin turn is primary).
+	// Envelope SessionID is the session whose turn just ended (the subject,
+	// from the monitor's point of view).
 	TurnEnded EventType = "session.turn_ended"
 
 	TemplateCreated EventType = "template.created"
