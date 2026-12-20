@@ -384,7 +384,6 @@ type Config struct {
 	// through UpdateAutoDownloadOn.
 	UpdateAutoDownload *bool `json:"update_auto_download,omitempty"`
 
-
 	// NotificationsEnabled is Settings' "Notifications on this device"
 	// (docs/NOTIFICATIONS-DESIGN.md): switched off, this device is never a
 	// target for the notifications of sessions it hosts. Absent (nil) means
