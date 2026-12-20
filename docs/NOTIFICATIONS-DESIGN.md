@@ -279,8 +279,9 @@ in memory.
   `v1;gone` when the app goes to the background.
   - The phone needs no idle age: it's the fallback.
   - A phone report focused on a session counts as seen.
-- **Targets:** a host already picks phones (rule 3) once a phone report is
-  live. To reach a backgrounded phone it needs two more pieces:
+- **Targets:** today rule 3 takes phones from live presence, which a
+  backgrounded phone doesn't have. So rule 3 has to take phones from their
+  registered push tokens instead, and that needs two more pieces on the host:
   - a push-token route. The phone registers its Firebase token with each
     host; this is a new mesh route at view level, kept per device;
   - a Firebase sender on the host. It sends content-free data messages
