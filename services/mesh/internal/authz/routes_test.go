@@ -99,6 +99,8 @@ func TestClassify(t *testing.T) {
 		// the window-wide approvals read stays this host's own.
 		{"GET", "/events/head", "GET /events/head", View},
 		{"GET", "/permission-requests", "GET /permission-requests", Deny},
+		{"GET", "/notifications/stream", "GET /notifications/stream", View},
+		{"POST", "/notifications/stream", "", Deny},
 		{"GET", "/", "/", Deny},
 		{"GET", "/index.html", "/", Deny},
 		// The Router's own mesh layer (/peers...) is never reachable through
@@ -322,5 +324,19 @@ func TestMeshNamespaceIsFree(t *testing.T) {
 		if regexp.MustCompile(`^([A-Z]+ )?/mesh(/|$)`).MatchString(pattern) {
 			t.Errorf("Router route %q collides with the Mesh Service's /mesh/ namespace", pattern)
 		}
+	}
+}
+
+// A viewing device may read its own notifications from this host; a device
+// with no grant never reaches the stream.
+func TestNotificationsStreamIsView(t *testing.T) {
+	if got := Routes["GET /notifications/stream"]; got != View {
+		t.Fatalf("GET /notifications/stream = %s, want view", got)
+	}
+	if !slices.Contains(allowedAt(contracts.GrantView), "GET /notifications/stream") {
+		t.Error("a view device can't reach its notification stream")
+	}
+	if slices.Contains(allowedAt(contracts.GrantNone), "GET /notifications/stream") {
+		t.Error("a device with no grant reaches the notification stream")
 	}
 }

@@ -11,6 +11,7 @@ export const PROFILE_EXCLUDED_FIELDS: ReadonlySet<string> = new Set([
   "update_feed_url",
   "update_auto_check",
   "update_auto_download",
+  "notifications_enabled",
   "active_profile_id",
   // Response-only facts about the Router's host (services/router's
   // configResponse), not Config fields — Go never sees them in a Config, but

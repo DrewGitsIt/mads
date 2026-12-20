@@ -20,6 +20,7 @@ import (
 var followers = map[string]string{
 	"internal/reaction/reaction.go:Engine.Run":         "EventsHead, then a sweep of every reader's marker",
 	"internal/digestwatch/watcher.go:Watcher.Run":      "consumeForever from EventsHead, then the last seq seen",
+	"internal/notify/notifier.go:Notifier.Run":         "consumeForever from EventsHead, then the last seq seen",
 	"internal/hostaction/follow.go:FollowGrants":       "EventsHead, then the last seq seen",
 	"internal/gitstate/gitstate.go:Service.follow":     "EventsHead, then the last seq seen",
 	"internal/mesh/manager.go:Manager.watchPeers":      "LatestSeq of peer events, read before the peer list",

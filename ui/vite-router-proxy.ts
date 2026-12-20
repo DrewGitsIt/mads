@@ -40,6 +40,7 @@ export const ROUTER_API_PREFIXES = [
   "link-digests",
   "links",
   "metrics",
+  "notifications",
   "peers",
   "permission-requests",
   "pipelines",

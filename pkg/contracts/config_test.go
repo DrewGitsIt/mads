@@ -380,3 +380,29 @@ func TestUpdateAutoDownloadDefaultsOn(t *testing.T) {
 		t.Errorf("false must survive a round trip, got %s (%v)", b, err)
 	}
 }
+
+// A stored config that predates notifications_enabled reads as ON; only an
+// explicit false turns this device's notifications off.
+func TestNotificationsEnabledDefaultsOn(t *testing.T) {
+	var absent Config
+	if err := json.Unmarshal([]byte(`{}`), &absent); err != nil {
+		t.Fatal(err)
+	}
+	if !absent.NotificationsOn() {
+		t.Error("absent notifications_enabled should read as on")
+	}
+	if cfg := DefaultConfig(); !cfg.NotificationsOn() {
+		t.Error("the default config should notify")
+	}
+	var off Config
+	if err := json.Unmarshal([]byte(`{"notifications_enabled":false}`), &off); err != nil {
+		t.Fatal(err)
+	}
+	if off.NotificationsOn() {
+		t.Error("an explicit false should turn notifications off")
+	}
+	b, err := json.Marshal(off)
+	if err != nil || !strings.Contains(string(b), `"notifications_enabled":false`) {
+		t.Errorf("false must survive a round trip, got %s (%v)", b, err)
+	}
+}

@@ -56,6 +56,7 @@ import (
 	"github.com/drewkidwell/mads/services/router/internal/job"
 	"github.com/drewkidwell/mads/services/router/internal/mesh"
 	"github.com/drewkidwell/mads/services/router/internal/modelcatalog"
+	"github.com/drewkidwell/mads/services/router/internal/notify"
 	"github.com/drewkidwell/mads/services/router/internal/reaction"
 	"github.com/drewkidwell/mads/services/router/internal/runlogs"
 	"github.com/drewkidwell/mads/services/router/internal/signin"
@@ -214,13 +215,14 @@ func (f frontDoor) door(classify func(r *http.Request) string) *localauth.Door {
 	return api.NewDoor(classify, f.tokens, f.scoped)
 }
 
-func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runner, providers *provider.Registry, creds *credstore.Store, pf preflight.Checker, vaultRefs *vault.RefStore, vaultSources []vault.Source, staticHandler http.Handler, registry *registryclient.Client, runsDir string, attachmentStore *attachments.Store, fastModelFlagBaseURL string, models *modelcatalog.Catalog, routerURL string, ident identity, guard *localguard.Guard, repoState *repostate.Service, gitState *gitstate.Service, auth frontDoor, meshMgr *mesh.Manager, signIns *signin.Runner, remoteUpdates *hostupdate.Runner, harnesses *harnessinv.Service, harnessActions *harnessaction.Actions) http.Handler {
+func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runner, providers *provider.Registry, creds *credstore.Store, pf preflight.Checker, vaultRefs *vault.RefStore, vaultSources []vault.Source, staticHandler http.Handler, registry *registryclient.Client, runsDir string, attachmentStore *attachments.Store, fastModelFlagBaseURL string, models *modelcatalog.Catalog, routerURL string, ident identity, guard *localguard.Guard, repoState *repostate.Service, gitState *gitstate.Service, auth frontDoor, meshMgr *mesh.Manager, signIns *signin.Runner, remoteUpdates *hostupdate.Runner, harnesses *harnessinv.Service, harnessActions *harnessaction.Actions, notifications http.Handler) http.Handler {
 	var devices http.Handler
 	if meshMgr != nil {
 		devices = meshMgr.Devices()
 	}
 	return guard.Wrap(api.NewHandler(api.Options{
 		Devices:              devices,
+		Notifications:        notifications,
 		Data:                 data,
 		Sup:                  sup,
 		Jobs:                 jobs,
@@ -593,9 +595,13 @@ func main() {
 	// admin device may ask for them, and its request lands in its activity
 	// log (docs/HARNESS-DETECTION-DESIGN.md increment 4).
 	harnessActions := harnessaction.New(harnesses, hostaction.AppendTo(data))
+	// The notifier (docs/NOTIFICATIONS-DESIGN.md): its hub serves
+	// GET /notifications/stream; it runs below, with the Router's lifetime.
+	notifyHub := notify.NewHub(*meshName)
+	notifier := notify.New(notify.Options{Data: data, Presence: meshMgr, Hub: notifyHub, StartedAt: routerStart})
 	reqCtx, reqCancel := context.WithCancel(context.Background())
 	defer reqCancel()
-	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return reqCtx }, Handler: newMux(data, sup, jobs, providers, creds, pf, vaultRefs, vaultSources, static.New(*uiDist), reg, filepath.Join(*madsHome, "runs"), attachmentStore, *fastmodelBaseURL, models, "http://"+*addr, ident, guard, repoState, gitState, auth, meshMgr, signIns, remoteUpdates, harnesses, harnessActions)}
+	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return reqCtx }, Handler: newMux(data, sup, jobs, providers, creds, pf, vaultRefs, vaultSources, static.New(*uiDist), reg, filepath.Join(*madsHome, "runs"), attachmentStore, *fastmodelBaseURL, models, "http://"+*addr, ident, guard, repoState, gitState, auth, meshMgr, signIns, remoteUpdates, harnesses, harnessActions, notifyHub)}
 
 	// The first SIGINT/SIGTERM starts shutdown; later ones are logged, never
 	// fatal. Restoring the default action instead (what NotifyContext's stop
@@ -636,6 +642,9 @@ func main() {
 	// Session titles from live turn ends, from the log's head.
 	watcher := digestwatch.NewWatcher(data, jobs)
 	go watcher.Run(ctx)
+
+	// Notifications for this device's sessions, live from the log's head.
+	go notifier.Run(ctx)
 
 	// Owed-once reactions (docs/REACTIONS-DESIGN.md) — digests, signals,
 	// folder-change notices, task synthesis: follows the log from

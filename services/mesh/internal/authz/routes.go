@@ -103,7 +103,10 @@ var Routes = map[string]Class{
 	"GET /events":                          View,
 	// The log's current max seq: where a viewer's live-only bus for one of
 	// this host's sessions starts (ui/src/router/events.ts).
-	"GET /events/head":           View,
+	"GET /events/head": View,
+	// This host's notifications for the calling device, live
+	// (docs/NOTIFICATIONS-DESIGN.md): a relayed caller only ever gets its own.
+	"GET /notifications/stream":  View,
 	"GET /pipelines/{id}/output": View,
 	"GET /delegates":             View,
 	"GET /links/{id}":            View,

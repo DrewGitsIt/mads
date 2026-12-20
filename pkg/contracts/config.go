@@ -384,6 +384,14 @@ type Config struct {
 	// through UpdateAutoDownloadOn.
 	UpdateAutoDownload *bool `json:"update_auto_download,omitempty"`
 
+
+	// NotificationsEnabled is Settings' "Notifications on this device"
+	// (docs/NOTIFICATIONS-DESIGN.md): switched off, this device is never a
+	// target for the notifications of sessions it hosts. Absent (nil) means
+	// ON, for the same reason as UpdateAutoCheck. Read it through
+	// NotificationsOn.
+	NotificationsEnabled *bool `json:"notifications_enabled,omitempty"`
+
 	// ActiveProfileID is the currently active profile, empty if none
 	// (profiles-v2). Install state, not itself part of any profile snapshot —
 	// set by profile activation, alongside the captured fields it restores.
@@ -430,6 +438,12 @@ func (c *Config) UpdateAutoCheckOn() bool {
 // background: on unless UpdateAutoDownload is explicitly false.
 func (c *Config) UpdateAutoDownloadOn() bool {
 	return c.UpdateAutoDownload == nil || *c.UpdateAutoDownload
+}
+
+// NotificationsOn reports whether this device's notifications are enabled:
+// on unless NotificationsEnabled is explicitly false.
+func (c *Config) NotificationsOn() bool {
+	return c.NotificationsEnabled == nil || *c.NotificationsEnabled
 }
 
 // DefaultPipelineStageTimeoutMinutes is applied when PipelineStageTimeoutMinutes

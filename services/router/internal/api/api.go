@@ -180,6 +180,10 @@ type Options struct {
 	// Devices serves /devices/... (mesh.Manager.Devices); nil answers 503.
 	Devices http.Handler
 
+	// Notifications serves GET /notifications/stream (notify.Hub); nil
+	// answers 503.
+	Notifications http.Handler
+
 	// Dirs answers GET /fs/dirs, the folder pill's completions. Nil: one
 	// over this host's home folder and platform rules.
 	Dirs *dircomplete.Completer
@@ -460,6 +464,13 @@ func NewMux(opts Options) *http.ServeMux {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "mesh_unavailable", "error": "this Router runs without mesh mode"})
 		})
 	}
+	notifications := opts.Notifications
+	if notifications == nil {
+		notifications = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "notifications_unavailable", "error": "this Router runs without notifications"})
+		})
+	}
+	mux.Handle("GET /notifications/stream", notifications)
 	mux.Handle("GET /devices", devices)
 	mux.Handle("POST /devices/check", devices)
 	mux.Handle("GET /devices/self", devices)

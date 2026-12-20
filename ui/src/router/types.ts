@@ -2197,6 +2197,8 @@ export interface Config {
   update_auto_check?: boolean;
   /** Download a found update in the background; absent means on. */
   update_auto_download?: boolean;
+  /** Notifications on this device; absent means on. */
+  notifications_enabled?: boolean;
 
   // active_profile_id/credential_bindings mirror pkg/contracts/config.go
   // (profiles-v2). credential_bindings holds NAMES only — never values.

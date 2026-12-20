@@ -18,15 +18,17 @@ type ProfileSnapshot map[string]json.RawMessage
 
 // ProfileExcludedFields lists the Config JSON field names never captured in
 // a profile snapshot — install state, not a profile-able setting.
-// onboarding_complete, update_feed_url, update_auto_check and update_auto_download track this install's own
-// progress; active_profile_id is written by activation itself, never one of
-// the fields a snapshot restores.
+// onboarding_complete, update_feed_url, update_auto_check, update_auto_download
+// and notifications_enabled track this install's own progress or are this
+// device's own switches; active_profile_id is written by activation itself,
+// never one of the fields a snapshot restores.
 var ProfileExcludedFields = map[string]bool{
-	"onboarding_complete":  true,
-	"update_feed_url":      true,
-	"update_auto_check":    true,
-	"update_auto_download": true,
-	"active_profile_id":    true,
+	"onboarding_complete":   true,
+	"update_feed_url":       true,
+	"update_auto_check":     true,
+	"update_auto_download":  true,
+	"notifications_enabled": true,
+	"active_profile_id":     true,
 }
 
 // Profile is a named, switchable full-config snapshot (profiles-v2):
