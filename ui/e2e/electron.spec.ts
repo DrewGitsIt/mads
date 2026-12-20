@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,8 +17,13 @@ const uiDir = path.resolve(__dirname, "..");
 const electronBin = require("electron") as unknown as string;
 const haveElectron = existsSync(electronBin) && existsSync(path.join(uiDir, "dist-electron", "main.js"));
 
-async function launch(env: Record<string, string>): Promise<{ app: ElectronApplication; win: Page; userData: string; launchedAt: number }> {
+async function launch(
+  env: Record<string, string>,
+  /** Files to put in the app's data directory before it starts, by name. */
+  seed: Record<string, string> = {},
+): Promise<{ app: ElectronApplication; win: Page; userData: string; launchedAt: number }> {
   const userData = mkdtempSync(path.join(tmpdir(), "mads-e2e-electron-"));
+  for (const [name, text] of Object.entries(seed)) writeFileSync(path.join(userData, name), text);
   const launchedAt = Date.now();
   const app = await electron.launch({
     executablePath: electronBin,
@@ -379,5 +384,65 @@ test.describe("Electron injects the bearer below the page", () => {
         await close(l);
       }
     });
+  });
+});
+
+// Settings › General (ui/electron/background.ts). A run from a checkout is not
+// an installed app, so Start on login is off and says why; Quit to tray is on
+// by default. The once-only "still running" notice is seeded as shown: a test
+// run must not post to the user's Notification Center.
+test.describe("Quit to tray (Settings › General)", () => {
+  test.skip(!haveElectron, "no Electron binary or dist-electron build (npm run build; node node_modules/electron/install.js)");
+
+  test("closing the window keeps mads running, a second launch reopens it, and General turns it off", async ({ routerURL }) => {
+    test.setTimeout(60_000);
+    const l = await launch({ VITE_ROUTER_URL: routerURL, MADS_HOME: process.env.MADS_HOME! }, { "background.json": JSON.stringify({ trayNoticeShown: true }) });
+    const mac = process.platform === "darwin";
+    const windows = () => l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+    const dockVisible = () => l.app.evaluate(({ app }) => app.dock?.isVisible() ?? true);
+    try {
+      await expect(sessionList(l.win)).toBeVisible({ timeout: 20_000 });
+      await l.win.getByRole("button", { name: "Settings" }).click();
+      const general = l.win.locator("section#general");
+      const login = general.getByRole("switch", { name: "Start on login" });
+      await expect(login).toBeDisabled();
+      await expect(login).toHaveAttribute("aria-checked", "false");
+      await expect(general.getByText("Only the installed mads app can start at login.")).toBeVisible();
+      const quitToTray = general.getByRole("switch", { name: /^Quit to (menu bar|tray)$/ });
+      await expect(quitToTray).toHaveAttribute("aria-checked", "true");
+
+      // Close the window: the app (and the services it would run) stays, the window is gone.
+      await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
+      await expect.poll(windows).toBe(0);
+      expect(l.app.process().exitCode).toBeNull();
+      if (mac) await expect.poll(dockVisible).toBe(false);
+
+      // A second launch (or the tray's Open mads) brings a window back.
+      const reopened = l.app.waitForEvent("window");
+      await l.app.evaluate(({ app }) => void app.emit("second-instance"));
+      const win = await reopened;
+      await expect(sessionList(win)).toBeVisible({ timeout: 20_000 });
+      if (mac) await expect.poll(dockVisible).toBe(true);
+
+      // Off: saved at once, in this app's own data directory.
+      await win.getByRole("button", { name: "Settings" }).click();
+      const off = win.locator("section#general").getByRole("switch", { name: /^Quit to (menu bar|tray)$/ });
+      await off.click();
+      await expect(off).toHaveAttribute("aria-checked", "false");
+      await expect
+        .poll(() => JSON.parse(readFileSync(path.join(l.userData, "background.json"), "utf8")) as { quitToTray?: boolean })
+        .toMatchObject({ quitToTray: false, trayNoticeShown: true });
+
+      if (mac) {
+        // Off on macOS: closing the window keeps the app in the Dock, as before.
+        await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
+        await expect.poll(windows).toBe(0);
+        // Long enough for an (asynchronous) Dock change to have shown.
+        await new Promise((r) => setTimeout(r, 1000));
+        expect(await dockVisible()).toBe(true);
+      }
+    } finally {
+      await close(l);
+    }
   });
 });

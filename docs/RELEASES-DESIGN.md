@@ -1212,7 +1212,9 @@ switch. The path of a remote update through the mesh is drawn under R6.
   No `app` in `up.json` (a plain `mads up`, or a pre-R4b shell) means no
   shell is known, and nothing about the app is staged or gated.
 - **`shell_api`.** The shell's value is `SHELL_API` in `ui/electron/shellApi.ts`
-  (1), offered to the window as `window.mads.app.info()`. What the services
+  (2: 2 added `window.mads.background`, Settings › General's Start on login
+  and Quit to tray, which the UI does without on a shell at 1), offered to
+  the window as `window.mads.app.info()`. What the services
   need is `pkg/shellapi.Required` (1): `tools/release` writes it into the
   manifest as `shell_api` and the Router reports it on `GET /version`. The UI
   compares the two (`appUpdateView.ts`): a window whose shell is older than

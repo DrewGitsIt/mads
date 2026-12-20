@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { AppInfoDto, InstallOutcome } from "./appUpdate";
+import type { BackgroundState } from "./background";
 import type { PrepareResult } from "./updateFlow";
 
 /**
@@ -268,4 +269,16 @@ const appUpdate = {
   reload: (): Promise<void> => ipcRenderer.invoke("app:reload"),
 };
 
-contextBridge.exposeInMainWorld("mads", { app: appUpdate, badge, dialog, contextMenu, clipboard, links, shell: shellBridge, auth });
+/**
+ * Renderer-facing background namespace — mirrors BackgroundBridge in
+ * ui/src/platform/backgroundBridge.ts. Settings › General's Start on login
+ * and Quit to tray: main holds them (background.ts), outside the Router's
+ * config, so they are this device's alone. Null from any page but the app's.
+ */
+const background = {
+  get: (): Promise<BackgroundState | null> => ipcRenderer.invoke("background:get"),
+  setStartOnLogin: (on: boolean): Promise<BackgroundState | null> => ipcRenderer.invoke("background:set-start-on-login", on),
+  setQuitToTray: (on: boolean): Promise<BackgroundState | null> => ipcRenderer.invoke("background:set-quit-to-tray", on),
+};
+
+contextBridge.exposeInMainWorld("mads", { app: appUpdate, background, badge, dialog, contextMenu, clipboard, links, shell: shellBridge, auth });

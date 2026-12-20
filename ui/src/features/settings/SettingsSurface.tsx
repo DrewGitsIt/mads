@@ -33,6 +33,7 @@ import { AppearanceSection } from "./sections/AppearanceSection";
 import { EditorSection } from "./sections/EditorSection";
 import { CredentialsSection } from "./sections/CredentialsSection";
 import { ExperimentalSection } from "./sections/ExperimentalSection";
+import { GeneralSection } from "./sections/GeneralSection";
 import { SystemSection, SHELLS_ANCHOR_ID } from "./sections/SystemSection";
 import { AboutSection } from "./sections/AboutSection";
 import type { Config } from "../../router/types";
@@ -201,6 +202,7 @@ export function SettingsSurface() {
   }
 
   const sectionContent: Record<SectionId, ReactNode> = {
+    general: <GeneralSection />,
     profiles: (
       <ProfilesSection
         config={config}

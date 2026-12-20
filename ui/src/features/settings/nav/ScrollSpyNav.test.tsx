@@ -9,6 +9,7 @@ describe("ScrollSpyNav", () => {
     const rendered = screen.getAllByRole("button").map((b) => b.textContent);
     expect(rendered).toEqual(SECTION_IDS.map((id) => SECTION_LABELS[id]));
     expect(rendered).toEqual([
+      "General",
       "Profiles",
       "New sessions",
       "Agents & models",
@@ -25,12 +26,14 @@ describe("ScrollSpyNav", () => {
     ]);
   });
 
-  it("separates the groups: profiles | sessions | runs | look & secrets | housekeeping", () => {
+  it("separates the groups: general | profiles | sessions | runs | look & secrets | housekeeping", () => {
     const { container } = render(<ScrollSpyNav activeId="profiles" onNavigate={() => {}} />);
     const sequence = Array.from(container.querySelector("nav")!.children).map((el) =>
       el.getAttribute("role") === "separator" ? "|" : el.textContent,
     );
     expect(sequence).toEqual([
+      "General",
+      "|",
       "Profiles",
       "|",
       "New sessions",

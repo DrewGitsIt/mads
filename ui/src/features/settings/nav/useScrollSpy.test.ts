@@ -71,7 +71,10 @@ describe("useScrollSpy, layout changes", () => {
       Object.defineProperty(container, "scrollTop", { configurable: true, value: 1000 });
       Object.defineProperty(container, "clientHeight", { configurable: true, value: 1000 });
       Object.defineProperty(container, "scrollHeight", { configurable: true, value: 10_000 });
-      const tops = new Map<string, number>(SECTION_IDS.map((id, i) => [id, i * 400 - 1000]));
+      // Laid out so Paired devices is the section just below the reading line, wherever it sits in the page.
+      const devices = SECTION_IDS.indexOf("devices");
+      const shift = devices - 4;
+      const tops = new Map<string, number>(SECTION_IDS.map((id, i) => [id, (i - shift) * 400 - 1000]));
       const refs = Object.fromEntries(
         SECTION_IDS.map((id) => {
           const el = document.createElement("div");
@@ -83,11 +86,10 @@ describe("useScrollSpy, layout changes", () => {
         }),
       ) as unknown as SectionRefs;
       const { result } = renderHook(() => useScrollSpy({ current: container }, refs, true));
-      // Reading line at 1000 + 300: the section whose top is 1200 (index 3).
-      expect(result.current).toBe(SECTION_IDS[3]);
+      // Reading line at 1000 + 300: the section whose top is 1200, just above Paired devices.
+      expect(result.current).toBe(SECTION_IDS[devices - 1]);
       // Paired devices' content lands: everything from it down moves up
       // into the reading line, with no scroll event.
-      const devices = SECTION_IDS.indexOf("devices");
       for (const [i, id] of SECTION_IDS.entries()) if (i > devices) tops.set(id, tops.get(id)! + 600);
       tops.set("devices", 1250 - 1000);
       const { act } = await import("@testing-library/react");

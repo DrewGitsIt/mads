@@ -1,4 +1,5 @@
 import type { AppBridge } from "../../platform/appBridge";
+import type { BackgroundBridge } from "../../platform/backgroundBridge";
 
 /**
  * Renderer-side contract for a PTY transport. `TerminalView` and everything
@@ -162,6 +163,8 @@ declare global {
       auth?: { tokenPath(): Promise<{ path: string; problem?: string }> };
       /** The shell's identity and app-update actions (ui/src/platform/appBridge.ts). */
       app?: AppBridge;
+      /** Start on login and Quit to tray (ui/src/platform/backgroundBridge.ts); SHELL_API 2. */
+      background?: BackgroundBridge;
     };
   }
 }

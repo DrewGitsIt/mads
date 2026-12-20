@@ -7,8 +7,11 @@ import {
   Menu,
   MenuItemConstructorOptions,
   MessageChannelMain,
+  nativeImage,
+  Notification,
   session,
   shell,
+  Tray,
   utilityProcess,
   type UtilityProcess,
   type WebContents,
@@ -39,6 +42,25 @@ import {
   sha256File,
   type InstallOutcome,
 } from "./appUpdate";
+import {
+  fileLoginDeps,
+  getLoginState,
+  loginSupport,
+  onLastWindowClosed,
+  PREFS_FILE,
+  quitToTrayOn,
+  readPrefs,
+  reconcileLogin,
+  relaunchArgs,
+  setLogin,
+  startsHidden,
+  trayNotice,
+  trayPlace,
+  writePrefs,
+  type BackgroundPrefs,
+  type BackgroundState,
+  type LoginDeps,
+} from "./background";
 import { planRelaunch, startRelaunch, type RelaunchPlan } from "./relaunch";
 import { planWatchedRelaunch } from "./relaunchWatch";
 import { planWatchedDebRelaunch, planWatchedMacRelaunch } from "./relaunchWatchPlatforms";
@@ -467,13 +489,13 @@ function registerAppUpdateHandlers(): void {
       app: appIdentity,
       pid: process.pid,
       execPath: process.execPath,
-      argv: process.argv.slice(1),
+      argv: relaunchArgs(process.argv.slice(1)),
       env: process.env,
       resourcesPath: process.resourcesPath,
       shell: existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh",
     });
     if (plan) pendingRelaunch = plan;
-    else app.relaunch();
+    else app.relaunch({ args: relaunchArgs(process.argv.slice(1)) });
     app.quit();
   });
 
@@ -484,6 +506,116 @@ function registerAppUpdateHandlers(): void {
     event.sender.reloadIgnoringCache();
   });
 }
+// Settings › General's Start on login and Quit to tray (background.ts): this
+// device's shell only, never the Router's config, so nothing on the mesh can
+// reach them. The prefs file sits in the app's data directory.
+let prefs: BackgroundPrefs = {};
+const loginKind = loginSupport(appIdentity, process.platform, process.execPath);
+const loginDeps: LoginDeps = {
+  macGet: () => app.getLoginItemSettings(),
+  macSet: (on) => app.setLoginItemSettings({ openAtLogin: on }),
+  ...fileLoginDeps(process.env),
+};
+let tray: Tray | undefined;
+
+// One write at a time, each of the latest prefs.
+let prefsWrite: Promise<void> = Promise.resolve();
+function savePrefs(change: Partial<BackgroundPrefs>): Promise<void> {
+  prefs = { ...prefs, ...change };
+  const next = prefs;
+  prefsWrite = prefsWrite
+    .then(() => writePrefs(join(app.getPath("userData"), PREFS_FILE), next))
+    .catch((e) => console.error(`mads: couldn't save ${PREFS_FILE}: ${e instanceof Error ? e.message : String(e)}`));
+  return prefsWrite;
+}
+
+async function backgroundState(): Promise<BackgroundState> {
+  return {
+    startOnLogin: await getLoginState(loginKind, loginDeps),
+    quitToTray: quitToTrayOn(prefs),
+    trayPlace: trayPlace(process.platform),
+  };
+}
+
+/** Start on login's default (once), or an autostart entry pointed back at a moved AppImage. */
+async function reconcileLoginAtStart(): Promise<void> {
+  try {
+    const did = await reconcileLogin(loginKind, prefs, loginDeps);
+    if (did === "applied-default") {
+      await savePrefs({ loginDefaultApplied: true });
+      console.log("mads: start on login is on (the default; Settings › General turns it off)");
+    } else if (did === "repaired") {
+      console.log("mads: the start-on-login entry now runs this app");
+    }
+  } catch (e) {
+    // Not marked applied: the next launch tries again.
+    console.error(`mads: couldn't set start on login: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+function trayImage(): Electron.NativeImage {
+  if (process.platform === "darwin") {
+    // A "Template" image: macOS draws it in the menu bar's own color (with @2x).
+    return nativeImage.createFromPath(join(__dirname, "..", "assets", "icon", "trayTemplate.png"));
+  }
+  return nativeImage.createFromPath(ICON_PNG).resize({ width: 32, height: 32 });
+}
+
+/** The tray icon exists exactly while Quit to tray is on. */
+function syncTray(): void {
+  if (!quitToTrayOn(prefs)) {
+    tray?.destroy();
+    tray = undefined;
+    return;
+  }
+  if (tray) return;
+  tray = new Tray(trayImage());
+  tray.setToolTip("mads");
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Open mads", click: () => focusExistingWindow() },
+      { type: "separator" },
+      // The same quit as ⌘Q: the QuitGuard asks about busy shells, then the services stop.
+      { label: "Quit mads", click: () => app.quit() },
+    ]),
+  );
+  // Where a click on the icon itself is reported (Windows, some Linux trays), it opens the window.
+  tray.on("click", () => focusExistingWindow());
+}
+
+/**
+ * macOS: under Quit to tray the Dock icon shows while a window is open and
+ * goes when the last one closes. Through the activation policy, not
+ * dock.hide/show: a hide while a show is still settling (an app not yet
+ * frontmost) is silently dropped, and the icon stays.
+ */
+function setInDock(on: boolean): void {
+  if (process.platform === "darwin") app.setActivationPolicy(on ? "regular" : "accessory");
+}
+
+/** The first time the window closes into the tray, say where mads went. */
+function showTrayNoticeOnce(): void {
+  if (prefs.trayNoticeShown || !Notification.isSupported()) return;
+  void savePrefs({ trayNoticeShown: true });
+  new Notification(trayNotice(process.platform)).show();
+}
+
+function registerBackgroundHandlers(): void {
+  ipcMain.handle("background:get", async (event) => (fromAppPage(event) ? backgroundState() : null));
+  ipcMain.handle("background:set-start-on-login", async (event, on: unknown) => {
+    if (!fromAppPage(event) || typeof on !== "boolean") return null;
+    await setLogin(loginKind, on, loginDeps); // rejects in a dev run: the row is disabled there anyway
+    await savePrefs({ loginDefaultApplied: true });
+    return backgroundState();
+  });
+  ipcMain.handle("background:set-quit-to-tray", async (event, on: unknown) => {
+    if (!fromAppPage(event) || typeof on !== "boolean") return null;
+    await savePrefs({ quitToTray: on });
+    syncTray();
+    return backgroundState();
+  });
+}
+
 // Set by app:relaunch; started once the quit is certain and the services are
 // stopped (a quit the QuitGuard cancels never gets as far as will-quit).
 let pendingRelaunch: RelaunchPlan | undefined;
@@ -510,7 +642,9 @@ async function relaunchAfterUpdate(stagedVersion: string): Promise<void> {
   const common = {
     app: appIdentity,
     pid: process.pid,
-    argv: process.argv.slice(1),
+    // Never --background: the watchdog waits for the new app's window to
+    // report ready (shell-ready.json), and rolls the update back without it.
+    argv: relaunchArgs(process.argv.slice(1)),
     env: process.env,
     resourcesPath: process.resourcesPath,
     shell: existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh",
@@ -553,7 +687,7 @@ async function relaunchAfterUpdate(stagedVersion: string): Promise<void> {
   }
   plan ??= planRelaunch({ ...common, execPath: process.execPath });
   if (plan) pendingRelaunch = plan;
-  else app.relaunch();
+  else app.relaunch({ args: common.argv });
   // Not app.quit(): a dock terminal with a running command would make the
   // QuitGuard ask, and on an unattended host (a remote update) nobody answers
   // while the services are already switched. The countdown warned about it.
@@ -653,6 +787,7 @@ function onServicesPage(wc: WebContents): boolean {
 }
 
 function showStartupError(reason: string): void {
+  setInDock(true); // a hidden start-at-login still shows why the services didn't start
   // Plain window: no preload, no router access, nothing but the text.
   const win = new BrowserWindow({ width: 720, height: 420, backgroundColor: "#1A1713", icon: ICON_PNG, autoHideMenuBar: true });
   void win.loadURL(dataUrl(errorPageHtml(reason, join(madsHome(), "logs"))));
@@ -683,6 +818,7 @@ function stopServicesOnQuit(): void {
 }
 
 function createWindow(): void {
+  setInDock(true); // back in the Dock while a window is open
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -761,7 +897,11 @@ let started = false;
 function focusExistingWindow(): void {
   const win = BrowserWindow.getAllWindows()[0];
   if (!win) {
-    if (started) createWindow();
+    if (!started) return;
+    createWindow();
+    // From the tray or a second launch, both the user asking: macOS would
+    // otherwise open it behind the app they were in.
+    if (process.platform === "darwin") app.focus({ steal: true });
     return;
   }
   if (win.isMinimized()) win.restore();
@@ -772,6 +912,16 @@ function focusExistingWindow(): void {
 app.whenReady().then(async () => {
   if (!holdsLock) return;
   if (process.execPath.includes("/Electron.app/")) app.dock?.setIcon(ICON_PNG);
+  prefs = await readPrefs(join(app.getPath("userData"), PREFS_FILE));
+  // Started by the login entry with Quit to tray on: no window, no Dock icon, just the tray.
+  const hidden = startsHidden({
+    argv: process.argv,
+    wasOpenedAtLogin: loginKind.kind === "mac" && app.getLoginItemSettings().wasOpenedAtLogin,
+    quitToTray: quitToTrayOn(prefs),
+  });
+  if (hidden) setInDock(false);
+  syncTray();
+  void reconcileLoginAtStart();
   stopServicesOnQuit();
   // Before anything reads ROUTER_BASE_URL. On failure the error window is
   // already up and the app stays open on it.
@@ -784,15 +934,23 @@ app.whenReady().then(async () => {
   registerAppHandlers();
   registerAppUpdateHandlers();
   startUpdateCoordinator();
+  registerBackgroundHandlers();
   loadToken();
   followTokenRotation();
   injectRouterBearer();
-  createWindow();
+  if (!hidden) createWindow();
 });
 
+// Not emitted for a quit (app.quit closes the windows itself), only when the
+// user closes the last one. Closed, not hidden: the renderer's memory goes
+// with it, and the dock shells keep running in the shell host.
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") {
+  const next = onLastWindowClosed(process.platform, quitToTrayOn(prefs));
+  if (next === "quit") {
     app.quit();
+  } else if (next === "tray") {
+    setInDock(false);
+    showTrayNoticeOnce();
   }
 });
 

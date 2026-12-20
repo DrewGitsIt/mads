@@ -9,4 +9,5 @@
  * `shell_api`). Raise this when the shell gains something a newer UI relies
  * on; raise pkg/shellapi.Required only when the UI stops working without it.
  */
-export const SHELL_API = 1;
+// 2: window.mads.background (Settings › General: Start on login, Quit to tray).
+export const SHELL_API = 2;

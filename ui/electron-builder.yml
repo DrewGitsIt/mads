@@ -16,6 +16,8 @@ files:
   - package.json
   - dist-electron/**
   - assets/icon/mads.png
+  # The macOS menu-bar icon (Quit to tray); Linux's tray uses mads.png.
+  - assets/icon/trayTemplate*.png
   - "!node_modules/**"
   - node_modules/node-pty/**
   # The shell host's mirror (dist-electron/pty/shellMirror.js) keeps each

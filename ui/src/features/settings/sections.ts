@@ -2,6 +2,7 @@ import type { Config } from "../../router/types";
 
 /** Order matches the scroll-spy rail and the one-page section order. */
 export type SectionId =
+  | "general"
   | "profiles"
   | "sessions"
   | "models"
@@ -21,6 +22,7 @@ export type SectionId =
  * SECTION_IDS is their concatenation.
  */
 export const SECTION_GROUPS: SectionId[][] = [
+  ["general"],
   ["profiles"],
   ["sessions", "models", "workspaces", "devices"],
   ["pipelines", "synthesis"],
@@ -31,6 +33,7 @@ export const SECTION_GROUPS: SectionId[][] = [
 export const SECTION_IDS: SectionId[] = SECTION_GROUPS.flat();
 
 export const SECTION_LABELS: Record<SectionId, string> = {
+  general: "General",
   profiles: "Profiles",
   sessions: "New sessions",
   models: "Agents & models",
@@ -48,6 +51,7 @@ export const SECTION_LABELS: Record<SectionId, string> = {
 
 /** The muted line under each section's heading. Editor has none. */
 export const SECTION_LEDES: Partial<Record<SectionId, string>> = {
+  general: "How mads runs on this device. Changes apply instantly, and only here.",
   profiles: "A profile is a saved snapshot of everything on this page.",
   sessions: "What a session starts with when the Launchpad doesn't say otherwise.",
   models: "The harness your sessions run in, and the cheap model mads uses for background work.",
@@ -63,7 +67,7 @@ export const SECTION_LEDES: Partial<Record<SectionId, string>> = {
 };
 
 /** Sections whose controls save themselves (saveFields), never the save bar. */
-export const LIVE_SECTIONS: ReadonlySet<SectionId> = new Set(["appearance", "devices", "experimental"]);
+export const LIVE_SECTIONS: ReadonlySet<SectionId> = new Set(["general", "appearance", "devices", "experimental"]);
 
 /** What an old or aliased section link asks for beyond scrolling to `section`. */
 export type SectionIntent = "shells";
@@ -76,7 +80,6 @@ export interface ResolvedSection {
 // Section ids from before the regroup, still in bookmarks, history and
 // callers (the shell dock's "Manage" opens #shells).
 const SECTION_ALIASES: Record<string, ResolvedSection> = {
-  general: { section: "sessions" },
   pipeline: { section: "pipelines" },
   advanced: { section: "experimental" },
   providers: { section: "models" },

@@ -119,7 +119,6 @@ describe("SettingsSurface", () => {
   });
 
   it.each([
-    ["general", "sessions"],
     ["pipeline", "pipelines"],
     ["advanced", "experimental"],
     ["providers", "models"],
