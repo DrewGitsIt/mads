@@ -954,8 +954,13 @@ function startPresenceAndNotifications(): void {
   console.log(
     `mads: system idle ${powerMonitor.getSystemIdleTime()}s, state ${powerMonitor.getSystemIdleState(60)}`,
   );
-  for (const e of ["suspend", "lock-screen", "shutdown"] as const) powerMonitor.on(e, () => presence.setSuspended(true));
-  for (const e of ["resume", "unlock-screen"] as const) powerMonitor.on(e, () => presence.setSuspended(false));
+  const away = () => presence.setSuspended(true);
+  const back = () => presence.setSuspended(false);
+  powerMonitor.on("suspend", away);
+  powerMonitor.on("lock-screen", away);
+  powerMonitor.on("shutdown", away);
+  powerMonitor.on("resume", back);
+  powerMonitor.on("unlock-screen", back);
   app.on("before-quit", () => void presence.sendOff());
   presence.start();
   notifications.start();
