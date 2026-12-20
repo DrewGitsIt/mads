@@ -41,6 +41,7 @@ import {
   setRequestedLibraryShelf,
   type OpenSessionDetail,
 } from "./appNavigation";
+import { listenForNotificationOpens } from "./platform/presenceBridge";
 import { setPlatform } from "./platform/shortcut";
 import { useUpdateIndicator } from "./features/settings/state/useUpdateIndicator";
 import styles from "./App.module.css";
@@ -184,6 +185,9 @@ function AppShell() {
       window.removeEventListener(OPEN_LIBRARY_EVENT, openLibrary);
     };
   }, [setActiveId]);
+
+  // A clicked OS notification (Electron main) opens its session.
+  useEffect(() => listenForNotificationOpens((id) => requestOpenSession(id)), []);
 
   // An available update (info dot), or a staged one or a pending switch (accent
   // dot), puts a dot on Settings. One local status read on load and on window

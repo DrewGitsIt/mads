@@ -199,6 +199,30 @@ describe("SessionsSurface", () => {
     expect(within(dock).getByPlaceholderText(/message the agent/i)).toBeTruthy();
   });
 
+  it("reports the open session and its peer to main, and clears it on unmount", async () => {
+    const setFocus = vi.fn();
+    (window as unknown as { mads: unknown }).mads = { presence: { setFocus } };
+    const sessions = [
+      makeSession({ id: "s1", name: "Alpha" }),
+      makeSession({ id: "s2", name: "Bravo", host: { name: "spark", self: false, reachable: true } }),
+    ];
+    stubSessionsAndConversationFetch(sessions);
+
+    const { unmount } = render(<SessionsSurface pipelineClient={new FakePipelineClient()} />, { wrapper: SessionAgentStateProvider });
+    await waitFor(() => expect(rail().getByText("Alpha")).toBeTruthy());
+    expect(setFocus).toHaveBeenLastCalledWith(null);
+
+    fireEvent.click(rail().getByText("Alpha"));
+    await waitFor(() => expect(setFocus).toHaveBeenLastCalledWith({ session: "s1" }));
+
+    fireEvent.click(rail().getByText("Bravo"));
+    await waitFor(() => expect(setFocus).toHaveBeenLastCalledWith({ session: "s2", peer: "spark" }));
+
+    unmount();
+    expect(setFocus).toHaveBeenLastCalledWith(null);
+    delete (window as unknown as { mads?: unknown }).mads;
+  });
+
   it("returns to the Launchpad by re-clicking the selected row", async () => {
     const sessions = [makeSession({ id: "s1", name: "Alpha" })];
     stubSessionsAndConversationFetch(sessions);

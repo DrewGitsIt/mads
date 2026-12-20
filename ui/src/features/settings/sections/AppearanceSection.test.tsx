@@ -251,4 +251,24 @@ describe("AppearanceSection", () => {
     const group = screen.getByRole("radiogroup", { name: "Density" });
     expect(within(group).getByRole("radio", { name: "dense" }).getAttribute("aria-checked")).toBe("true");
   });
+
+  it("saves the notifications switch live; absent means on", () => {
+    const config = makeConfig();
+    render(<AppearanceSection config={config} />);
+    const sw = screen.getByRole("switch", { name: "Notifications on this device" });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(sw);
+
+    expect(config.saveFields).toHaveBeenCalledWith({ notifications_enabled: false });
+  });
+
+  it("shows the notifications switch off when the config says so", () => {
+    const config = makeConfig({ draft: { ...fixtureConfig, notifications_enabled: false } });
+    render(<AppearanceSection config={config} />);
+    const sw = screen.getByRole("switch", { name: "Notifications on this device" });
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(sw);
+    expect(config.saveFields).toHaveBeenCalledWith({ notifications_enabled: true });
+  });
 });

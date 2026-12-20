@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { Switch } from "../../../components/Switch/Switch";
 import { NumberField } from "../../../components/NumberField/NumberField";
 import { SegmentedControl, type SegmentedOption } from "../../../components/SegmentedControl/SegmentedControl";
 import {
@@ -207,6 +208,20 @@ export function AppearanceSection({ config }: AppearanceSectionProps) {
             value={draft.export_format || "ask"}
             options={EXPORT_FORMATS}
             onChange={(v) => void chooseExportFormat(v)}
+          />
+        </SettingRow>
+      </SettingsCard>
+
+      <SettingsCard title="Notifications">
+        <SettingRow
+          label="Notifications on this device"
+          htmlFor="notifications-enabled"
+          help="mads notifies the device you're using when a turn finishes, an approval is needed, a pipeline finishes or a session crashes. Nothing shows for the session you're looking at."
+        >
+          <Switch
+            id="notifications-enabled"
+            checked={draft.notifications_enabled !== false}
+            onChange={(on) => void saveFields({ notifications_enabled: on })}
           />
         </SettingRow>
       </SettingsCard>

@@ -9,6 +9,7 @@ import {
   MessageChannelMain,
   nativeImage,
   Notification,
+  powerMonitor,
   session,
   shell,
   Tray,
@@ -21,6 +22,8 @@ import { join } from "node:path";
 import { classifyNavigation, isReload } from "./externalLinks";
 import { registerLinkHandlers } from "./linkOpener";
 import { bearerInjector, readTokenChecked, routerFilter, tokenPath } from "./localToken";
+import { NotificationController, SessionOpener } from "./notifications";
+import { PresenceReporter, watchWindowActivity, windowIsActive, type PresenceFocus } from "./presenceReporter";
 import { ShellRegistryCache } from "./pty/shellRegistryCache";
 import type { ShellActivity, ShellInfo } from "./pty/shellHostCore";
 import { HostRequests } from "./pty/hostRequests";
@@ -194,6 +197,17 @@ function registerAppHandlers(): void {
   ipcMain.handle("badge:set-count", (_event, count: number) => {
     app.setBadgeCount(count);
   });
+
+  // The session open in the window (and the peer hosting it), for presence.
+  ipcMain.handle("presence:set-focus", (event, focus: PresenceFocus | null) => {
+    if (!fromAppPage(event)) return;
+    const valid =
+      focus && typeof focus.session === "string" && focus.session !== "" && (focus.peer === undefined || typeof focus.peer === "string");
+    presence.setFocus(valid ? { session: focus.session, ...(focus.peer ? { peer: focus.peer } : {}) } : null);
+  });
+
+  // The session a clicked notification asked for, if the page wasn't there to hear it.
+  ipcMain.handle("notifications:take-pending-open", (event) => (fromAppPage(event) ? sessionOpener.takePending() : null));
 
   // Native folder chooser for every "where on disk" field (PathField). The
   // renderer can't get an absolute path any other way: a browser directory
@@ -841,6 +855,10 @@ function createWindow(): void {
   // text, Cmd-clicked) would only open the Router in a browser tab. Markdown
   // links don't come through here at all (linkOpener.ts).
   const appUrl = DEV_SERVER_URL ?? ROUTER_BASE_URL;
+  watchWindowActivity(win, refreshWindowActivity);
+  // A reload or navigation drops the page's own report of what's open.
+  win.webContents.on("did-start-loading", () => presence.setFocus(null));
+
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (classifyNavigation(url, appUrl) === "external") void shell.openExternal(url);
     return { action: "deny" };
@@ -893,6 +911,56 @@ function createWindow(): void {
 
 let started = false;
 
+// Presence and notifications (docs/NOTIFICATIONS-DESIGN.md): main reports what
+// this device is doing to the Router, and shows what the Router's notify
+// stream says as OS notifications. Both read ROUTER_BASE_URL and the token
+// lazily, so they're safe to build before startServices settles them.
+const presence = new PresenceReporter({
+  routerUrl: () => ROUTER_BASE_URL,
+  token: () => currentToken,
+  fetch: (input, init) => fetch(input, init),
+  idleSeconds: () => powerMonitor.getSystemIdleTime(),
+  log: (message) => console.warn(`mads: ${message}`),
+});
+
+const sessionOpener = new SessionOpener({
+  window: () => {
+    const wc = BrowserWindow.getAllWindows()[0]?.webContents;
+    return wc ? { isLoading: () => wc.isLoading(), send: (channel, ...args) => wc.send(channel, ...args) } : undefined;
+  },
+  focusWindow: () => focusExistingWindow(),
+});
+
+const notifications = new NotificationController({
+  routerUrl: () => ROUTER_BASE_URL,
+  token: () => currentToken,
+  fetch: (input, init) => fetch(input, init),
+  isSupported: () => Notification.isSupported(),
+  create: (options) => new Notification(options),
+  openSession: (id) => sessionOpener.open(id),
+  enabled: () => presence.notificationsEnabled,
+  log: (message) => console.warn(`mads: ${message}`),
+});
+
+// A window counts for presence only while focused, showing and not minimized.
+function refreshWindowActivity(): void {
+  presence.setWindowActive(
+    BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && windowIsActive(w)),
+  );
+}
+
+function startPresenceAndNotifications(): void {
+  // Diagnostic: on Linux Wayland these may not work (docs/NOTIFICATIONS-DESIGN.md, Open).
+  console.log(
+    `mads: system idle ${powerMonitor.getSystemIdleTime()}s, state ${powerMonitor.getSystemIdleState(60)}`,
+  );
+  for (const e of ["suspend", "lock-screen", "shutdown"] as const) powerMonitor.on(e, () => presence.setSuspended(true));
+  for (const e of ["resume", "unlock-screen"] as const) powerMonitor.on(e, () => presence.setSuspended(false));
+  app.on("before-quit", () => void presence.sendOff());
+  presence.start();
+  notifications.start();
+}
+
 /** Brings the running app's window forward (a second launch), reopening one on macOS if none is left. */
 function focusExistingWindow(): void {
   const win = BrowserWindow.getAllWindows()[0];
@@ -939,6 +1007,7 @@ app.whenReady().then(async () => {
   followTokenRotation();
   injectRouterBearer();
   if (!hidden) createWindow();
+  startPresenceAndNotifications();
 });
 
 // Not emitted for a quit (app.quit closes the windows itself), only when the

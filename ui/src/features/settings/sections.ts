@@ -146,6 +146,7 @@ export const FIELD_SECTION: Partial<Record<keyof Config, SectionId>> = {
   reduce_motion: "appearance",
   stream_speed: "appearance",
   stream_wpm: "appearance",
+  notifications_enabled: "appearance",
 
   editor_command: "editor",
   keybindings: "editor",
@@ -195,6 +196,7 @@ export const FIELD_LABELS: Partial<Record<keyof Config, string>> = {
   reduce_motion: "Reduce motion",
   stream_speed: "Reply streaming",
   stream_wpm: "Words per minute",
+  notifications_enabled: "Notifications on this device",
 
   editor_command: "Open files with",
   keybindings: "Keybindings",

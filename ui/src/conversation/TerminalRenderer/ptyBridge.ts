@@ -144,6 +144,13 @@ declare global {
   interface Window {
     mads?: {
       badge?: { setCount(count: number): void };
+      /** What's open in this window, for notification routing (ui/src/platform/presenceBridge.ts). */
+      presence?: { setFocus(focus: { peer?: string; session: string } | null): void };
+      /** Clicks on OS notifications (ui/src/platform/presenceBridge.ts). */
+      notifications?: {
+        onOpenSession(listener: (sessionId: string) => void): () => void;
+        takePendingOpen(): Promise<string | null>;
+      };
       dialog?: {
         pickDirectory(options?: { title?: string; defaultPath?: string }): Promise<string | null>;
       };

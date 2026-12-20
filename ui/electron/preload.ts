@@ -14,6 +14,32 @@ const badge = {
 };
 
 /**
+ * Renderer-facing presence namespace — mirrors PresenceBridge in
+ * ui/src/platform/presenceBridge.ts. The session open in this window, and
+ * the peer hosting it (omitted for this device); null when none is. Main
+ * only counts it while the window is focused and visible.
+ */
+const presence = {
+  setFocus: (focus: { peer?: string; session: string } | null): void => {
+    void ipcRenderer.invoke("presence:set-focus", focus);
+  },
+};
+
+/**
+ * Renderer-facing notifications namespace — mirrors NotificationsBridge in
+ * ui/src/platform/presenceBridge.ts. Main shows the OS notifications; a
+ * click arrives here as the session to open.
+ */
+const notifications = {
+  onOpenSession: (listener: (sessionId: string) => void): (() => void) => {
+    const handler = (_event: unknown, sessionId: string) => listener(sessionId);
+    ipcRenderer.on("notifications:open-session", handler);
+    return () => ipcRenderer.removeListener("notifications:open-session", handler);
+  },
+  takePendingOpen: (): Promise<string | null> => ipcRenderer.invoke("notifications:take-pending-open"),
+};
+
+/**
  * Renderer-facing dialog namespace — mirrors the DirectoryPicker interface in
  * ui/src/platform/directoryPicker.ts. Resolves null when the user cancels.
  */
@@ -281,4 +307,4 @@ const background = {
   setQuitToTray: (on: boolean): Promise<BackgroundState | null> => ipcRenderer.invoke("background:set-quit-to-tray", on),
 };
 
-contextBridge.exposeInMainWorld("mads", { app: appUpdate, background, badge, dialog, contextMenu, clipboard, links, shell: shellBridge, auth });
+contextBridge.exposeInMainWorld("mads", { app: appUpdate, background, badge, presence, notifications, dialog, contextMenu, clipboard, links, shell: shellBridge, auth });

@@ -8,6 +8,7 @@ import { useWorkspaces } from "../../library/workspaces/useWorkspaces";
 import { router } from "../../router/client";
 import { HostScopeProvider } from "../../router/hostScope";
 import { OPEN_CREATED_SESSION_EVENT, type CreatedSessionDetail } from "../../appNavigation";
+import { reportFocus } from "../../platform/presenceBridge";
 import type { Delegate, Session } from "../../router/types";
 import { NoSessionsEmptyState } from "./EmptyStates";
 import { Launchpad } from "./launchpad/Launchpad";
@@ -80,6 +81,18 @@ export function SessionsSurface({ jumpToSessionId, jumpToTab, jumpToRun, pipelin
   }, [selectedId, setOpenSessionId]);
   // Away from the surface nothing is open: a turn that ends meanwhile is news.
   useEffect(() => () => setOpenSessionId(undefined), [setOpenSessionId]);
+  // Tell main which session is open, and the peer hosting it (none for this
+  // device), so the host can skip notifying for what's being looked at. Not
+  // reported until the list knows the session, since its host isn't known
+  // before. A delegate open in the pane doesn't change it: its approvals
+  // notify as its parent.
+  const selectedSession = sessions.find((s) => s.id === selectedId);
+  const focusPeer = selectedSession?.host && !selectedSession.host.self ? selectedSession.host.name : undefined;
+  const focusSessionId = selectedSession?.id;
+  useEffect(() => {
+    reportFocus(focusSessionId ? { session: focusSessionId, ...(focusPeer ? { peer: focusPeer } : {}) } : null);
+  }, [focusSessionId, focusPeer]);
+  useEffect(() => () => reportFocus(null), []);
   const [initialTab, setInitialTab] = useState<WorkspaceTabId>();
   const [openRun, setOpenRun] = useState<{ run: number | "new" }>();
   const [actionError, setActionError] = useState<{ title: string; message: string; sessionId: string }>();
