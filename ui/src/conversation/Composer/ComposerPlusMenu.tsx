@@ -65,13 +65,14 @@ export function ComposerPlusMenu({
     action();
   }
 
-  const tone = occupancy
-    ? occupancy.pct >= 90
-      ? styles.toneBad
-      : occupancy.pct >= 70
-        ? styles.toneWarn
-        : styles.toneDim
-    : undefined;
+  const tone =
+    occupancy && !occupancy.unknown
+      ? occupancy.pct >= 90
+        ? styles.toneBad
+        : occupancy.pct >= 70
+          ? styles.toneWarn
+          : styles.toneDim
+      : undefined;
 
   return (
     <Popover
@@ -198,7 +199,15 @@ export function ComposerPlusMenu({
           )}
 
           {(occupancy || onCompact) && <hr className={styles.menuSep} />}
-          {occupancy && (
+          {occupancy?.unknown && (
+            <div className={styles.ctxRow} data-testid="composer-context">
+              Context · unknown %
+              <div className={styles.ctxBar}>
+                <i className={styles.toneUnknown} style={{ width: "100%" }} />
+              </div>
+            </div>
+          )}
+          {occupancy && !occupancy.unknown && (
             <div className={styles.ctxRow} data-testid="composer-context">
               Context · {formatTokens(occupancy.used)} /{" "}
               {formatTokens(occupancy.window)} ({occupancy.pct}%)

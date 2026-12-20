@@ -73,8 +73,8 @@ func reportCases() map[string]struct {
 	local := contracts.Session{
 		ID:       "ses_local",
 		Provider: "goose",
-		// goose reports occupancy as a token count, with no per-call split.
-		LastUsage: &contracts.Usage{InputTokens: 18_100, OutputTokens: 300, ContextWindow: 131_072, Model: "qwen3.8"},
+		// goose reports occupancy through ACP's usage_update.
+		LastUsage: &contracts.Usage{InputTokens: 18_100, OutputTokens: 300, ContextTokens: 18_100, ContextWindow: 131_072, Model: "qwen3.8"},
 		UsageTotals: &contracts.UsageTotals{
 			TokenCounts: contracts.TokenCounts{Input: 212_000, Output: 9_400},
 			Turns:       8,
@@ -140,7 +140,7 @@ func TestSessionReportBillingRules(t *testing.T) {
 		t.Errorf("local: billing %q, limits %+v, cost %+v; want unknown and neither", local.Billing.Mode, local.Limits, local.Cost)
 	}
 	if local.Context == nil || local.Context.Used != 18_100 || local.Context.CanCompact {
-		t.Errorf("local context = %+v, want the input count as occupancy and no compaction", local.Context)
+		t.Errorf("local context = %+v, want the reported occupancy and no compaction", local.Context)
 	}
 
 	// Limits left on the record after the mode flipped to usage say nothing.
@@ -226,5 +226,29 @@ func TestUsageTotalsAdd(t *testing.T) {
 	}
 	if compact(t, mustMarshal(t, tot)) != compact(t, mustMarshal(t, want)) {
 		t.Errorf("totals = %+v, want %+v", tot, want)
+	}
+}
+
+// A last turn that measured no occupancy — claude-code's result line for a
+// turn ended by API errors carries no per-call iterations, only the billing
+// aggregate (5.9M against a 1M window, 2026-12-19) — reports the context as
+// unknown: no figure derived from the aggregate, and no compaction off it.
+func TestSessionReportContextUnknownWithoutContextTokens(t *testing.T) {
+	sess := contracts.Session{
+		ID:       "ses_errored",
+		Provider: "claude-code",
+		LastUsage: &contracts.Usage{
+			InputTokens: 68, OutputTokens: 33_588, CacheReadInputTokens: 5_724_787, CacheCreationInputTokens: 189_244,
+			ContextWindow: 1_000_000, Model: "claude-opus-5-5",
+		},
+	}
+	rep := contracts.BuildSessionReport(sess, contracts.ReportInputs{CanCompact: true, Now: reportNow})
+	want := contracts.ReportContext{Unknown: true, Window: 1_000_000}
+	if rep.Context == nil || *rep.Context != want {
+		t.Fatalf("context = %+v, want %+v", rep.Context, want)
+	}
+	got := compact(t, mustMarshal(t, rep.Context))
+	if got != `{"unknown":true,"window":1000000,"can_compact":false}` {
+		t.Errorf("wire shape = %s", got)
 	}
 }

@@ -891,7 +891,7 @@ describe("ConversationTab", () => {
     expect(screen.getAllByText("hello")).toHaveLength(1);
   });
 
-  it("counts cached tokens in the context meter, not just the uncached delta — and excludes output_tokens", async () => {
+  it("reads the context meter from context_tokens, not the turn's billing fields", async () => {
     const client = new FakeRouterClient();
     render(<ConversationTab sessionId="session-active" routerClient={client} />);
 
@@ -906,15 +906,14 @@ describe("ConversationTab", () => {
           output_tokens: 3_000,
           cache_read_input_tokens: 90_000,
           cache_creation_input_tokens: 5_000,
+          context_tokens: 97_000,
         },
       });
     });
 
-    // Occupancy is the prompt side only: 2k input + 90k cache_read + 5k
-    // cache_creation = 97k / 200k = 49% — output_tokens (3k) never
-    // contributes, since it's not part of what the next turn's request
-    // carries as context (regression test: previously summed input+output+
-    // cache, which would have read 50%).
+    // Occupancy is the final call's prompt side (context_tokens): 97k /
+    // 200k = 49%. The billing fields sum across the turn's calls and never
+    // stand in for it.
     await waitFor(() => expect(rimPct()).toBe("49"));
     expect(screen.getByTestId("context-label").textContent).toContain("97k / 200k · 49% context");
     // The meter is the dock's rim, its top edge above the composer.
@@ -1269,7 +1268,7 @@ describe("ConversationTab", () => {
       name: "resumed session",
       activity: "active",
       model: "claude-sonnet-5",
-      last_usage: { input_tokens: 100_000, output_tokens: 500 },
+      last_usage: { input_tokens: 10, output_tokens: 500, context_tokens: 100_000 },
     });
     vi.spyOn(client, "getTranscriptPage").mockResolvedValue(page([]));
     render(<ConversationTab sessionId="session-active" routerClient={client} />);
@@ -1277,17 +1276,17 @@ describe("ConversationTab", () => {
     await waitFor(() => expect(rimPct()).toBe("50"));
   });
 
-  // A last_usage persisted before context_tokens existed carries only the
-  // per-turn billing aggregate (~N× real occupancy). Untrusted numbers must
-  // never prompt a compaction: the rim's clamped fallback fill is all such a
-  // session gets — no pinned label, no Compact link.
-  it("never offers compaction from an aggregate-only last_usage", async () => {
+  // A last_usage without context_tokens (a turn that ended in an API error)
+  // carries only the per-turn billing aggregate (~N× real occupancy). It is
+  // never shown as a figure: the rim reads "unknown % context", unpinned, and
+  // offers no Compact.
+  it("shows unknown context, not the aggregate, for a last_usage without context_tokens", async () => {
     const client = new FakeRouterClient();
     vi.spyOn(client, "getSession").mockResolvedValueOnce({
       id: "session-active",
       created_at: "2026-07-14T00:00:00Z",
       updated_at: "2026-07-14T00:00:00Z",
-      name: "stale aggregate session",
+      name: "errored turn session",
       activity: "active",
       model: "claude-sonnet-5",
       last_usage: {
@@ -1300,9 +1299,8 @@ describe("ConversationTab", () => {
     vi.spyOn(client, "getTranscriptPage").mockResolvedValue(page([]));
     render(<ConversationTab sessionId="session-active" routerClient={client} />);
 
-    // The meter's intentional fallback rendering (267,212 aggregate against
-    // the static 200k table, clamped) proves the seeded usage mounted.
-    await waitFor(() => expect(rimPct()).toBe("100"));
+    await waitFor(() => expect(screen.getByTestId("context-meter").getAttribute("data-tone")).toBe("unknown"));
+    expect(screen.getByTestId("context-label").textContent).toBe("unknown % context");
     expect(screen.getByTestId("context-meter").hasAttribute("data-pinned")).toBe(false);
     expect(screen.queryByRole("button", { name: "Compact" })).toBeNull();
   });

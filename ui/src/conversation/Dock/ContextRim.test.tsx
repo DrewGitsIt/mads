@@ -19,13 +19,6 @@ describe("ContextRim", () => {
     expect(container.querySelector('[data-rim="empty"]')).toBeTruthy();
   });
 
-  it("is a plain hairline for a usage that counts no tokens, not 0 of the window", () => {
-    // What a /compact turn saved before its turn end carried the compaction's figure.
-    const { container } = render(<ContextRim usage={{ input_tokens: 0, output_tokens: 0, context_window: 1_000_000 }} />);
-    expect(screen.queryByTestId("context-meter")).toBeNull();
-    expect(container.querySelector('[data-rim="empty"]')).toBeTruthy();
-  });
-
   it("labels tokens / window · % context, preferring the provider's window", () => {
     render(<ContextRim usage={at(106_496, 128_000)} contextWindow={200_000} />);
     expect(screen.getByTestId("context-label").textContent).toBe("106.5k / 128k · 83% context");
@@ -72,18 +65,22 @@ describe("ContextRim", () => {
     expect(onCompact).toHaveBeenCalled();
   });
 
-  it("never pins a label or offers Compact off an aggregate-only usage", () => {
-    // No context_tokens: only the per-turn billing aggregate (~N× real).
+  it("is a full grey bar labelled unknown % context without context_tokens, never a figure", () => {
+    // A turn that ended in an API error: only the billing aggregate (~N× real).
     const aggregate: Usage = {
-      input_tokens: 18,
-      output_tokens: 50,
-      cache_creation_input_tokens: 23_710,
-      cache_read_input_tokens: 243_484,
+      input_tokens: 68,
+      output_tokens: 33_588,
+      cache_creation_input_tokens: 189_244,
+      cache_read_input_tokens: 5_724_787,
+      context_window: 1_000_000,
     };
     render(<ContextRim usage={aggregate} contextWindow={200_000} onCompact={vi.fn()} />);
     const rim = screen.getByTestId("context-meter");
-    expect(rim.getAttribute("aria-valuenow")).toBe("100");
+    expect(rim.getAttribute("data-tone")).toBe("unknown");
+    expect(rim.hasAttribute("aria-valuenow")).toBe(false);
     expect(rim.hasAttribute("data-pinned")).toBe(false);
+    expect((rim.querySelector("i") as HTMLElement).style.width).toBe("100%");
+    expect(screen.getByTestId("context-label").textContent).toBe("unknown % context");
     expect(screen.queryByRole("button", { name: "Compact" })).toBeNull();
   });
 

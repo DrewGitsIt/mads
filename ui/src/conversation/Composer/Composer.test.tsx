@@ -573,7 +573,7 @@ describe("Composer", () => {
         <Composer
           routerClient={new FakeRouterClient()}
           sessionId="session-active"
-          usage={{ input_tokens: 106500, output_tokens: 0 }}
+          usage={{ input_tokens: 10, output_tokens: 0, context_tokens: 106500 }}
           contextWindow={128000}
         />,
       );
@@ -581,6 +581,19 @@ describe("Composer", () => {
       expect(screen.getByTestId("composer-context").textContent).toContain(
         "Context · 106.5k / 128k (83%)",
       );
+    });
+
+    it("says unknown %, not a token figure, for usage without context_tokens", () => {
+      render(
+        <Composer
+          routerClient={new FakeRouterClient()}
+          sessionId="session-active"
+          usage={{ input_tokens: 106500, output_tokens: 0, cache_read_input_tokens: 5_000_000 }}
+          contextWindow={128000}
+        />,
+      );
+      openPlusMenu();
+      expect(screen.getByTestId("composer-context").textContent).toBe("Context · unknown %");
     });
 
     it("offers Compact now only with onCompact, and calls it", () => {

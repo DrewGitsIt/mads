@@ -87,6 +87,11 @@
   background: var(--bad);
 }
 
+/* Unknown occupancy: a full, flat grey bar, not a reading. */
+.meter[data-tone="unknown"] > i {
+  background: var(--line);
+}
+
 .dot {
   width: 8px;
   height: 8px;

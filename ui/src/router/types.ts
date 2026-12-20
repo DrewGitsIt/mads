@@ -687,7 +687,10 @@ export interface SessionReport {
     preflight_ok?: boolean;
   };
   context?: {
-    used: number;
+    /** Measured occupancy; absent when unknown. */
+    used?: number;
+    /** The last turn measured no occupancy: show "unknown", never a figure. */
+    unknown?: boolean;
     /** Provider-reported window; absent means fall back to CONTEXT_WINDOWS. */
     window?: number;
     /** The harness compacts natively — offer "Compact now". */

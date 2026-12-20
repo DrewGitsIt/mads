@@ -15,11 +15,11 @@
    itself is hoverable. 41 stays under the dock menus (--z-dock-menu) and the
    terminal compose sheet (SessionDock.module.css). The band reaches 9px into
    the pinned strip's 12px bottom padding, so it never covers a chip there. */
-.rim[role="meter"] {
+.rim.reading {
   z-index: 41;
 }
 
-.rim[role="meter"]::before {
+.rim.reading::before {
   content: "";
   position: absolute;
   left: 0;
@@ -43,10 +43,10 @@
 
 /* Hover feedback: the track firms up and the fill brightens toward the ink
    colour, so the line answers before the label has finished fading in. */
-.rim[role="meter"]:hover {
+.rim.reading:hover {
   background: var(--line);
 }
-.rim[role="meter"]:hover .fill {
+.rim.reading:hover .fill {
   background: color-mix(in srgb, var(--rim-tone) 65%, var(--text));
   box-shadow: 0 0 10px var(--rim-tone);
 }
@@ -59,6 +59,14 @@
 }
 .rim[data-tone="bad"] {
   --rim-tone: var(--bad);
+}
+/* No measured occupancy: a full, flat grey bar — no glow, so it can't read as a full quiet meter. */
+.rim[data-tone="unknown"] {
+  --rim-tone: var(--line);
+}
+.rim[data-tone="unknown"] .fill,
+.rim[data-tone="unknown"]:hover .fill {
+  box-shadow: none;
 }
 
 /* Sits just above the dock, at its right edge. */

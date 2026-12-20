@@ -220,6 +220,15 @@ describe("railTooltip", () => {
     expect(tooltip).toContain("Context: 50% of 128k");
   });
 
+  it("says the context is unknown, not an aggregate figure, without context_tokens", () => {
+    const tooltip = railTooltip(
+      makeSession({
+        last_usage: { input_tokens: 68, output_tokens: 1, cache_read_input_tokens: 5_724_787, context_window: 1_000_000 },
+      }),
+    );
+    expect(tooltip).toContain("Context: unknown %");
+  });
+
   it("omits every field the record does not carry", () => {
     expect(railTooltip(makeSession({}))).toBe("");
   });

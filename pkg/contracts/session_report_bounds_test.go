@@ -7,25 +7,26 @@ import (
 	"github.com/drewkidwell/mads/pkg/contracts"
 )
 
-// Context occupancy is the provider's own figure when it gave one, else the
-// prompt side of the last call: input plus both cache counts.
-func TestSessionReportContextUsedFallsBackToPromptSum(t *testing.T) {
+// Context occupancy is only ever the provider's measured figure. Without
+// one the report says unknown, never a sum of the turn's billing fields:
+// across a turn's calls that overstates occupancy by roughly its call count.
+func TestSessionReportContextIsMeasuredOrUnknown(t *testing.T) {
 	tests := []struct {
 		name  string
 		usage contracts.Usage
-		want  int
+		want  contracts.ReportContext
 	}{
-		{"reported occupancy wins", contracts.Usage{ContextTokens: 500, InputTokens: 1, CacheReadInputTokens: 2, CacheCreationInputTokens: 4}, 500},
-		{"sum of all three", contracts.Usage{InputTokens: 1, CacheReadInputTokens: 20, CacheCreationInputTokens: 400}, 421},
-		{"cache read only", contracts.Usage{CacheReadInputTokens: 20}, 20},
-		{"cache creation only", contracts.Usage{CacheCreationInputTokens: 400}, 400},
+		{"reported occupancy wins", contracts.Usage{ContextTokens: 500, InputTokens: 1, CacheReadInputTokens: 2, CacheCreationInputTokens: 4}, contracts.ReportContext{Used: 500}},
+		{"all three billing fields", contracts.Usage{InputTokens: 1, CacheReadInputTokens: 20, CacheCreationInputTokens: 400}, contracts.ReportContext{Unknown: true}},
+		{"cache read only", contracts.Usage{CacheReadInputTokens: 20}, contracts.ReportContext{Unknown: true}},
+		{"cache creation only", contracts.Usage{CacheCreationInputTokens: 400}, contracts.ReportContext{Unknown: true}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			u := tc.usage
 			rep := contracts.BuildSessionReport(contracts.Session{ID: "s", LastUsage: &u}, contracts.ReportInputs{Now: reportNow})
-			if rep.Context == nil || rep.Context.Used != tc.want {
-				t.Errorf("context = %+v, want used %d", rep.Context, tc.want)
+			if rep.Context == nil || *rep.Context != tc.want {
+				t.Errorf("context = %+v, want %+v", rep.Context, tc.want)
 			}
 		})
 	}

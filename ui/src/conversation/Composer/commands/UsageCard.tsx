@@ -181,7 +181,7 @@ export function UsageCard({
 
       {context && (
         <ContextSection
-          used={context.used}
+          used={context.unknown ? undefined : context.used}
           window={context.window || fallbackWindow}
           canCompact={context.can_compact}
           compacting={compacting}
@@ -249,12 +249,31 @@ function ContextSection({
   compacting,
   onCompact,
 }: {
-  used: number;
+  /** Measured occupancy; undefined when the last turn measured none. */
+  used: number | undefined;
   window: number;
   canCompact: boolean;
   compacting: boolean;
   onCompact?: () => void;
 }) {
+  if (used === undefined) {
+    return (
+      <>
+        <Section title="Context" />
+        <div className={styles.lmeter}>
+          <div
+            className={styles.meter}
+            data-tone="unknown"
+            role="img"
+            aria-label="Context used: unknown"
+          >
+            <i style={{ width: "100%" }} />
+          </div>
+          <span className={styles.v}>unknown % context</span>
+        </div>
+      </>
+    );
+  }
   const pct = percent(used, window);
   return (
     <>

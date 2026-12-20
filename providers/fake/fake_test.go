@@ -949,3 +949,44 @@ func TestOneShotResumeAcrossInstances(t *testing.T) {
 		t.Fatalf("cross-instance resume: %+v, %v", res, err)
 	}
 }
+
+// A session turn reports its occupancy (ContextTokens) the way every real
+// session provider does, and a rule's usage can script the errored-turn
+// shape instead: a billing aggregate with no measured occupancy.
+func TestSessionTurnUsageContext(t *testing.T) {
+	zero := 0
+	f, err := fake.NewWithScenario(fake.Scenario{
+		Name: "turn-usage",
+		Rules: []fake.Rule{{
+			Match: "errored turn", Reply: "API Error: Can't reach the API server",
+			Usage: &fake.UsageOverride{InputTokens: 68, CacheReadInputTokens: 5_724_787, CacheCreationInputTokens: 189_244, ContextTokens: &zero},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := f.Start(context.Background(), provider.StartOptions{Mode: provider.ModeACP, Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sess.Close() }()
+	end := func(prompt string) *provider.Usage {
+		t.Helper()
+		if err := sess.Send(context.Background(), prompt); err != nil {
+			t.Fatal(err)
+		}
+		events, ended := collect(t, sess)
+		if !ended || events[len(events)-1].Usage == nil {
+			t.Fatalf("%q: no turn end with usage", prompt)
+		}
+		return events[len(events)-1].Usage
+	}
+
+	if u := end("echo hello"); u.ContextTokens != u.InputTokens || u.ContextTokens == 0 {
+		t.Errorf("default turn usage = %+v, want ContextTokens = InputTokens > 0", u)
+	}
+	u := end("errored turn")
+	if u.ContextTokens != 0 || u.InputTokens != 68 || u.CacheReadInputTokens != 5_724_787 || u.CacheCreationInputTokens != 189_244 {
+		t.Errorf("scripted turn usage = %+v, want the aggregate and no ContextTokens", u)
+	}
+}

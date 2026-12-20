@@ -171,7 +171,14 @@ type SessionHealth struct {
 
 // ReportContext is the context window's occupancy as of the last turn.
 type ReportContext struct {
-	Used int `json:"used"`
+	// Used is the last turn's measured occupancy (Usage.ContextTokens).
+	// Absent when Unknown.
+	Used int `json:"used,omitempty"`
+	// Unknown is a last turn that measured no occupancy — one that ended in
+	// an API error reports only its billing aggregate, which overstates
+	// occupancy by roughly its call count. The card says "unknown", never a
+	// figure derived from that aggregate, and offers no compaction off it.
+	Unknown bool `json:"unknown,omitempty"`
 	// Window is the provider-reported window size; absent when the
 	// provider never said, leaving the client to its static table.
 	Window int `json:"window,omitempty"`
@@ -257,11 +264,11 @@ func BuildSessionReport(sess Session, in ReportInputs) SessionReport {
 		Billing:   ReportBilling{Mode: BillingUnknown},
 	}
 	if u := sess.LastUsage; u != nil {
-		used := u.ContextTokens
-		if used == 0 {
-			used = u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
+		if u.ContextTokens > 0 {
+			rep.Context = &ReportContext{Used: u.ContextTokens, Window: u.ContextWindow, CanCompact: in.CanCompact}
+		} else {
+			rep.Context = &ReportContext{Unknown: true, Window: u.ContextWindow}
 		}
-		rep.Context = &ReportContext{Used: used, Window: u.ContextWindow, CanCompact: in.CanCompact}
 	}
 	if t := sess.UsageTotals; t != nil && (t.Turns > 0 || !t.IsZero()) {
 		rep.Tokens = &ReportTokens{TokenCounts: t.TokenCounts, Turns: t.Turns}

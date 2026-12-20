@@ -21,6 +21,8 @@ interface SessionRule {
   userLagMs?: number;
   tools?: { name: string; result: string; durationMs: number }[];
   hold?: boolean;
+  /** The turn end's usage override (fake.UsageOverride, snake_case keys). context_tokens: 0 drops the measured occupancy. */
+  usage?: Record<string, number>;
 }
 
 /** One text-join case (docs/CHAT-STREAM-DESIGN.md Test plan, R4A–E): two blocks, each streamed in chunks. */
@@ -92,6 +94,15 @@ export const HELD_TOOL = "c5probe";
 export const CURSOR_PROMPT = "c5 cursor";
 export const CURSOR_WORDS = numberedWords("cur", 30);
 
+/**
+ * A turn shaped like claude-code's result line for a turn ended by API
+ * errors (2026-12-19, a laptop asleep mid-turn): the billing aggregate of
+ * the calls made before the network went (5.9M against a 1M window), and no
+ * measured occupancy. context-unknown.spec.
+ */
+export const CONTEXT_UNKNOWN_PROMPT = "ctx errored turn";
+export const CONTEXT_UNKNOWN_REPLY = "API Error: Can't reach the API server (ENOTFOUND)";
+
 const RULES: SessionRule[] = [
   // Delays long enough that each block is visibly live before the next.
   ...JOIN_CASES.map((c) => ({ match: c.prompt, blocks: c.blocks, delayMs: 300 })),
@@ -112,6 +123,12 @@ const RULES: SessionRule[] = [
     hold: true,
   },
   { match: CURSOR_PROMPT, blocks: [CURSOR_WORDS], delayMs: 150 },
+  {
+    match: CONTEXT_UNKNOWN_PROMPT,
+    blocks: [[CONTEXT_UNKNOWN_REPLY]],
+    delayMs: 0,
+    usage: { input_tokens: 68, cache_read_input_tokens: 5_724_787, cache_creation_input_tokens: 189_244, context_tokens: 0 },
+  },
 ];
 
 function ruleYAML(r: SessionRule): string[] {
@@ -128,6 +145,10 @@ function ruleYAML(r: SessionRule): string[] {
     }
   }
   if (r.hold) out.push("    hold_until_tool_done: true");
+  if (r.usage) {
+    out.push("    usage:");
+    for (const [k, v] of Object.entries(r.usage)) out.push(`      ${k}: ${v}`);
+  }
   return out;
 }
 

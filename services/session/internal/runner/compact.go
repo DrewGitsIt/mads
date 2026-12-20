@@ -31,8 +31,7 @@ const compactOccupancyThreshold = 0.85
 // ContextTokens existed carries only that aggregate, so summing it here made
 // waking a dormant session read e.g. 267212/200000 = 1.34 and auto-compact
 // it. No ContextTokens means occupancy is unknown, and unknown must never
-// compact: the aggregate is a UI better-than-nothing at most, never a
-// trigger. The provider-reported window beats the static table for the same
+// compact; the UI shows it as unknown too, never the aggregate. The provider-reported window beats the static table for the same
 // reason (a local 128k model would otherwise be judged against 200k).
 func contextOccupancy(usage *contracts.Usage, model string) float64 {
 	if usage == nil || usage.ContextTokens == 0 {

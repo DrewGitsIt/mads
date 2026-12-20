@@ -342,6 +342,11 @@ kbd.kbd {
   background: var(--bad);
 }
 
+/* Unknown occupancy: a full, flat grey bar (ContextRim's unknown tone). */
+.toneUnknown {
+  background: var(--line);
+}
+
 .keys {
   display: grid;
   grid-template-columns: 1fr auto;

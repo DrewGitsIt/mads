@@ -105,7 +105,7 @@ func (s *fakeSession) respondPermission(prompt, toolName string, turn int) {
 	if d.Allow {
 		reply = "allowed"
 	}
-	s.finish(prompt, s.itemKey(turn, "reply"), reply, ctx.Err() != nil)
+	s.finish(prompt, s.itemKey(turn, "reply"), reply, ctx.Err() != nil, nil)
 }
 
 // streamPlan parses "perf-stream <chars> <rate> <delta>".
@@ -141,7 +141,7 @@ func (s *fakeSession) respondStream(prompt string, turn, chars, rate, delta int)
 	for sent < len(text) {
 		select {
 		case <-s.interrupt:
-			s.finish(prompt, key, text[:sent], true)
+			s.finish(prompt, key, text[:sent], true, nil)
 			return
 		case <-tick.C:
 		}
@@ -151,7 +151,7 @@ func (s *fakeSession) respondStream(prompt string, turn, chars, rate, delta int)
 		}
 		sent = end
 	}
-	s.finish(prompt, key, text, false)
+	s.finish(prompt, key, text, false, nil)
 }
 
 // streamWords is StreamText's vocabulary: letters only, so the alphanumeric

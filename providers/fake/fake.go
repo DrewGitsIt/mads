@@ -531,6 +531,15 @@ func applyUsageOverride(u provider.Usage, o *UsageOverride) provider.Usage {
 	if o.OutputTokens != 0 {
 		u.OutputTokens = o.OutputTokens
 	}
+	if o.CacheReadInputTokens != 0 {
+		u.CacheReadInputTokens = o.CacheReadInputTokens
+	}
+	if o.CacheCreationInputTokens != 0 {
+		u.CacheCreationInputTokens = o.CacheCreationInputTokens
+	}
+	if o.ContextTokens != nil {
+		u.ContextTokens = *o.ContextTokens
+	}
 	u.CostUSD = o.CostUSD
 	return u
 }
@@ -869,6 +878,15 @@ func toolEvent(ts ToolStep) provider.Event {
 	}}
 }
 
+// turnUsage is a session turn's accounting: usage's, plus the occupancy
+// every real session provider reports — the fake's one call per turn reads
+// just the prompt — with the rule's override on top.
+func turnUsage(prompt, reply string, o *UsageOverride) provider.Usage {
+	u := usage(prompt, reply)
+	u.ContextTokens = u.InputTokens
+	return applyUsageOverride(u, o)
+}
+
 // usage is deterministic token accounting: ~4 chars per token, never zero.
 func usage(prompt, reply string) provider.Usage {
 	return provider.Usage{
@@ -1173,14 +1191,14 @@ func (s *fakeSession) respond(prompt string, plan turnPlan, turn int, user provi
 		if plan.delay > 0 {
 			select {
 			case <-s.interrupt:
-				s.finish(prompt, key, streamed.String(), true)
+				s.finish(prompt, key, streamed.String(), true, plan.usage)
 				return
 			case <-time.After(plan.delay):
 			}
 		} else {
 			select {
 			case <-s.interrupt:
-				s.finish(prompt, key, streamed.String(), true)
+				s.finish(prompt, key, streamed.String(), true, plan.usage)
 				return
 			default:
 			}
@@ -1199,7 +1217,7 @@ func (s *fakeSession) respond(prompt string, plan turnPlan, turn int, user provi
 		s.mu.Unlock()
 		return
 	}
-	s.finish(prompt, key, streamed.String(), false)
+	s.finish(prompt, key, streamed.String(), false, plan.usage)
 }
 
 // runTool emits one scripted tool call (and, when the step has a Result,
@@ -1285,7 +1303,7 @@ func (s *fakeSession) respondBlocks(prompt string, plan turnPlan, turn int) {
 		for _, chunk := range block {
 			select {
 			case <-s.interrupt:
-				s.finish(prompt, key, text.String(), true)
+				s.finish(prompt, key, text.String(), true, plan.usage)
 				return
 			case <-time.After(plan.delay):
 			}
@@ -1328,14 +1346,14 @@ func (s *fakeSession) respondBlocks(prompt string, plan turnPlan, turn int) {
 		}
 		held = nil
 	}
-	u := usage(prompt, all.String())
+	u := turnUsage(prompt, all.String(), plan.usage)
 	s.emit(provider.Event{Kind: provider.EventTurnEnd, Usage: &u})
 }
 
 // finish records the reply and closes the turn.
-func (s *fakeSession) finish(prompt, key, reply string, interrupted bool) {
+func (s *fakeSession) finish(prompt, key, reply string, interrupted bool, o *UsageOverride) {
 	s.store(provider.Message{Role: "agent", Text: reply, Key: key})
-	u := usage(prompt, reply)
+	u := turnUsage(prompt, reply, o)
 	s.emit(provider.Event{Kind: provider.EventTurnEnd, Usage: &u, Interrupted: interrupted})
 	if s.ptyW != nil {
 		_, _ = s.ptyW.Write([]byte("\r\n> "))

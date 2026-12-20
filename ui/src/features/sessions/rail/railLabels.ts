@@ -121,7 +121,11 @@ export function railTooltip(session: Session, ctx: RailLabelContext = EMPTY_LABE
     ...line("Isolation", session.isolation),
     ...line(
       "Context",
-      occupancy ? `${occupancy.pct}% of ${Math.round(occupancy.window / 1000)}k` : undefined,
+      occupancy?.unknown
+        ? "unknown %"
+        : occupancy
+          ? `${occupancy.pct}% of ${Math.round(occupancy.window / 1000)}k`
+          : undefined,
     ),
   ].join("\n");
 }

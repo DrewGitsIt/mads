@@ -24,25 +24,41 @@ const COMPACT_AT = 80;
  * `106.5k / 128k · 83% context`; the label stays pinned from 70%, and from
  * 80% it carries a Compact link when `onCompact` is wired. Without usage
  * the rim is a plain hairline with no label — never a stale or made-up
- * number. A last_usage without context_tokens (persisted before it existed)
- * carries only claude-code's per-turn billing aggregate, ~N× real occupancy:
- * the fill still renders it, but it never pins the label or offers Compact,
- * so an untrusted number can't prompt a compaction. The occupancy arithmetic
- * is contextOccupancy's, shared with the rail so the two can't disagree.
+ * number. A usage without context_tokens measured no occupancy (a turn
+ * that ended in an API error reports only its billing aggregate, ~N× real
+ * occupancy): the rim is then a full grey bar labelled "unknown % context",
+ * never pinned and never offering Compact. The occupancy arithmetic is
+ * contextOccupancy's, shared with the rail so the two can't disagree.
  */
 export function ContextRim({ usage, contextWindow, onCompact }: ContextRimProps) {
   const occupancy = contextOccupancy(usage, contextWindow);
   if (!occupancy) {
     return <div className={styles.rim} data-rim="empty" />;
   }
+  if (occupancy.unknown) {
+    return (
+      <div
+        className={`${styles.rim} ${styles.reading}`}
+        data-testid="context-meter"
+        data-tone="unknown"
+        role="img"
+        aria-label="Context: unknown % used"
+        title="Context window: unknown — the last turn reported no occupancy"
+      >
+        <i className={styles.fill} style={{ width: "100%" }} />
+        <span className={styles.label} data-testid="context-label">
+          unknown %<span className={styles.lblFull}> context</span>
+        </span>
+      </div>
+    );
+  }
   const { used, window, pct } = occupancy;
   const tone = pct >= BAD_AT ? "bad" : pct >= WARN_AT ? "warn" : "quiet";
-  const trusted = (usage?.context_tokens ?? 0) > 0;
-  const pinned = trusted && pct >= WARN_AT;
+  const pinned = pct >= WARN_AT;
   const tokens = `${formatTokens(used)} / ${formatTokens(window)}`;
   return (
     <div
-      className={styles.rim}
+      className={`${styles.rim} ${styles.reading}`}
       data-testid="context-meter"
       data-tone={tone}
       data-pinned={pinned || undefined}
@@ -60,7 +76,7 @@ export function ContextRim({ usage, contextWindow, onCompact }: ContextRimProps)
           <span className={styles.lblFull}>{tokens} · </span>
           {pct}%<span className={styles.lblFull}> context</span>
         </span>
-        {onCompact && trusted && pct >= COMPACT_AT && (
+        {onCompact && pct >= COMPACT_AT && (
           <button type="button" className={styles.compact} onClick={onCompact}>
             Compact
           </button>
