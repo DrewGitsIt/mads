@@ -717,9 +717,15 @@ func TestStream(t *testing.T) {
 	if f := self.next(t); f.Type != FrameShow || f.ID != "a" || f.Host != "mac" || f.Title != "Ta" {
 		t.Fatalf("self catch-up = %+v", f)
 	}
+	if f := self.next(t); f.Type != FrameSynced {
+		t.Fatalf("after the self catch-up = %+v", f)
+	}
 	rel := openStream(t, one.URL)
 	if f := rel.next(t); f.Type != FrameShow || f.ID != "b" {
 		t.Fatalf("relayed catch-up = %+v", f)
+	}
+	if f := rel.next(t); f.Type != FrameSynced {
+		t.Fatalf("after the relayed catch-up = %+v", f)
 	}
 
 	// Live frames go to their own target only; the keepalive comments
@@ -787,18 +793,21 @@ func TestPublishRemote(t *testing.T) {
 	t.Cleanup(other.Close)
 
 	s := openStream(t, srv.URL)
+	if f := s.next(t); f.Type != FrameSynced {
+		t.Fatalf("empty catch-up = %+v", f)
+	}
 	o := openStream(t, other.URL)
 	_ = o
-	hub.PublishRemote("spark", Frame{Type: FrameShow, ID: "x", SessionID: "s", Kind: KindApproval, Title: "T", Body: "Needs approval · Bash", Host: "ignored"})
-	if f := s.next(t); f.Type != FrameShow || f.ID != "x" || f.Host != "spark" {
+	hub.PublishRemote("p1", "spark", []byte(`{"type":"show","id":"x","session_id":"s","kind":"approval","title":"T","body":"Needs approval · Bash","host":"ignored","remote":false}`))
+	if f := s.next(t); f.Type != FrameShow || f.ID != "x" || f.Host != "spark" || !f.Remote {
 		t.Fatalf("remote show = %+v", f)
 	}
 	late := openStream(t, srv.URL)
-	if f := late.next(t); f.ID != "x" || f.Host != "spark" {
+	if f := late.next(t); f.ID != "x" || f.Host != "spark" || !f.Remote {
 		t.Fatalf("catch-up of a remote show = %+v", f)
 	}
-	hub.PublishRemote("spark", Frame{Type: FrameClear, ID: "x", SessionID: "s"})
-	if f := s.next(t); f.Type != FrameClear || f.ID != "x" {
+	hub.PublishRemote("p1", "spark", []byte(`{"type":"clear","id":"x","session_id":"s"}`))
+	if f := s.next(t); f.Type != FrameClear || f.ID != "x" || f.Host != "spark" || !f.Remote {
 		t.Fatalf("remote clear = %+v", f)
 	}
 	if hub.held[Self] != nil {
@@ -807,6 +816,78 @@ func TestPublishRemote(t *testing.T) {
 	if len(hub.held[Device("fp-1")]) != 0 {
 		t.Error("a remote frame reached a paired device's lane")
 	}
+}
+
+func remoteShow(id string) []byte {
+	return []byte(`{"type":"show","id":"` + id + `","session_id":"s_` + id + `","kind":"done","title":"T"}`)
+}
+
+// A reconnect replays the host's outstanding shows: the ones already held
+// are not shown again, and what the host cleared while away is cleared at
+// its synced.
+func TestRemoteReconnectReconcilesAtSynced(t *testing.T) {
+	hub := NewHub("mac")
+	srv := httptest.NewServer(hub)
+	t.Cleanup(srv.Close)
+	s := openStream(t, srv.URL)
+	s.next(t) // synced
+
+	hub.RemoteConnected("p1")
+	hub.PublishRemote("p1", "spark", remoteShow("a"))
+	hub.PublishRemote("p1", "spark", remoteShow("b"))
+	hub.PublishRemote("p1", "spark", []byte(`{"type":"synced"}`))
+	hub.PublishRemote("p2", "other", remoteShow("c"))
+	for _, id := range []string{"a", "b", "c"} {
+		if f := s.next(t); f.Type != FrameShow || f.ID != id {
+			t.Fatalf("show %s = %+v", id, f)
+		}
+	}
+
+	// The stream drops; b was cleared meanwhile, d is new. a is replayed.
+	hub.RemoteConnected("p1")
+	hub.PublishRemote("p1", "spark", remoteShow("a"))
+	hub.PublishRemote("p1", "spark", remoteShow("d"))
+	hub.PublishRemote("p1", "spark", []byte(`{"type":"synced"}`))
+	if f := s.next(t); f.Type != FrameShow || f.ID != "d" {
+		t.Fatalf("after the reconnect = %+v (a must not be shown twice)", f)
+	}
+	if f := s.next(t); f.Type != FrameClear || f.ID != "b" || f.SessionID != "s_b" || f.Host != "spark" || !f.Remote {
+		t.Fatalf("missed clear = %+v", f)
+	}
+	// p2's c is not p1's to clear.
+	if _, ok := hub.held[Self]["c"]; !ok {
+		t.Error("another host's notification was cleared")
+	}
+}
+
+// A host that is no longer viewed takes everything it showed with it.
+func TestClearRemoteTakesBackAHost(t *testing.T) {
+	hub := NewHub("mac")
+	srv := httptest.NewServer(hub)
+	t.Cleanup(srv.Close)
+	s := openStream(t, srv.URL)
+	s.next(t) // synced
+	hub.Show(Self, Notification{ID: "own", SessionID: "s_own"})
+	hub.RemoteConnected("p1")
+	hub.PublishRemote("p1", "spark", remoteShow("a"))
+	hub.PublishRemote("p1", "spark", remoteShow("b"))
+	for range 3 {
+		s.next(t)
+	}
+	hub.ClearRemote("p1")
+	got := map[string]bool{}
+	for range 2 {
+		if f := s.next(t); f.Type == FrameClear {
+			got[f.ID] = true
+		}
+	}
+	if !got["a"] || !got["b"] {
+		t.Fatalf("cleared %v", got)
+	}
+	if _, ok := hub.held[Self]["own"]; !ok || len(hub.held[Self]) != 1 {
+		t.Errorf("held after = %v", hub.held[Self])
+	}
+	hub.ClearRemote("p1") // idempotent
 }
 
 func TestSlowSubscriberIsDropped(t *testing.T) {

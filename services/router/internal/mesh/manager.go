@@ -96,6 +96,9 @@ type Options struct {
 	// NetworkEvery is how often this device's networks are re-read (10 s);
 	// UpgradeEvery how often a better path is tried (60 s).
 	NetworkEvery, UpgradeEvery time.Duration
+	// Notifications receives each viewed device's notification stream
+	// (notifications.go); nil follows none.
+	Notifications NotificationSink
 }
 
 // Manager is the Router's live view of its mesh peers.
@@ -144,6 +147,9 @@ type Manager struct {
 	reloaded chan struct{}
 	// backs is cameBack's, by peer id.
 	backs map[string]chan struct{}
+	// noteFollowers are the notification streams followed, by peer id
+	// (notifications.go).
+	noteFollowers map[string]*noteFollower
 	// awakeAt is when woke last looked at the wall clock.
 	awakeAt time.Time
 	// removed names devices removed everywhere, by fingerprint, so a
@@ -307,6 +313,7 @@ func (m *Manager) Run(ctx context.Context) {
 		case <-upgrade.C:
 			m.upgradePaths(ctx)
 		case <-ctx.Done():
+			m.stopNoteFollowers()
 			// What a device lets this node do, heard but held back by the
 			// write debounce, isn't lost with this process. The peer watcher
 			// goes first: a probe it has in flight writes its answer when it
@@ -466,6 +473,7 @@ func (m *Manager) Reload(ctx context.Context) error {
 		}
 	}
 	m.dropConns(next, paired)
+	m.syncNoteFollowersLocked()
 	if m.reloaded != nil {
 		close(m.reloaded)
 		m.reloaded = nil

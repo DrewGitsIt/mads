@@ -35,6 +35,10 @@ const (
 const (
 	FrameShow  = "show"
 	FrameClear = "clear"
+	// FrameSynced follows a stream's catch-up: everything outstanding has
+	// been sent, so anything a viewer holds from this host and wasn't sent
+	// was cleared while it was away.
+	FrameSynced = "synced"
 )
 
 // Frame is one line of the notify stream: a show (every field) or a clear
@@ -49,6 +53,9 @@ type Frame struct {
 	At        time.Time `json:"at,omitzero"`
 	// Host is the name of the device that hosts the session.
 	Host string `json:"host,omitempty"`
+	// Remote: the session is on another device, which this one views; Host
+	// is that device's name here.
+	Remote bool `json:"remote,omitempty"`
 }
 
 func showFrame(n Notification, host string) Frame {
@@ -77,12 +84,23 @@ type Hub struct {
 	mu   sync.Mutex
 	held map[Target]map[string]Frame // by notification id
 	subs map[Target]map[chan Frame]struct{}
+	// remote is what this device's streams from the hosts it views have
+	// told it, by peer id.
+	remote map[string]*remoteHost
+}
+
+// remoteHost is one viewed host's notifications this hub holds for Self.
+type remoteHost struct {
+	ids map[string]bool
+	// replay is the ids the host's stream has sent since it (re)connected,
+	// until its synced; nil when it is not catching up.
+	replay map[string]bool
 }
 
 // NewHub returns a hub whose shows say they are from host, this device's
 // name ("" when unknown).
 func NewHub(host string) *Hub {
-	return &Hub{host: host, held: map[Target]map[string]Frame{}, subs: map[Target]map[chan Frame]struct{}{}}
+	return &Hub{host: host, held: map[Target]map[string]Frame{}, subs: map[Target]map[chan Frame]struct{}{}, remote: map[string]*remoteHost{}}
 }
 
 // Show delivers n to the target and holds it until cleared.
@@ -91,17 +109,95 @@ func (h *Hub) Show(t Target, n Notification) { h.publish(t, showFrame(n, h.host)
 // Clear takes n back from the target.
 func (h *Hub) Clear(t Target, n Notification) { h.publish(t, clearFrame(n)) }
 
-// PublishRemote delivers a frame that came from another host (the viewer
-// side's stream from it) to this device's own subscribers, as Self, saying
-// it is from host. A show is held for catch-up until its clear.
-func (h *Hub) PublishRemote(host string, f Frame) {
-	f.Host = host
-	h.publish(Self, f)
+// RemoteConnected says peer's stream just (re)connected: what it sends up to
+// its synced is the host's outstanding notifications, which are not news
+// when this device already holds them.
+func (h *Hub) RemoteConnected(peer string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.remoteLocked(peer).replay = map[string]bool{}
+}
+
+// PublishRemote delivers one frame (a JSON line) of the stream from the host
+// peer, a device this one views, to this device's own subscribers, as Self,
+// saying it is from host (the peer's name here) and remote. A show is held
+// for catch-up until its clear, and is not published again while held (a
+// reconnect replays it). The host's synced clears what it held from peer and
+// the reconnect didn't replay.
+func (h *Hub) PublishRemote(peer, host string, line []byte) {
+	var f Frame
+	if json.Unmarshal(line, &f) != nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	rh := h.remoteLocked(peer)
+	switch f.Type {
+	case FrameShow:
+		if f.ID == "" {
+			return
+		}
+		if rh.replay != nil {
+			rh.replay[f.ID] = true
+		}
+		if rh.ids[f.ID] {
+			return
+		}
+		rh.ids[f.ID] = true
+		f.Host, f.Remote = host, true
+		h.publishLocked(Self, f)
+	case FrameClear:
+		if rh.ids[f.ID] {
+			h.clearRemoteLocked(rh, f.ID)
+		}
+	case FrameSynced:
+		for id := range rh.ids {
+			if rh.replay != nil && !rh.replay[id] {
+				h.clearRemoteLocked(rh, id)
+			}
+		}
+		rh.replay = nil
+	}
+}
+
+// ClearRemote clears everything held from peer: it is no longer viewed.
+func (h *Hub) ClearRemote(peer string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	rh := h.remote[peer]
+	if rh == nil {
+		return
+	}
+	for id := range rh.ids {
+		h.clearRemoteLocked(rh, id)
+	}
+	delete(h.remote, peer)
+}
+
+func (h *Hub) remoteLocked(peer string) *remoteHost {
+	rh := h.remote[peer]
+	if rh == nil {
+		rh = &remoteHost{ids: map[string]bool{}}
+		h.remote[peer] = rh
+	}
+	return rh
+}
+
+// clearRemoteLocked clears a remote notification held for Self, as the show
+// it was held as says.
+func (h *Hub) clearRemoteLocked(rh *remoteHost, id string) {
+	delete(rh.ids, id)
+	shown := h.held[Self][id]
+	h.publishLocked(Self, Frame{Type: FrameClear, ID: id, SessionID: shown.SessionID, Host: shown.Host, Remote: true})
 }
 
 func (h *Hub) publish(t Target, f Frame) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.publishLocked(t, f)
+}
+
+func (h *Hub) publishLocked(t Target, f Frame) {
 	switch f.Type {
 	case FrameShow:
 		if h.held[t] == nil {
@@ -162,7 +258,7 @@ func (h *Hub) subscribe(t Target) (ch chan Frame, catchUp []Frame, cancel func()
 // frame per event. A local caller is this device (Self); a request relayed
 // over the mesh is the paired device that made it, and only ever gets that
 // device's frames. Each connection starts with a show for every
-// notification outstanding for it.
+// notification outstanding for it, then a synced.
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	target := Self
 	if _, relayed := dataclient.MeshRelay(r.Context()); relayed {
@@ -202,6 +298,11 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Everything outstanding is sent: a viewer drops what it held and wasn't.
+	if _, err := fmt.Fprintf(w, "data: {\"type\":%q}\n\n", FrameSynced); err != nil {
+		return
+	}
+	flusher.Flush()
 	every := h.Keepalive
 	if every <= 0 {
 		every = keepaliveEvery

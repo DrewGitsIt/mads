@@ -579,7 +579,10 @@ func main() {
 	// reachability, and routing to them; also the paired devices' routes
 	// (/devices) and what each paired device lets this node do. Routing
 	// is a pass-through until a device this node views is added.
-	meshMgr := mesh.NewManager(data, mesh.Options{SelfName: *meshName, Identity: deviceID, AllowLoopback: *meshAllowLoopback, LocalNetworks: localNetworks,
+	// The notification hub is also where the streams from those devices
+	// land, to be shown on this one (docs/NOTIFICATIONS-DESIGN.md).
+	notifyHub := notify.NewHub(*meshName)
+	meshMgr := mesh.NewManager(data, mesh.Options{SelfName: *meshName, Notifications: notifyHub, Identity: deviceID, AllowLoopback: *meshAllowLoopback, LocalNetworks: localNetworks,
 		Tailscale: tailscale.New(tailscale.Locator{Socket: *localAPISocket})})
 	// Every request's context derives from reqCtx, cancelled at shutdown:
 	// srv.Shutdown alone never ends a long-lived stream (/events, a proxied
@@ -595,9 +598,8 @@ func main() {
 	// admin device may ask for them, and its request lands in its activity
 	// log (docs/HARNESS-DETECTION-DESIGN.md increment 4).
 	harnessActions := harnessaction.New(harnesses, hostaction.AppendTo(data))
-	// The notifier (docs/NOTIFICATIONS-DESIGN.md): its hub serves
+	// The notifier (docs/NOTIFICATIONS-DESIGN.md): its hub (above) serves
 	// GET /notifications/stream; it runs below, with the Router's lifetime.
-	notifyHub := notify.NewHub(*meshName)
 	notifier := notify.New(notify.Options{Data: data, Presence: meshMgr, Hub: notifyHub, StartedAt: routerStart})
 	reqCtx, reqCancel := context.WithCancel(context.Background())
 	defer reqCancel()
