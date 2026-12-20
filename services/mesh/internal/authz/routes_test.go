@@ -107,6 +107,10 @@ func TestClassify(t *testing.T) {
 		{"GET", "/peers/pop-os/sessions", "/", Deny},
 		// The doorbell is this host's Mesh Service's own call, never a peer's.
 		{"POST", "/peers/heard", "", Deny},
+		// Presence reports are this host's own: the app's PUT, and its Mesh
+		// Service's POST. A peer's presence rides its hello, never these.
+		{"PUT", "/presence", "", Deny},
+		{"POST", "/peers/presence", "", Deny},
 		// Wrong method for a known path: no match, so Deny.
 		{"PUT", "/sessions/ses_1/messages", "", Deny},
 		// An unclean path is a redirect in ServeMux, never a route.

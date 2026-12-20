@@ -245,6 +245,32 @@ const (
 	PeerPresenceTTL     = 25 * time.Second
 )
 
+// LocalPresence is PUT /presence, from this device's own mads app (the
+// Electron main process) to its Router: what this device would say about
+// itself in a presence report (pkg/presence). The Router puts it on the
+// reachability check to each device it views, and forgets it
+// PeerPresenceTTL after the last one, so the app repeats it at least every
+// PeerPresenceRefresh while it runs.
+type LocalPresence struct {
+	// IdleSeconds is seconds since the device's last input, OS-wide.
+	IdleSeconds int `json:"idle_seconds"`
+	// Focus is the session focused in a mads window on this device. Nil:
+	// none.
+	Focus *PresenceFocus `json:"focus,omitempty"`
+	// Off: notifications are switched off on this device, or the app is
+	// going away (sleep, quitting). It reports "gone" to every host.
+	Off bool `json:"off,omitempty"`
+}
+
+// PresenceFocus is the session focused on a device. A host is told only
+// about the sessions it owns.
+type PresenceFocus struct {
+	// Peer is the name of the peer that hosts the session; empty when this
+	// device does.
+	Peer    string `json:"peer,omitempty"`
+	Session string `json:"session"`
+}
+
 // PeerRemote is what a device reports, as this node last heard it.
 type PeerRemote struct {
 	// Platform is the device's OS as it reports it (runtime.GOOS: darwin,

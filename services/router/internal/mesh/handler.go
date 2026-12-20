@@ -74,7 +74,7 @@ func (m *Manager) Handler(next http.Handler) http.Handler {
 				ctx = dataclient.WithMeshDevice(ctx, fp)
 			}
 			r = r.WithContext(ctx)
-			if isPeersPath(path) {
+			if isPeersPath(path) || path == "/presence" {
 				// The Mesh Service never forwards these (authz: Deny); a
 				// marked request that gets here anyway still can't use them.
 				writeError(w, http.StatusForbidden, "relayed", "a request relayed from another device can't reach this device's peers")
@@ -104,6 +104,12 @@ func (m *Manager) Handler(next http.Handler) http.Handler {
 				return
 			}
 			m.servePeers(w, r)
+			return
+		case path == "/presence":
+			if !m.admit(w, r) {
+				return
+			}
+			m.servePresence(w, r)
 			return
 		case path == "/sessions" && r.Method == http.MethodGet && r.URL.Query().Get("scope") == "all":
 			if !m.admit(w, r) {
@@ -154,7 +160,7 @@ func (m *Manager) serveLocal(w http.ResponseWriter, r *http.Request, next http.H
 // The front door requires the install token on every claimed path, even
 // one the route table would have left to the static UI.
 func Claims(r *http.Request) bool {
-	return isPeersPath(r.URL.Path) || sessionIDOf(r.URL.Path) != ""
+	return isPeersPath(r.URL.Path) || r.URL.Path == "/presence" || sessionIDOf(r.URL.Path) != ""
 }
 
 func isPeersPath(path string) bool {
@@ -231,6 +237,8 @@ func (m *Manager) servePeers(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, m.Candidates(r.Context()))
 	case rest == "heard" && r.Method == http.MethodPost:
 		m.heard(w, r)
+	case rest == "presence" && r.Method == http.MethodPost:
+		m.peerPresence(w, r)
 	case !hasSub && r.Method == http.MethodGet:
 		st, ok := m.Status(name)
 		if !ok {

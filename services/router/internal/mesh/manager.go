@@ -32,6 +32,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/devicekey"
 	"github.com/drewkidwell/mads/pkg/meshnet"
 	"github.com/drewkidwell/mads/pkg/meshnet/tailscale"
+	"github.com/drewkidwell/mads/pkg/presence"
 )
 
 // MeshAPI is the mesh wire version this Router speaks; it must match the
@@ -163,6 +164,10 @@ type Manager struct {
 	// One pinned transport per peer address, one path per peer (dial.go).
 	connsState
 
+	// presenceState is this device's presence report and its paired
+	// devices' (presence.go).
+	presenceState
+
 	// policy is S2, adapter the direct adapter dialling under it.
 	policy  *meshnet.DialPolicy
 	adapter *meshnet.Direct
@@ -192,6 +197,9 @@ type peerState struct {
 	pending contracts.PeerReachability
 	// checkedSoon is when checkSoon last checked it.
 	checkedSoon time.Time
+	// checkDue: a presence check put off to the second's end is waiting
+	// (checkNow).
+	checkDue bool
 
 	reason    string
 	rtt       time.Duration
@@ -678,6 +686,13 @@ func (m *Manager) probeOnce(ctx context.Context, p contracts.Peer) (Probe, bool)
 	if err != nil {
 		return Probe{State: contracts.PeerUnreachable, Reason: err.Error()}, raced
 	}
+	// Presence is a passenger: a viewed device's check carries it when
+	// there is any, and nothing below looks at it.
+	if ctx.Value(viewedKey{}) != nil {
+		if h := m.presenceHeader(p.Name, start); h != "" {
+			req.Header.Set(presence.Header, h)
+		}
+	}
 	resp, err := c.client.Do(req)
 	if err != nil {
 		state, reason := dialFailure(p, err)
@@ -787,7 +802,7 @@ func (m *Manager) woke() bool {
 // check is one viewed device's check: its hello, folded into its state
 // and what it says about itself.
 func (m *Manager) check(ctx context.Context, p contracts.Peer) {
-	probe := m.ProbePeer(ctx, p)
+	probe := m.ProbePeer(viewedCtx(ctx), p)
 	m.observe(ctx, p.ID, probe)
 	m.noteRemote(ctx, p, probe)
 	m.noteThere(ctx, p, probe, false)

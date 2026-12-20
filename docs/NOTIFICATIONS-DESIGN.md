@@ -17,7 +17,7 @@ of devices, which is how a notification feature gets turned off.
 
 | Event | Notifies when |
 |---|---|
-| A turn ends (`session.turn_ended`) | The session is **primary** for that turn: the message that started it came from you, not from another session (a link inject). Delegates never notify; you can't talk to them. |
+| A turn ends (`session.turn_ended`) | The session is **primary** for that turn: the message that started it came from you, not from another session (a link inject). Delegates never notify; you can't talk to them. Nothing recorded who started a turn, so the Runner adds `origin` to the payload: `user` if any prompt in the turn came from you (the composer or a device's relayed send), else `link`, `signal`, `inbound` or `digest`. |
 | An approval is needed (`session.permission_requested`) | Always, for any session the rail shows. A delegate's approval notifies as its parent session. |
 | A pipeline finishes (`pipeline.completed`, `pipeline.failed`) | Always, routed like a primary turn ending, **except** a `pipeline.failed` with reason `lost`. |
 | A session crashes (`session.crashed`) | Only a lone crash of a session that was mid-turn, on a Router that has been up at least 2 min (below). |
@@ -73,8 +73,8 @@ routes to a user's devices:
 ## The shape
 
 ```
-viewer UI ──focus, last input──▶ viewer Router ──presence on /mesh/hello──▶ host Mesh Service (table, memory only)
-                                                                                     │ snapshot at decision time
+viewer UI ──focus, last input──▶ viewer Router ──presence on /mesh/hello──▶ host Mesh Service
+                                                     on change, or every 10 s ──▶ host Router (table, memory only)
 host event (turn ended, approval, pipeline) ──▶ host Router notifier ──policy──▶ targets
         desktops: notify stream (Router-local, never stored) · phone: Firebase push, content-free
 seen anywhere ──▶ host ──▶ clear to every device it notified
@@ -107,9 +107,10 @@ One pure function on the host, `targets(event, snapshot) → devices`:
 3. Otherwise → the phone, if this host has its push token.
 4. No phone → the idle desktops, where it waits until you're back.
 
-If presence is **unknown** (the snapshot can't be read) instead of **absent**, it
-fails toward notifying: every desktop with a notify stream open, plus the phone.
-Silence is never the failure mode.
+A device whose report has lapsed is **absent**, not active, so a stale table errs
+toward the phone, never toward silence. If the host has heard no presence at all
+since it started (the first ~10 s after a restart), it treats every device with a
+notify stream open as a target, plus the phone.
 
 ### Clearing on seen
 
@@ -142,12 +143,17 @@ is a passenger: it can be dropped at any point, and the check never knows.
 - The header is parsed only if present, with fixed fields and `strings.Cut`
   (no JSON, no regex), and is capped at 256 bytes. A malformed header is
   ignored, never a 400. It's counted so it shows up in diagnostics.
-- It's stored only for a caller granted at least view, as one struct copy into
-  that device's slot under a short mutex. There's no I/O and no goroutine.
-  Nothing is sent to the Router. The Router's notifier reads a snapshot when
-  it needs one.
+- It's kept only for a caller granted at least view: one compare and copy into
+  that device's slot under a short mutex, with no I/O and no goroutine per
+  hello. The Router can't call its Mesh Service (there's no channel in that
+  direction), so the Mesh Service passes it on, the way the doorbell does: when
+  it changes (focus, kind, gone, or last input moving more than 5 s), and at
+  least every 10 s while hellos carry it. One background sender delivers to
+  `POST /peers/presence`, the latest value per device winning, so a slow
+  Router never holds up a hello.
 - The response, its status and the doorbell are unchanged.
-- An entry expires 15 s after its last hello, three missed checks. A device
+- The Router forgets an entry 25 s after the last one it received (two missed
+  refreshes). A device
   that's asleep or offline simply drops out. A Mac going to sleep sends one
   last check with a large `idle` so it drops out at once.
 
@@ -166,9 +172,9 @@ carries it.
 - On the network, about 50 bytes per existing check, plus one check per focus
   change. On disk, nothing: no table, event or log line.
 - On the host, a few hundred bytes for the presence table.
-- The decision costs one loopback read of the snapshot (250 ms timeout, then
-  "unknown") and a scan of a handful of devices, only when a notifying event
-  fires.
+- The decision is an in-memory scan of a handful of devices, only when a
+  notifying event fires.
+- Measured: `presence.Parse` takes 31 ns and allocates nothing (Apple M5).
 
 **Reporting on the viewer**
 
