@@ -4,17 +4,18 @@ import { useHiddenModels } from "../../router/useHiddenModels";
 import { useProviderModels } from "../../router/useProviderModels";
 import { hotkeyLabel } from "../../platform/hotkeys";
 import { personaLabel } from "./dockLabels";
-import { ModelSegment, PersonaSegment, TrustSegment, cx } from "./Pickers";
+import { effortSupport } from "../../router/effort";
+import { EffortSegment, ModelSegment, PersonaSegment, TrustSegment, cx } from "./Pickers";
 import type { SessionDockProps } from "./SessionDock";
 import { WorkArea } from "./WorkArea";
 import styles from "./StatusLine.module.css";
 
-type OpenSegment = "model" | "trust" | "work";
+type OpenSegment = "model" | "effort" | "trust" | "work";
 
 export type StatusLineProps = Omit<SessionDockProps, "children" | "sheet" | "usage" | "contextWindow" | "onCompact">;
 
 /**
- * The dock's bottom line (30px, bg0): persona, model ▾, trust ▾ on the
+ * The dock's bottom line (30px, bg0): persona, model ▾, effort ▾, trust ▾ on the
  * left; `⎇ workspace / branch → base` and the Commit/Land control on the
  * right. In terminal mode a `💬 Chat` segment leads (the way back) and a
  * `⌘E compose` segment sits before ⎇. One popover open at a time.
@@ -29,6 +30,7 @@ export function StatusLine({
   workspaceName,
   checkoutBranch,
   onChangeModel,
+  onChangeEffort,
   onChangeTrust,
   work,
 }: StatusLineProps) {
@@ -43,6 +45,15 @@ export function StatusLine({
   const models = (modelsByProvider[session.provider ?? ""] ?? []).filter(
     (m) => m.id === session.model || !hiddenHere.includes(m.id),
   );
+  // Hidden for a provider without effort support, and for a model listing no
+  // levels unless the session already has one set.
+  const effort = effortSupport(
+    providerInfos,
+    modelsByProvider[session.provider ?? ""] ?? [],
+    session.provider,
+    session.model,
+  );
+  const showEffort = effort.supported && (effort.efforts.length > 0 || Boolean(session.effort));
   const close = () => setOpenSeg(null);
   const terminal = mode === "terminal";
 
@@ -76,6 +87,23 @@ export function StatusLine({
             close();
             if (id !== session.model) onChangeModel?.(id);
           }}
+        />
+      )}
+      {showEffort && (
+        <EffortSegment
+          effort={session.effort}
+          efforts={effort.efforts}
+          defaultEffort={effort.defaultEffort}
+          open={openSeg === "effort"}
+          onOpen={() => setOpenSeg("effort")}
+          onClose={close}
+          onSelect={
+            onChangeEffort &&
+            ((level, label) => {
+              close();
+              if (level !== (session.effort ?? "")) onChangeEffort(level, label);
+            })
+          }
         />
       )}
       <TrustSegment

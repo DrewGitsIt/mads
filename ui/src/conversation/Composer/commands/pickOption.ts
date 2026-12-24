@@ -1,3 +1,4 @@
+import { updateOutcome } from "./types";
 import type {
   CommandApi,
   CommandContext,
@@ -25,6 +26,13 @@ export async function pickOption(
   );
 }
 
+/** "X set to Y", then " — applies when…" when queued, then any note as its own sentence. */
+export function confirmation(what: string, queued: boolean, note?: string): string {
+  const head = what + (queued ? " — applies when the current turn finishes." : "");
+  if (!note) return head;
+  return `${head}${queued ? "" : "."} ${note}`;
+}
+
 /** /model's apply step: set the picked option and confirm with a toast. */
 export async function applySessionOption(
   command: CommandDescriptor,
@@ -39,11 +47,8 @@ export async function applySessionOption(
       api.fail(`No ${field} named "${invocation.args.trim()}".`);
       return;
     }
-    const queued = await api.updateSession({ [field]: option.id });
-    api.notify(
-      `${noun} set to ${option.label}` +
-        (queued ? " — applies when the current turn finishes." : ""),
-    );
+    const { queued, note } = updateOutcome(await api.updateSession({ [field]: option.id }));
+    api.notify(confirmation(`${noun} set to ${option.label}`, queued, note));
   } catch (err) {
     api.fail(err instanceof Error ? err.message : String(err));
   }

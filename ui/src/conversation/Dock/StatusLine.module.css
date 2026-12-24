@@ -57,6 +57,12 @@
   color: var(--text2);
 }
 
+/* An unset effort shows the harness default, quieter than a chosen level. */
+.effortUnset {
+  opacity: 0.7;
+  font-style: italic;
+}
+
 .text {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -171,6 +177,15 @@
   color: var(--warn-fg);
   font-size: 12px;
   line-height: 1;
+}
+
+/* A level's description, after its native name. */
+.itemDetail {
+  color: var(--text3);
+  font-size: var(--fs-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .itemSelected::after {

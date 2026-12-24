@@ -88,6 +88,7 @@ import type {
   DirCompletion,
   SessionReport,
   SessionTrust,
+  SetSessionEffortResponse,
   SetSessionModelResponse,
   StreamEvent,
   Task,
@@ -1158,6 +1159,10 @@ export class FakeRouterClient implements RouterClient {
   readonly sessionEventSources: FakeSessionEventSource[] = [];
   /** When true, setSessionModel answers queued: true — the "a turn was in flight, the switch lands at turn end" branch. */
   queueModelSwitches = false;
+  /** When true, setSessionEffort answers queued: true, like queueModelSwitches. */
+  queueEffortChanges = false;
+  /** When true, setSessionModel clears a set effort and reports it in effort_cleared — "the new model doesn't take that level". */
+  modelSwitchClearsEffort = false;
   /** Per-session live transport mode, mutated by switchTransport and read back by getTransportMode — mirrors the real child's runner-held mode being the single source of truth (no live child = no entry = defaults "chat"). */
   private readonly transportModes = new Map<string, "chat" | "terminal">();
 
@@ -1523,7 +1528,21 @@ export class FakeRouterClient implements RouterClient {
     const session = this.sessions.get(id);
     if (!session) throw new Error(`fixture session not found: ${id}`);
     session.model = model;
+    if (this.modelSwitchClearsEffort && session.effort) {
+      const effort_cleared = session.effort;
+      delete session.effort;
+      return { session, queued: this.queueModelSwitches, effort_cleared };
+    }
     return { session, queued: this.queueModelSwitches };
+  }
+
+  /** Mirrors POST /sessions/{id}/effort: "" clears back to the harness default. */
+  async setSessionEffort(id: string, effort: string): Promise<SetSessionEffortResponse> {
+    const session = this.sessions.get(id);
+    if (!session) throw new Error(`fixture session not found: ${id}`);
+    if (effort) session.effort = effort;
+    else delete session.effort;
+    return { session, queued: this.queueEffortChanges };
   }
 
   async deleteSession(id: string): Promise<void> {
@@ -2725,6 +2744,7 @@ export const fixtureProviders: ProviderInfo[] = [
       cwd_reroot: "unsupported",
       compaction: "native",
       compaction_focus: "native",
+      effort: "native",
     },
     intents: {
       deny_commands: "native",
@@ -2747,6 +2767,7 @@ export const fixtureProviders: ProviderInfo[] = [
       pty: "native",
       branching: "unsupported",
       cwd_reroot: "unsupported",
+      effort: "unsupported",
     },
   },
 ];

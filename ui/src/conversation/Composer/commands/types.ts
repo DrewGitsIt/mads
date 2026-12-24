@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { RouterClient } from "../../../router/client";
 import type { CompactionSupport } from "../../../router/compaction";
+import type { EffortSupport } from "../../../router/effort";
 import type { Session, SessionHost } from "../../../router/types";
 
 /**
@@ -17,6 +18,8 @@ export interface CommandContext {
   provider?: string;
   /** What the session's harness can do about compaction — "/compact" gates on it. */
   compaction?: CompactionSupport;
+  /** The harness's and current model's effort levels — "/effort" lists and gates on them; the current level is session.effort. */
+  effort?: EffortSupport;
   /** This session's record — the /new card prefills its pills from it. */
   session?: Session;
   /** The device this session lives on (its host scope); absent for this device. The /new commands start their session there. */
@@ -56,10 +59,10 @@ export interface CommandToastAction {
  */
 export interface CommandApi {
   ctx: CommandContext;
-  /** Applies a model change — the dock model picker's commit path. Resolves true when queued behind a running turn. */
+  /** Applies a model or effort change ("" effort = the harness default) — the dock pickers' commit path. Resolves true when queued behind a running turn. */
   updateSession: (
-    patch: Partial<Pick<Session, "model">>,
-  ) => Promise<boolean | void>;
+    patch: Partial<Pick<Session, "model" | "effort">>,
+  ) => Promise<SessionUpdateOutcome | boolean | void>;
   /** A success toast, optionally with an action link. */
   notify: (message: string, action?: CommandToastAction) => void;
   /** A failure toast — for errors that come back from the Router. */
@@ -70,6 +73,21 @@ export interface CommandApi {
   openTask?: (taskId: string) => void;
   /** Compacts the session through the same path as the "Compact now" button. Absent when the host can't. */
   compact?: (instructions?: string) => void;
+}
+
+/**
+ * updateSession's answer when there's more to say than "queued": `note` is a
+ * sentence the confirmation toast appends — a model switch that cleared the
+ * session's effort level says so.
+ */
+export interface SessionUpdateOutcome {
+  queued: boolean;
+  note?: string;
+}
+
+/** updateSession's answer as {queued, note}, whichever shape the host returned. */
+export function updateOutcome(r: SessionUpdateOutcome | boolean | void): SessionUpdateOutcome {
+  return typeof r === "object" ? r : { queued: r === true };
 }
 
 /** One invocation: the text after the command name, and the submenu row picked, if any. */

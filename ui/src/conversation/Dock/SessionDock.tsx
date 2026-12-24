@@ -87,6 +87,8 @@ export interface SessionDockProps {
 
   /** Live model switch (POST /sessions/{id}/model). Without discovered models the segment is static. */
   onChangeModel?: (model: string) => void;
+  /** Live effort switch (POST /sessions/{id}/effort; "" = the harness default; label is the picked row's text). Absent → effort is a static segment. */
+  onChangeEffort?: (effort: string, label: string) => void;
   /** Live trust switch (POST /sessions/{id}/trust). Absent → trust is a static segment. */
   onChangeTrust?: (trust: SessionTrust) => void;
 

@@ -1,4 +1,5 @@
 import { compactCommand } from "./compact";
+import { effortCommand } from "./effort";
 import { exportCommand } from "./export";
 import { modelCommand } from "./model";
 import { newCommand } from "./new";
@@ -21,6 +22,7 @@ import type {
 export const COMMANDS: CommandDescriptor[] = [
   taskCommand,
   modelCommand,
+  effortCommand,
   exportCommand,
   compactCommand,
   usageCommand,

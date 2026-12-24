@@ -81,6 +81,7 @@ import type {
   DirCompletion,
   SendResult,
   SessionTrust,
+  SetSessionEffortResponse,
   SetSessionModelResponse,
   Task,
   TaskOutcomes,
@@ -264,6 +265,8 @@ export interface RouterClient {
   setSessionRailRank(id: string, rank: number): Promise<Session>;
   setSessionTrust(id: string, trust: SessionTrust): Promise<Session>;
   setSessionModel(id: string, model: string): Promise<SetSessionModelResponse>;
+  /** POST /sessions/{id}/effort — the harness's native level; "" clears back to its default. 400 for an unsupported provider or unknown level, 502 when saved but the live agent couldn't take it. */
+  setSessionEffort(id: string, effort: string): Promise<SetSessionEffortResponse>;
   deleteSession(id: string): Promise<void>;
   getMentionables(query: string): Promise<Mentionable[]>;
   getSkillCapabilities(agentId?: string): Promise<CapabilitySummary[]>;
@@ -1160,6 +1163,12 @@ export class FetchRouterClient implements RouterClient {
     // conversation intact) — or queues the cycle behind an in-flight turn and
     // reports queued: true.
     return routerPost(this.baseUrl, `/sessions/${id}/model`, { model });
+  }
+
+  async setSessionEffort(id: string, effort: string): Promise<SetSessionEffortResponse> {
+    // Like a model switch: persisted, then applied to the live agent — or
+    // queued behind an in-flight turn (queued: true).
+    return routerPost(this.baseUrl, `/sessions/${id}/effort`, { effort });
   }
 
   async deleteSession(id: string): Promise<void> {

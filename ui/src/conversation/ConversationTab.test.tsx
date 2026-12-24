@@ -1622,6 +1622,20 @@ describe("ConversationTab", () => {
       );
     });
 
+    it("says when the new model dropped the session's effort level", async () => {
+      const client = new FakeRouterClient();
+      await client.setSessionEffort("session-active", "xhigh");
+      client.modelSwitchClearsEffort = true;
+      await pickOpus(client);
+
+      await waitFor(() =>
+        expect(
+          screen.getByText("Model set to claude-opus-5. Effort reset to default — claude-opus-5 doesn't take xhigh."),
+        ).toBeTruthy(),
+      );
+      expect((await client.getSession("session-active")).effort).toBeUndefined();
+    });
+
     it("surfaces a failed switch instead of leaving the segment showing the new model", async () => {
       const client = new FakeRouterClient();
       vi.spyOn(client, "setSessionModel").mockRejectedValue(new Error("agent is not running"));
@@ -1630,6 +1644,71 @@ describe("ConversationTab", () => {
       await waitFor(() => expect(screen.getByText("Command failed")).toBeTruthy());
       expect(screen.getByText("agent is not running")).toBeTruthy();
       expect(screen.getByRole("button", { name: "Claude Sonnet 5" })).toBeTruthy();
+    });
+  });
+
+  describe("effort", () => {
+    function stubEfforts() {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation((input: URL) => {
+          const url = input.toString();
+          if (url.endsWith("/providers")) {
+            return Promise.resolve(
+              new Response(JSON.stringify([{ name: "claudecode", matrix: { effort: "native" } }]), { status: 200 }),
+            );
+          }
+          if (url.endsWith("/models")) {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  models: [
+                    {
+                      id: "claude-sonnet-5",
+                      name: "Claude Sonnet 5",
+                      efforts: [{ id: "low" }, { id: "high" }, { id: "max" }],
+                      default_effort: "high",
+                    },
+                  ],
+                }),
+                { status: 200 },
+              ),
+            );
+          }
+          return Promise.resolve(new Response("{}", { status: 200 }));
+        }),
+      );
+    }
+
+    it("sets the level from the dock, persists it and relabels the segment", async () => {
+      const client = new FakeRouterClient();
+      const setSessionEffort = vi.spyOn(client, "setSessionEffort");
+      stubEfforts();
+      render(<ConversationTab sessionId="session-active" routerClient={client} />);
+
+      fireEvent.click(await screen.findByRole("button", { name: "Effort: high (default)" }));
+      fireEvent.click(screen.getByRole("option", { name: "max" }));
+
+      await waitFor(() => expect(setSessionEffort).toHaveBeenCalledWith("session-active", "max"));
+      expect((await client.getSession("session-active")).effort).toBe("max");
+      expect(await screen.findByText("Effort set to max.")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Effort: max" })).toBeTruthy();
+    });
+
+    it("clears back to the default from the dock", async () => {
+      const client = new FakeRouterClient();
+      await client.setSessionEffort("session-active", "low");
+      client.queueEffortChanges = true;
+      stubEfforts();
+      render(<ConversationTab sessionId="session-active" routerClient={client} />);
+
+      fireEvent.click(await screen.findByRole("button", { name: "Effort: low" }));
+      fireEvent.click(screen.getByRole("option", { name: "Default (high)" }));
+
+      expect(
+        await screen.findByText("Effort reset to default (high) — applies when the current turn finishes."),
+      ).toBeTruthy();
+      expect((await client.getSession("session-active")).effort).toBeUndefined();
     });
   });
 });

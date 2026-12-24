@@ -8,6 +8,7 @@ import {
 } from "react";
 import type { RouterClient } from "../../router/client";
 import { useCompactionSupport } from "../../router/compaction";
+import { useEffortSupport } from "../../router/effort";
 import { useHostScope } from "../../router/hostScope";
 import type { Link, QueuedMessage, Session, Usage } from "../../router/types";
 import {
@@ -31,6 +32,7 @@ import type {
   CommandDescriptor,
   CommandInvocation,
   CommandToastAction,
+  SessionUpdateOutcome,
 } from "./commands/types";
 import { useLinkCommandState } from "./commands/useLinkCommandState";
 import { InjectedContentPreview } from "./InjectedContentPreview";
@@ -121,16 +123,16 @@ export interface ComposerProps {
   /** Fires synchronously at the start of every send (manual or auto) — lets the caller show an in-flight indicator before the request resolves. */
   onSendStart?: () => void;
   /**
-   * Applies a "/model" command (the same commit path the dock's model
-   * picker uses). Resolves true when the change was accepted
+   * Applies a "/model" or "/effort" command (the same commit path the dock's
+   * model and effort pickers use). Resolves true when the change was accepted
    * but queued behind an in-flight turn — a model switch never interrupts a
    * running agent, so the confirmation has to say "applies when the current
    * turn finishes" rather than claiming it already took effect. Rejects on
    * failure, surfaced through onCommandError.
    */
   onUpdateSession?: (
-    patch: Partial<Pick<Session, "model">>,
-  ) => void | Promise<boolean | void>;
+    patch: Partial<Pick<Session, "model" | "effort">>,
+  ) => void | Promise<SessionUpdateOutcome | boolean | void>;
   /** Fires once a "/" command has done its thing — surface as a toast (with `action` as its link), not a transcript message. */
   onCommandExecuted?: (message: string, action?: CommandToastAction) => void;
   /** Fires when a "/" command fails (e.g. onUpdateSession or the Router rejects it). */
@@ -251,6 +253,7 @@ export function Composer({
   // What commands see (available(), options()). Memoized so the resolver's
   // effect re-runs only when one of these actually changes.
   const compaction = useCompactionSupport(provider);
+  const effort = useEffortSupport(provider, session?.model);
   const { linkedSessions, leader, pipelineRunning } = useLinkCommandState(
     routerClient,
     sessionId,
@@ -270,6 +273,7 @@ export function Composer({
       session.agent,
       session.provider,
       session.model,
+      session.effort,
       session.trust,
       session.isolation,
     ]);
@@ -283,6 +287,7 @@ export function Composer({
       agentId,
       provider,
       compaction,
+      effort,
       session: commandSession,
       host,
       linkedSessions,
@@ -295,6 +300,7 @@ export function Composer({
       agentId,
       provider,
       compaction,
+      effort,
       commandSession,
       host,
       linkedSessions,

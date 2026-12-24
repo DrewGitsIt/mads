@@ -9,6 +9,8 @@ import {
 import { Composer } from "./Composer";
 import { clearAllDrafts } from "./composerDrafts";
 import { FakeRouterClient } from "../../router/fixtures";
+import { resetProviderModelCache } from "../../router/useProviderModels";
+import { resetProviderInfoCache } from "../../router/useProviderInfos";
 import { setPlatform } from "../../platform/shortcut";
 import type { Model, Session } from "../../router/types";
 import type { CommandDescriptor } from "./commands/types";
@@ -1149,6 +1151,78 @@ describe("Composer", () => {
       expect(onUpdateSession).toHaveBeenCalledWith({ model: "claude-opus-5" }),
     );
     expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  describe("/effort", () => {
+    function stubEffort(effort: "native" | "unsupported") {
+      resetProviderModelCache();
+      resetProviderInfoCache();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation((input: URL) => {
+          const url = input.toString();
+          if (url.endsWith("/providers")) {
+            return Promise.resolve(
+              new Response(JSON.stringify([{ name: "claudecode", matrix: { effort } }]), { status: 200 }),
+            );
+          }
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                models: [{ id: "claude-sonnet-5", name: "Claude Sonnet 5", efforts: [{ id: "low" }, { id: "max" }] }],
+              }),
+              { status: 200 },
+            ),
+          );
+        }),
+      );
+    }
+    afterEach(() => vi.unstubAllGlobals());
+
+    const session = { id: "session-active", model: "claude-sonnet-5", provider: "claudecode" } as Session;
+
+    it("typing '/effort max' and Enter sets the model's native level", async () => {
+      stubEffort("native");
+      const onUpdateSession = vi.fn().mockResolvedValue(false);
+      const onCommandExecuted = vi.fn();
+      render(
+        <Composer
+          routerClient={new FakeRouterClient()}
+          sessionId="session-active"
+          provider="claudecode"
+          session={session}
+          onUpdateSession={onUpdateSession}
+          onCommandExecuted={onCommandExecuted}
+        />,
+      );
+      const textarea = screen.getByPlaceholderText(/Message the agent/) as HTMLTextAreaElement;
+      // The submenu lists the model's native levels once discovery lands.
+      fireEvent.change(textarea, { target: { value: "/effort max" } });
+      await waitFor(() => expect(menu().getByRole("option", { name: /^max/ })).toBeTruthy());
+      fireEvent.keyDown(textarea, { key: "Enter" });
+      await waitFor(() => expect(onUpdateSession).toHaveBeenCalledWith({ effort: "max" }));
+      expect(onCommandExecuted).toHaveBeenCalledWith("Effort set to max", undefined);
+    });
+
+    it("is disabled with the reason on a harness without effort support", async () => {
+      stubEffort("unsupported");
+      const onUpdateSession = vi.fn();
+      render(
+        <Composer
+          routerClient={new FakeRouterClient()}
+          sessionId="session-active"
+          provider="claudecode"
+          session={session}
+          onUpdateSession={onUpdateSession}
+        />,
+      );
+      const textarea = screen.getByPlaceholderText(/Message the agent/) as HTMLTextAreaElement;
+      fireEvent.change(textarea, { target: { value: "/effort" } });
+      await waitFor(() =>
+        expect(within(menu().getByRole("option", { name: /^\/effort/ })).getByText("claudecode doesn't support effort levels")).toBeTruthy(),
+      );
+      expect(onUpdateSession).not.toHaveBeenCalled();
+    });
   });
 
   describe("command registry", () => {

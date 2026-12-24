@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 import { Caret } from "../../components/Caret/Caret";
 import { Popover } from "../../components/Popover/Popover";
 import { modelDisplayName } from "../../router/modelDisplay";
-import type { Model, ProviderBehavior, ProviderSupport, SessionTrust } from "../../router/types";
+import type { Model, ModelEffort, ProviderBehavior, ProviderSupport, SessionTrust } from "../../router/types";
 import { providerLabel } from "../../features/settings/providerBehaviors";
 import { trustLabel, trustLevels } from "../../features/sessions/pills/trustLevels";
 import { shortModel, shortPersona, trustTone } from "./dockLabels";
@@ -266,6 +266,106 @@ export function TrustSegment({
           ))}
         </div>
         <div className={styles.menuNote}>Changing trust restarts the agent process. The conversation continues.</div>
+      </div>
+    </Popover>
+  );
+}
+
+/**
+ * Effort: the session's reasoning-effort level, in the harness's native
+ * name ("high", "xhigh", "max"…), switched from an upward dropdown of the
+ * current model's levels plus "Default" (clears back to the harness's own).
+ * Unset, it reads the model's default_effort (or "default"), de-emphasized.
+ * The caller hides it entirely for a provider without effort support.
+ * Static when the model lists no levels or there's no `onSelect`.
+ */
+export function EffortSegment({
+  effort,
+  efforts,
+  defaultEffort,
+  open,
+  onOpen,
+  onClose,
+  onSelect,
+}: SegmentPickerProps & {
+  effort?: string;
+  efforts: ModelEffort[];
+  defaultEffort?: string;
+  /** "" = back to the harness default; label is the row's text ("Default (medium)"). */
+  onSelect?: (effort: string, label: string) => void;
+}) {
+  const value = effort || defaultEffort || "default";
+  const unset = !effort;
+  const title = unset
+    ? `Reasoning effort: the harness default${defaultEffort ? ` (${defaultEffort})` : ""}`
+    : `Reasoning effort: ${effort}`;
+  const label = unset ? `Effort: ${value} (default)` : `Effort: ${value}`;
+  const face = (
+    <>
+      <span className={cx(styles.text, styles.vFull)}>Effort:</span>
+      <span className={cx(styles.text, unset && styles.effortUnset)}>{value}</span>
+      {unset && defaultEffort && <span className={cx(styles.text, styles.vFull, styles.effortUnset)}>(default)</span>}
+    </>
+  );
+
+  if (efforts.length === 0 || !onSelect) {
+    return (
+      <span className={cx(styles.seg, styles.segStatic)} title={title} aria-label={label} data-segment="effort">
+        {face}
+      </span>
+    );
+  }
+
+  const defaultLabel = defaultEffort ? `Default (${defaultEffort})` : "Default";
+  return (
+    <Popover
+      open={open}
+      onClose={onClose}
+      style={UPWARD_LEFT}
+      anchor={
+        <button
+          type="button"
+          className={styles.seg}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-label={label}
+          title={title}
+          data-segment="effort"
+          onClick={() => (open ? onClose() : onOpen())}
+        >
+          {face}
+          <Caret />
+        </button>
+      }
+    >
+      <div className={styles.menu}>
+        <div className={styles.menuHead}>Reasoning effort</div>
+        <div role="listbox" aria-label="Reasoning effort" className={styles.options}>
+          <button
+            type="button"
+            role="option"
+            aria-selected={unset}
+            title="The harness's own default"
+            className={cx(styles.item, unset && styles.itemSelected)}
+            onClick={() => onSelect("", defaultLabel.replace(/^Default/, "default"))}
+          >
+            {defaultLabel}
+          </button>
+          {efforts.map((e) => (
+            <button
+              key={e.id}
+              type="button"
+              role="option"
+              aria-selected={e.id === effort}
+              title={e.description}
+              className={cx(styles.item, e.id === effort && styles.itemSelected)}
+              onClick={() => onSelect(e.id, e.id)}
+            >
+              {e.id}
+              {e.description && <span className={styles.itemDetail}>{e.description}</span>}
+            </button>
+          ))}
+        </div>
       </div>
     </Popover>
   );

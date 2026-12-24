@@ -2623,6 +2623,18 @@ export interface UpdateNewestKnown {
 export type SetSessionModelResponse = {
   session: Session;
   queued: boolean;
+  /** Set when the new model doesn't take the session's effort level: the Router cleared it (back to the harness default) and names the level dropped. */
+  effort_cleared?: string;
+};
+
+/**
+ * POST /sessions/{id}/effort's response (contracts.SetSessionEffortResponse).
+ * The level is persisted on `session`; `queued` means what it does for a
+ * model switch — it applies when the in-flight turn ends.
+ */
+export type SetSessionEffortResponse = {
+  session: Session;
+  queued: boolean;
 };
 
 /**

@@ -37,6 +37,8 @@ import type {
 } from "../router/types";
 import { useSessionLinks } from "../features/sessions/state/useSessionLinks";
 import { leaderLink } from "./Composer/commands/useLinkCommandState";
+import { confirmation } from "./Composer/commands/pickOption";
+import type { SessionUpdateOutcome } from "./Composer/commands/types";
 import { useWorkspaceForRef } from "../tasks/useSessionWorkspace";
 import { SessionTerminalBridge } from "./TerminalRenderer/sessionTerminalBridge";
 import { SessionDock } from "./Dock";
@@ -687,11 +689,30 @@ export function ConversationTab({
   // never interrupted to change models. Throws on failure so both callers can
   // say so; the record is already saved by the time the Router reports a
   // child failure, hence the Router's own "saved, but..." wording.
+  //
+  // A model that doesn't take the session's effort level makes the Router
+  // clear it (effort_cleared); the note says so in the confirmation.
   const applyModel = useCallback(
-    async (model: string): Promise<boolean> => {
-      const { session: updated, queued } = await routerClient.setSessionModel(sessionId, model);
-      setSession((s) => (s ? { ...s, model: updated.model } : s));
-      return queued;
+    async (model: string): Promise<SessionUpdateOutcome> => {
+      const { session: updated, queued, effort_cleared } = await routerClient.setSessionModel(sessionId, model);
+      setSession((s) => (s ? { ...s, model: updated.model, effort: updated.effort } : s));
+      return {
+        queued,
+        note: effort_cleared ? `Effort reset to default — ${model} doesn't take ${effort_cleared}.` : undefined,
+      };
+    },
+    [routerClient, sessionId],
+  );
+
+  // POST /sessions/{id}/effort: the harness's native level, "" back to its
+  // default. Like a model switch it's saved first and queued behind a turn
+  // in flight; a 400 (unsupported, unknown level) or 502 (saved, but the live
+  // agent couldn't take it) throws with the Router's message.
+  const applyEffort = useCallback(
+    async (effort: string): Promise<SessionUpdateOutcome> => {
+      const { session: updated, queued } = await routerClient.setSessionEffort(sessionId, effort);
+      setSession((s) => (s ? { ...s, effort: updated.effort } : s));
+      return { queued };
     },
     [routerClient, sessionId],
   );
@@ -702,13 +723,10 @@ export function ConversationTab({
   const handleChangeModel = useCallback(
     (model: string) => {
       void applyModel(model)
-        .then((queued) => {
-          setCommandToast({
-            tone: "ok",
-            message: queued
-              ? `Model set to ${model} — applies when the current turn finishes.`
-              : `Model set to ${model}.`,
-          });
+        .then(({ queued, note }) => {
+          // The dock's own wording ends unqueued "Model set to x." in a period.
+          const message = confirmation(`Model set to ${model}`, queued, note);
+          setCommandToast({ tone: "ok", message: queued || note ? message : `${message}.` });
         })
         .catch((err) => {
           setCommandToast({
@@ -724,10 +742,31 @@ export function ConversationTab({
   // persona's prompt and tools are spawn-time, and with no Router endpoint to
   // bounce the child a picker would only relabel the screen.
   const handleUpdateSession = useCallback(
-    async (patch: Partial<Pick<Session, "model">>) => {
+    async (patch: Partial<Pick<Session, "model" | "effort">>) => {
       if (patch.model !== undefined) return applyModel(patch.model);
+      if (patch.effort !== undefined) return applyEffort(patch.effort);
     },
-    [applyModel],
+    [applyModel, applyEffort],
+  );
+
+  // The dock's effort picker — the same path and wording as "/effort".
+  const handleChangeEffort = useCallback(
+    (effort: string, label: string) => {
+      void applyEffort(effort)
+        .then(({ queued }) => {
+          setCommandToast({
+            tone: "ok",
+            message: confirmation(effort ? `Effort set to ${effort}` : `Effort reset to ${label}`, queued) + (queued ? "" : "."),
+          });
+        })
+        .catch((err) => {
+          setCommandToast({
+            tone: "bad",
+            message: err instanceof Error ? err.message : "Failed to change effort.",
+          });
+        });
+    },
+    [applyEffort],
   );
 
   // The dock's trust picker → POST /sessions/{id}/trust. Unlike the
@@ -1822,6 +1861,7 @@ export function ConversationTab({
     workspaceName: sessionWorkspace?.name ?? undefined,
     checkoutBranch,
     onChangeModel: handleChangeModel,
+    onChangeEffort: handleChangeEffort,
     onChangeTrust: handleChangeTrust,
     work: {
       onCommit: handleCommit,
