@@ -14,6 +14,21 @@ function ctxFor(
 }
 
 describe("detectTrigger", () => {
+  it.each([["1/2"],["a/b"],["drew@foo"],["issue#12"],["src/foo"]])(
+    "ignores mid-word trigger in %s",
+    (v) => expect(detectTrigger(v, v.length)).toBeNull(),
+  );
+
+  it.each([
+    ["/mo", "/", "mo", 0],
+    ["hi /mo", "/", "mo", 3],
+    ["line1\n/mo", "/", "mo", 6],
+    ["see @fo", "@", "fo", 4],
+    ["#sk", "#", "sk", 0],
+    ["a\t#sk", "#", "sk", 2],
+  ])("opens for %j", (v, type, query, start) =>
+    expect(detectTrigger(v, v.length)).toEqual({ type, query, start }));
+
   it("finds an active @ trigger with the query since the trigger char", () => {
     expect(detectTrigger("hello @cod", 10)).toEqual({
       type: "@",

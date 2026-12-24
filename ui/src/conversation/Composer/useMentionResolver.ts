@@ -19,8 +19,11 @@ export interface MentionTrigger {
 }
 
 /**
- * Last unescaped `@`/`#`/`/` before the cursor — returns null when there's no
- * active trigger to resolve (HANDOFF.md §4). `@` mentions and `#` skills
+ * Last `@`/`#`/`/` before the cursor — returns null when there's no
+ * active trigger to resolve (HANDOFF.md §4). A trigger char only counts at
+ * the start of the input or right after whitespace; one inside a word
+ * (`1/2`, `src/foo`, `drew@foo.com`, `issue#12`) ends the scan with null.
+ * `@` mentions and `#` skills
  * never tolerate whitespace since the trigger char. `/` commands tolerate
  * exactly one interior space so a command that takes an argument (e.g.
  * "/model opus") stays resolvable as a single trigger — the resolver splits
@@ -35,6 +38,7 @@ export function detectTrigger(
   for (let i = cursor - 1; i >= 0; i--) {
     const ch = value[i];
     if (ch === "@" || ch === "#" || ch === "/") {
+      if (i > 0 && !/\s/.test(value[i - 1])) return null;
       if (ch !== "/" && spaceSeen) return null;
       return { type: ch, query: value.slice(i + 1, cursor), start: i };
     }
