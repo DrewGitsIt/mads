@@ -917,6 +917,8 @@ func TestSetEffortAppliesToNextTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	sendTurn(t, s, "echo three")
+	// codex keeps a sent effort on the thread, so clearing after one was
+	// sent must send the model's default explicitly, not omit the field.
 	turns := receivedAll(t, logPath, "turn/start")
 	if len(turns) != 3 {
 		t.Fatalf("turn/start count = %d", len(turns))
@@ -924,8 +926,21 @@ func TestSetEffortAppliesToNextTurn(t *testing.T) {
 	if turns[0]["effort"] != "high" || turns[1]["effort"] != "low" {
 		t.Errorf("efforts = %v, %v; want high, low", turns[0]["effort"], turns[1]["effort"])
 	}
-	if _, has := turns[2]["effort"]; has {
-		t.Errorf("empty effort must omit the field: %v", turns[2])
+	if turns[2]["effort"] != "low" { // the fake's default model default
+		t.Errorf("cleared effort = %v, want the model default (low)", turns[2]["effort"])
+	}
+}
+
+func TestEffortNeverSentStaysOmitted(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "received.jsonl")
+	p := fakeProvider(t, "MADS_FAKE_CODEX_LOG="+logPath)
+	s := startSession(t, p, provider.StartOptions{})
+	if err := any(s).(provider.EffortSetter).SetEffort(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	sendTurn(t, s, "echo one")
+	if turns := receivedAll(t, logPath, "turn/start"); len(turns) != 1 || turns[0]["effort"] != nil {
+		t.Errorf("turns = %v, want no effort field", turns)
 	}
 }
 

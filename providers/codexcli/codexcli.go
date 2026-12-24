@@ -510,3 +510,18 @@ func decodeModelPage(raw json.RawMessage) ([]provider.Model, string, error) {
 	}
 	return models, next, nil
 }
+
+// defaultEffort is model's defaultReasoningEffort from model/list (the
+// default model's when model is empty); empty when codex names none.
+func (p *Provider) defaultEffort(ctx context.Context, model string) (string, error) {
+	models, err := p.Models(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, m := range models {
+		if (model != "" && m.ID == model) || (model == "" && m.Default) {
+			return m.DefaultEffort, nil
+		}
+	}
+	return "", nil
+}

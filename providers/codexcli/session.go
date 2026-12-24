@@ -199,6 +199,11 @@ type session struct {
 	// effort is the level turn/start asks for, empty = codex's own default;
 	// SetEffort changes it live. Guarded by mu.
 	effort string
+	// effortSent: a turn/start already carried an effort. codex keeps a
+	// turn's effort override for the thread's later turns (TurnStartParams:
+	// "this turn and subsequent turns"), so omitting it later would not
+	// return to the default.
+	effortSent bool
 	// settle: the session asked for EventSettle (StartOptions.Keyed).
 	settle bool
 	// account is the login this app-server runs on (accountKey of its
@@ -280,8 +285,23 @@ func firstNonEmpty(a, b string) string {
 
 // SetEffort changes the reasoning effort for every later turn (a running
 // turn finishes at the old level): codex takes effort per turn/start, so no
-// restart. Empty returns to codex's own default. provider.EffortSetter.
-func (s *session) SetEffort(_ context.Context, effort string) error {
+// restart. Empty returns to the model's default level. codex persists a
+// turn's effort override on the thread and omission keeps it, so once an
+// effort has been sent, clearing sends the model's defaultReasoningEffort
+// from model/list explicitly. provider.EffortSetter.
+func (s *session) SetEffort(ctx context.Context, effort string) error {
+	if effort == "" {
+		s.mu.Lock()
+		sent, model := s.effortSent, s.model
+		s.mu.Unlock()
+		if sent {
+			def, err := s.p.defaultEffort(ctx, model)
+			if err != nil {
+				return fmt.Errorf("resolving the default effort: %w", err)
+			}
+			effort = def
+		}
+	}
 	s.mu.Lock()
 	s.effort = effort
 	s.mu.Unlock()
@@ -419,6 +439,9 @@ func (s *session) send(ctx context.Context, text, cid string) error {
 	params := map[string]any{"threadId": ref, "input": input, "clientUserMessageId": cid}
 	s.mu.Lock()
 	effort := s.effort
+	if effort != "" {
+		s.effortSent = true
+	}
 	s.mu.Unlock()
 	if effort != "" {
 		params["effort"] = effort
