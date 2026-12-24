@@ -46,7 +46,7 @@ func (s *server) handleSetSessionEffort(w http.ResponseWriter, r *http.Request) 
 		writeError(w, err)
 		return
 	}
-	s.decorateSession(&sess)
+	s.decorateSession(r.Context(), &sess)
 	addr, running := s.sup.SessionAddr(id)
 	if !running {
 		writeJSON(w, http.StatusOK, contracts.SetSessionEffortResponse{Session: sess})

@@ -290,6 +290,13 @@ const (
 	// JobCancelled fires when a job is cancelled via Runner.Cancel before it
 	// completes. Payload: {"job_id": string, "kind": string, "error": string}.
 	JobCancelled EventType = "job.cancelled"
+	// FastModelCall fires once per Fast Model call (a job's structured or
+	// plain-text completion, retries included), from the Router and from
+	// Session Service children alike, whatever the outcome — the record of
+	// how well each provider serves Fast Model jobs. SessionID is set when
+	// the call ran on a session's behalf. Payload:
+	// contracts.FastModelCallPayload.
+	FastModelCall EventType = "fastmodel.call"
 
 	CapabilityCreated       EventType = "capability.created"
 	CapabilityUpdated       EventType = "capability.updated"
@@ -695,6 +702,7 @@ var EventTypes = []EventType{
 	RetroStarted, RetroProgress, RetroCompleted, RetroFailed,
 	RetroCancelled, RetroDPAAccepted, RetroDPARejected, RetroDPAEdited, RetroFollowUpCreated,
 	JobQueued, JobStarted, JobCompleted, JobFailed, JobCancelled,
+	FastModelCall,
 	CapabilityCreated, CapabilityUpdated, CapabilityDeleted, CapabilityHealthChanged,
 	AgentCreated, AgentUpdated, AgentDeleted, AgentSelected, AgentOutcomeRecorded, AgentDraftGenerated,
 	WorkspaceCreated, WorkspaceUpdated, WorkspaceDeleted,

@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/drewkidwell/mads/pkg/childsock"
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/credstore"
 	"github.com/drewkidwell/mads/pkg/dataclient"
@@ -411,6 +413,136 @@ func TestMessagesWakeLockedKeyringFailsFastWithReason(t *testing.T) {
 	}
 	if body := decodeJSON[map[string]any](t, resp); body["code"] != "keyring_locked" {
 		t.Errorf("resume: body = %+v, want code keyring_locked", body)
+	}
+}
+
+// TestMessagesWakeSignInRequired: a child that exits
+// childsock.ExitSignInRequired (its harness refused the signed-out login at
+// Start) fails the waking send as sign_in_required, not spawn_failed.
+func TestMessagesWakeSignInRequired(t *testing.T) {
+	base := datatest.Start(t)
+	data := dataclient.New(base, "router")
+	argv := []string{"/bin/sh", "-c", "exit " + strconv.Itoa(childsock.ExitSignInRequired)}
+	sup := supervisor.New(data, argv, []string{testChildBin}, nil)
+	t.Cleanup(func() { sup.Shutdown(context.Background()) })
+	srv := httptest.NewServer(api.New(testOptions(t, data, sup)))
+	t.Cleanup(srv.Close)
+	id := createSessionDirect(t, base, contracts.Session{Name: "wake-signed-out", Provider: "fake"})
+
+	resp := postJSON(t, srv.URL+"/sessions/"+id+"/messages", map[string]string{"text": "hi"})
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", resp.StatusCode)
+	}
+	body := decodeJSON[map[string]any](t, resp)
+	if body["code"] != "sign_in_required" || body["retryable"] != true {
+		t.Fatalf("body = %+v, want code sign_in_required, retryable", body)
+	}
+}
+
+// TestCreateSessionSignInRequiredKeepsSession: a create whose first start
+// the harness refuses signed out keeps the session, asleep, as another
+// provider's would start signed out — its opening send then wakes it and
+// fails for auth (docs/AUTH-SIGNIN-DESIGN.md "Refused at start").
+func TestCreateSessionSignInRequiredKeepsSession(t *testing.T) {
+	base := datatest.Start(t)
+	data := dataclient.New(base, "router")
+	argv := []string{"/bin/sh", "-c", "exit " + strconv.Itoa(childsock.ExitSignInRequired)}
+	sup := supervisor.New(data, argv, []string{testChildBin}, nil)
+	t.Cleanup(func() { sup.Shutdown(context.Background()) })
+	srv := httptest.NewServer(api.New(testOptions(t, data, sup)))
+	t.Cleanup(srv.Close)
+
+	before := countSessions(t, srv.URL)
+	resp := postJSON(t, srv.URL+"/sessions", map[string]any{"name": "signed-out", "provider": "fake"})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201", resp.StatusCode)
+	}
+	created := decodeJSON[struct {
+		Session contracts.Session `json:"session"`
+		Addr    string            `json:"addr"`
+	}](t, resp)
+	if created.Session.ID == "" || created.Addr != "" {
+		t.Fatalf("created = %+v, want a session and no addr", created)
+	}
+	if created.Session.Activity != contracts.SessionInactive {
+		t.Errorf("response activity = %q, want inactive", created.Session.Activity)
+	}
+	if after := countSessions(t, srv.URL); after != before+1 {
+		t.Fatalf("session count %d, want %d: the record must be kept", after, before+1)
+	}
+	stored, err := data.Session(context.Background(), created.Session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Activity != contracts.SessionInactive {
+		t.Errorf("stored activity = %q, want inactive", stored.Activity)
+	}
+
+	// The opening send takes the wake path and fails for auth there.
+	resp = postJSON(t, srv.URL+"/sessions/"+created.Session.ID+"/messages", map[string]string{"text": "hi"})
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("send status = %d, want 502", resp.StatusCode)
+	}
+	if body := decodeJSON[map[string]any](t, resp); body["code"] != "sign_in_required" {
+		t.Fatalf("send body = %+v, want code sign_in_required", body)
+	}
+}
+
+// TestRetroFollowUpSessionSignInRequiredKeepsSession: a retro follow-up
+// session whose first start is refused for sign-in is kept asleep, as a
+// plain create is, with its tasks linked.
+func TestRetroFollowUpSessionSignInRequiredKeepsSession(t *testing.T) {
+	base := datatest.Start(t)
+	data := dataclient.New(base, "router")
+	argv := []string{"/bin/sh", "-c", "exit " + strconv.Itoa(childsock.ExitSignInRequired)}
+	sup := supervisor.New(data, argv, []string{testChildBin}, nil)
+	t.Cleanup(func() { sup.Shutdown(context.Background()) })
+	srv := httptest.NewServer(api.New(testOptions(t, data, sup)))
+	t.Cleanup(srv.Close)
+	setDefaultProvider(t, srv.URL, "fake")
+
+	retro := contracts.Retro{ID: "rto_signedout", DPAs: []contracts.DPA{{
+		ID: "dpa_1", Problem: "p", Evidence: "e", RootCause: "r",
+		RemediationLayer: contracts.RemediationToolConfig, SuggestedAction: "a", Status: contracts.DPAAccepted,
+	}}}
+	if err := data.CreateRetro(context.Background(), &retro); err != nil {
+		t.Fatal(err)
+	}
+	before := countSessions(t, srv.URL)
+	resp := postJSON(t, srv.URL+"/retros/"+retro.ID+"/follow-up-session", nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201", resp.StatusCode)
+	}
+	created := decodeJSON[struct {
+		Session contracts.Session `json:"session"`
+		Addr    string            `json:"addr"`
+		Tasks   []contracts.Task  `json:"tasks"`
+	}](t, resp)
+	if created.Session.ID == "" || created.Addr != "" {
+		t.Fatalf("created = %+v, want a session and no addr", created)
+	}
+	if created.Session.Activity != contracts.SessionInactive {
+		t.Errorf("activity = %q, want inactive", created.Session.Activity)
+	}
+	if len(created.Tasks) != 1 || created.Tasks[0].SessionID != created.Session.ID {
+		t.Errorf("tasks = %+v, want one linked to the kept session", created.Tasks)
+	}
+	if after := countSessions(t, srv.URL); after != before+1 {
+		t.Fatalf("session count %d, want %d: the record must be kept", after, before+1)
+	}
+}
+
+// TestCreateSessionSpawnFailureRollsBack: any other failed first start
+// still rolls the create back.
+func TestCreateSessionSpawnFailureRollsBack(t *testing.T) {
+	srv, _ := newTestServerWithBrokenSessionSpawn(t)
+	before := countSessions(t, srv.URL)
+	resp := postJSON(t, srv.URL+"/sessions", map[string]any{"name": "doomed", "provider": "fake"})
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", resp.StatusCode)
+	}
+	if after := countSessions(t, srv.URL); after != before {
+		t.Errorf("session count %d, want %d: a failed spawn must roll back", after, before)
 	}
 }
 

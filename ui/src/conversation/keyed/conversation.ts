@@ -18,8 +18,13 @@ export interface KeyedRow extends TranscriptMessage {
   open?: boolean;
   /** The agent will never store it (the `unsaved` frame): kept as streamed. */
   unsaved?: boolean;
-  /** A send that failed: its user_message key came back `unsaved`. */
+  /**
+   * A send that failed: its user_message key came back `unsaved`, or the
+   * send was refused before any turn (a `failedSend` row).
+   */
   failed?: boolean;
+  /** Why `failed`, when the refusal said: "auth" for a signed-out login. */
+  failedKind?: TranscriptMessage["error_kind"];
   /** A subagent's item: the spawning tool call's id. Not in the main list. */
   parent?: string;
   /**
@@ -117,6 +122,13 @@ export type ConvAction =
   | { type: "turn"; turn: Partial<TurnState> }
   /** This tab started a send (on) / it failed or was queued (off). */
   | { type: "sending"; on: boolean }
+  /**
+   * A send this tab made that was refused before it became a turn, so no
+   * user_message ever comes for it (a sleeping session whose harness
+   * refused to start because its login is signed out): shown as a failed
+   * send, as if its key had come back `unsaved`. Live only, like that one.
+   */
+  | { type: "failedSend"; key: string; text: string; timestamp: string; errorKind?: TranscriptMessage["error_kind"] }
   /** Another session: start over. */
   | { type: "reset" };
 
@@ -239,6 +251,17 @@ export function conversationReducer(s: ConvState, a: ConvAction): ConvState {
       return { ...s, queued: a.queued };
     case "sending":
       return { ...s, sending: a.on, sentKey: undefined };
+    case "failedSend":
+      if (rowOf(s, a.key)) return s;
+      return upsertLive(s, a.key, () => ({
+        key: a.key,
+        role: "user",
+        text: a.text,
+        timestamp: a.timestamp,
+        live: true,
+        failed: true,
+        failedKind: a.errorKind,
+      }));
     case "turn": {
       const next = a.turn.active && !s.turn.active ? startTurn(s) : s;
       return { ...next, turn: { ...next.turn, ...a.turn } };

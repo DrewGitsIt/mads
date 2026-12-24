@@ -180,7 +180,7 @@ export function TrustSegment({
   matrix?: Record<ProviderBehavior, ProviderSupport>;
   onSelect?: (trust: SessionTrust) => void;
 }) {
-  const levels = trustLevels(matrix, provider ? providerLabel(provider) : undefined);
+  const levels = trustLevels(matrix, provider ? providerLabel(provider) : undefined, provider);
   const current = trust ?? "limited";
   const fallback = effectiveTrust && effectiveTrust !== current ? effectiveTrust : undefined;
   const asked = trustLabel(current);
@@ -247,7 +247,7 @@ export function TrustSegment({
               aria-selected={l.value === current}
               aria-disabled={l.unavailable || undefined}
               disabled={l.unavailable}
-              title={l.warning ? `${l.summary}\n⚠ ${l.warning}` : l.summary}
+              title={[l.summary, l.note, l.warning && `⚠ ${l.warning}`].filter(Boolean).join("\n")}
               className={cx(styles.item, l.value === current && styles.itemSelected)}
               onClick={() => onSelect(l.value)}
             >

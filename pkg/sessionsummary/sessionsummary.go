@@ -80,7 +80,7 @@ func (g *Generator) Generate(ctx context.Context, sessionID string) (string, err
 	}
 
 	var d draft
-	if _, err := g.FastModel.Do(ctx, fastmodel.Job{System: generationSystem, Prompt: buildPrompt(tasks)}, &d); err != nil {
+	if _, err := g.FastModel.Do(ctx, fastmodel.Job{System: generationSystem, Prompt: buildPrompt(tasks), Kind: "summary"}, &d); err != nil {
 		if fastmodel.IsSkippable(err) {
 			return "", nil
 		}

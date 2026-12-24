@@ -2,10 +2,13 @@ package runner
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/dataclient"
+	"github.com/drewkidwell/mads/providers/fake"
 	"github.com/drewkidwell/mads/providers/provider"
 	"github.com/drewkidwell/mads/services/data/datatest"
 )
@@ -79,5 +82,50 @@ func TestRunnerAuthFailureFallsBackToDefaultAccount(t *testing.T) {
 	r.observeConversation(provider.Event{Kind: provider.EventError, ErrorKind: provider.ErrorKindAuth, Text: "Login expired · Please run /login"})
 	if row, ok := authRows(t, data)["claude-code:/default"]; !ok || !row.SignedOut {
 		t.Errorf("rows = %+v, want the default login signed out", authRows(t, data))
+	}
+}
+
+// signsOutAfterFirstStart starts once, then refuses every later Start as a
+// signed-out harness does: the login expired between two spawns of one
+// session.
+type signsOutAfterFirstStart struct {
+	*fake.Fake
+	starts atomic.Int32
+}
+
+func (p *signsOutAfterFirstStart) Start(ctx context.Context, opts provider.StartOptions) (provider.Session, error) {
+	if p.starts.Add(1) > 1 {
+		return nil, &provider.SignInRequiredError{Err: errors.New("session/new: Authentication required")}
+	}
+	return p.Fake.Start(ctx, opts)
+}
+
+func (p *signsOutAfterFirstStart) DefaultAccount() string { return "fake:/default" }
+
+// A transport switch whose new start is refused for sign-in signs out the
+// login the harness last named, as an auth-refused turn would.
+func TestRunnerSwitchRefusedForSignInSignsOut(t *testing.T) {
+	ctx := context.Background()
+	base := datatest.Start(t)
+	sess := newSession(t, base)
+	data := dataclient.New(base, sess.ID)
+	reg := provider.NewRegistry()
+	if err := reg.Register(&signsOutAfterFirstStart{Fake: fake.New()}); err != nil {
+		t.Fatal(err)
+	}
+	r := New(sess.ID, data, reg)
+	if err := r.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(ctx) })
+	const work = "fake:/work"
+	r.observeConversation(provider.Event{Kind: provider.EventAccount, Account: &provider.AccountStatus{Account: work}})
+
+	if _, err := r.SwitchTransport(ctx, provider.ModePTY); !errors.Is(err, provider.ErrSignInRequired) {
+		t.Fatalf("switch err = %v, want ErrSignInRequired", err)
+	}
+	rows := authRows(t, data)
+	if row, ok := rows[work]; !ok || !row.SignedOut || row.Provider != "fake" || row.FailedSession != sess.ID || len(rows) != 1 {
+		t.Errorf("auth rows = %+v; want only %s signed out by this session", rows, work)
 	}
 }

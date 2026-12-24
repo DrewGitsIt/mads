@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ModelPill } from "./ModelPill";
+import { fixtureAntigravityModels } from "../../../router/fixtures";
 
 describe("ModelPill", () => {
   it("groups models by provider and reports the selection", async () => {
@@ -30,6 +31,29 @@ describe("ModelPill", () => {
       "claude-code",
       expect.objectContaining({ id: "claude-opus-4.6" }),
     );
+    vi.unstubAllGlobals();
+  });
+
+  it("reads Antigravity's models as family + effort, straight from the discovered names", async () => {
+    // agy's selector ids are <family>-<effort> with the effort in the name;
+    // nothing about the list is known ahead (it varies by plan).
+    const fetchMock = vi.fn().mockImplementation((input: URL) => {
+      const url = input.toString();
+      if (url.endsWith("/providers")) {
+        return Promise.resolve(new Response(JSON.stringify([{ name: "antigravity", matrix: {} }]), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({ models: fixtureAntigravityModels }), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onChange = vi.fn();
+
+    render(<ModelPill provider="antigravity" model="gemini-4-hydrogen-low" onChange={onChange} />);
+    await waitFor(() => expect(screen.getByText(/Gemini Hydrogen \(Low\) · antigravity/)).toBeTruthy());
+    fireEvent.click(screen.getByText(/Gemini Hydrogen \(Low\) · antigravity/));
+
+    await waitFor(() => expect(screen.getByText("Antigravity (Gemini)")).toBeTruthy());
+    fireEvent.click(screen.getByText("Gemini Helium (XHigh)"));
+    expect(onChange).toHaveBeenCalledWith("antigravity", expect.objectContaining({ id: "gemini-helium-xhigh" }));
     vi.unstubAllGlobals();
   });
 

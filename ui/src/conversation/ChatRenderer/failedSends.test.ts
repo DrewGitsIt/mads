@@ -113,6 +113,16 @@ describe("collapseFailedSends", () => {
     });
   });
 
+  it("a send refused before any turn carries its failed kind", () => {
+    const refused: KeyedRow = { ...user("hi"), failed: true, failedKind: "auth" };
+    const { delivery } = collapseFailedSends([refused], "wake session: the agent's login is signed out");
+    expect(delivery.get(refused.key)).toEqual({
+      error: "wake session: the agent's login is signed out",
+      errorKind: "auth",
+      attempts: [],
+    });
+  });
+
   it("leaves an unclassified failure without a kind", () => {
     const hi = user("hi");
     const { delivery } = collapseFailedSends([hi, fail("ECONNREFUSED")]);
@@ -144,6 +154,10 @@ describe("latestAuthFailure", () => {
 
   it("is nothing for a send the stream reported unsaved", () => {
     expect(latestAuthFailure([{ ...user("port it"), failed: true }], "502 Bad Gateway")).toBeUndefined();
+  });
+
+  it("is the text of a latest send refused at start for auth", () => {
+    expect(latestAuthFailure([user("earlier"), reply("ok"), { ...user("port it"), failed: true, failedKind: "auth" }], "signed out")).toBe("port it");
   });
 
   it("is nothing when the latest send was answered", () => {

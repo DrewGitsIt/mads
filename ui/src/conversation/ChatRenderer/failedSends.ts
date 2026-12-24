@@ -36,7 +36,9 @@ type Segment = { own: true; user: KeyedRow; replies: KeyedRow[] } | { own: false
  * - the stream said so: its user_message came back `unsaved` (`failed`),
  *   the send never reached the agent. `reason` (the send's HTTP error or the
  *   stream's error frame) explains the latest such send; any other reads
- *   UNDELIVERED.
+ *   UNDELIVERED. A send refused before it became a turn is such a row too
+ *   (a `failedSend`), with its `failedKind` ("auth" for a harness that
+ *   refused to start signed out) as the failure's kind.
  * - the transcript says so: its only replies are the harness's error
  *   entries (agent, `is_error`: an expired login, an unreachable API, no
  *   credits). The error entries are dropped and the message carries the
@@ -76,8 +78,12 @@ export function collapseFailedSends(
       out.push(...seg.rows);
       return;
     }
-    const failure = seg.user.failed
-      ? { error: (seg.user === lastFailed ? reason : undefined) || UNDELIVERED, timestamp: seg.user.timestamp }
+    const failure: FailedAttempt | undefined = seg.user.failed
+      ? {
+          error: (seg.user === lastFailed ? reason : undefined) || UNDELIVERED,
+          timestamp: seg.user.timestamp,
+          ...(seg.user.failedKind ? { errorKind: seg.user.failedKind } : {}),
+        }
       : failureOf(seg.replies);
     // A transcript failure's replies are the harness's errors, carried on
     // the message instead; whatever follows a send the stream failed isn't

@@ -353,6 +353,7 @@ func (r *DigestReactor) compress(ctx context.Context, deps Deps, subject string,
 	req := turndigest.Request{
 		Turns:    make([]turndigest.Turn, len(turns)),
 		Audience: turndigest.MonitorPush,
+		Kind:     "digest",
 		// BudgetTokens deliberately 0: monitors always get a compressed
 		// digest (short turns aside, which go verbatim with no model
 		// call), and an unconfigured backend degrades to empty, which
@@ -362,7 +363,7 @@ func (r *DigestReactor) compress(ctx context.Context, deps Deps, subject string,
 	for i, t := range turns {
 		req.Turns[i] = turndigest.Turn{Entries: turndigest.Parse(t.delta)}
 	}
-	s.res, s.err = turndigest.New(deps.FastModel).Digest(ctx, req)
+	s.res, s.err = turndigest.New(deps.FastModel).Digest(fastmodel.WithScope(ctx, fastmodel.Scope{SessionID: subject}), req)
 	s.at = time.Now()
 	if s.err != nil {
 		r.mu.Lock()

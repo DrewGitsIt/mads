@@ -194,6 +194,56 @@ type Config struct {
 	// with its tool calls before the tool runs (3–15 ms after the tool_call
 	// frame) and its last row before the prompt response. Zero: none.
 	Settle SettlePoints
+	// Fork maps StartOptions.Fork with Resume onto ACP session/fork: the
+	// stored session is forked without being loaded first, the new
+	// session's id becomes the ref (synchronously, from the fork result),
+	// and every later prompt goes to it; the original is never written.
+	// Gated at run time on the agent advertising sessionCapabilities.fork.
+	// agy: the fork inherits the history and diverges from it — the fork
+	// recalled ALPHA and BETA, the original still only ALPHA (agycli
+	// captures mac-fork.jsonl) — and a fresh process forks a stored session
+	// with no load and no replay (probe 2026-12-23, agycli README). False
+	// (every other binding — ACP's fork is unstable, and hermes's advertised
+	// one is undriven): Fork with Resume fails with provider.ErrUnsupported
+	// rather than resuming the original in place.
+	Fork bool
+	// UsageCacheTokens maps the prompt result usage's cachedReadTokens /
+	// cachedWriteTokens onto Usage.CacheReadInputTokens /
+	// CacheCreationInputTokens. Whether an agent's inputTokens already
+	// includes the cached part is per agent, so the mapping is opt-in: agy
+	// bills them apart — inputTokens 2302 + outputTokens 19 +
+	// cachedReadTokens 9200 = totalTokens 11521 (agycli captures
+	// mac-fork.jsonl line 22) — while hermes's counters are cumulative and
+	// its binding differences only input and output (hermes-acp-full.jsonl
+	// carries cachedReadTokens 0 and says nothing about the split). False
+	// leaves both cache fields zero, the engine's behavior before the knob.
+	UsageCacheTokens bool
+	// Tools builds one session's ToolHooks from its StartOptions (Cwd
+	// absolute by then): a binding's display identity for calls the wire
+	// names its own way, and a permission gate run before the trust rules.
+	// agy needs both: its client MCP calls arrive wrapped as call_mcp_tool
+	// {ServerName, ToolName, Arguments} kind execute, or with eager schemas
+	// as mcp_<server>_<tool> kind other (agycli captures mac-mcp-stdio.jsonl
+	// line 15, mac-mcp-links-lazy.jsonl, mac-mcp-links-eager.jsonl), and a
+	// persona's tool intents and path scope ride the asks its default mode
+	// makes before every edit and command (mac-trust-default-allow.jsonl:
+	// each request carries the call's kind and, for edits, locations). Nil
+	// (every other binding): the engine's own identity and trust rules.
+	Tools func(opts provider.StartOptions) ToolHooks
+	// MCPMeta builds `_meta` for the request opening a session from its MCP
+	// servers, merged with the SystemPromptSessionMeta object; nil result
+	// sends none. agy loads client MCP tools lazily behind call_mcp_tool
+	// unless the client names the server in
+	// _meta.antigravity.eagerMcpServers (`agy changelog` 1.5.26; with it the
+	// tools are in the prompt from turn one — mac-mcp-links-eager.jsonl: no
+	// schema read before the call). Nil: no MCP _meta.
+	MCPMeta func(servers []provider.MCPServerRef) any
+	// Complete is the engine's complete mode (Engine.Complete): the
+	// binding's most-asking mode, its completion-only spawn args and env,
+	// the tool classes it runs unasked, the refusal cancel knob, the
+	// timeout, and how a completion's session is cleaned up. Only
+	// Complete reads it.
+	Complete CompleteConfig
 }
 
 // KeyMode selects a KeyStrategy variant.
@@ -271,6 +321,22 @@ const (
 	// _goose/unstable/session/system-prompt/set). method_not_found
 	// (-32601) falls back to FirstSendPrefix for the session.
 	SystemPromptExtensionMethod SystemPromptMode = "extension"
+	// SystemPromptSessionMeta delivers the prompt as the `_meta` object
+	// (built by SystemPromptStrategy.Meta) of the request that opens the
+	// session — session/new, session/load, or session/fork — so it is in
+	// place before the first prompt and never shows as a user turn. agy
+	// honors _meta.antigravity.systemPrompt.append on session/new (the
+	// generic _meta.systemPrompt.append is ignored — agycli captures
+	// mac-persona.jsonl), keeps the prompt with the conversation across a
+	// fresh-process session/load that carries none, and REPLACES it with a
+	// load's own (mac-persona-load-{1-new,2-bare,3-replace}.jsonl); a
+	// session/fork's _meta is honored the same way (probe 2026-12-23,
+	// agycli README). So the prompt rides every opening request: a changed
+	// prompt takes effect on resume, an unchanged one is a no-op. An empty
+	// StartOptions.SystemPrompt sends no _meta at all. There is no
+	// fallback — an agent that ignores the _meta drops the prompt, so only
+	// a binding whose agent is capture-proven to honor it may pick this.
+	SystemPromptSessionMeta SystemPromptMode = "session_meta"
 )
 
 // SystemPromptStrategy configures system-prompt delivery; see the modes.
@@ -283,6 +349,11 @@ type SystemPromptStrategy struct {
 	// problem, not the engine's.
 	Method string
 	Params func(sessionID, text string) any
+	// Meta applies to SystemPromptSessionMeta only: it builds the `_meta`
+	// object for the opening request from the prompt text (agy's
+	// {"antigravity":{"systemPrompt":{"append":text}}}). A closure for the
+	// same reason as Params.
+	Meta func(text string) any
 }
 
 // ToolIdentityMode selects a ToolIdentity variant.
@@ -330,6 +401,12 @@ type ToolClassRule struct {
 // provider.Provider — bindings wrap it and own Name/Matrix/registration.
 type Engine struct {
 	cfg Config
+	// onInit and onNew, set only on the engines of Complete and
+	// DiscoverModels, see the session the moment initialize and
+	// session/new answer, before any later step can fail — the hooks that
+	// let a throwaway session be cleaned up whatever happens next.
+	onInit func(*streamSession)
+	onNew  func(*streamSession)
 }
 
 func New(cfg Config) *Engine {

@@ -32,7 +32,7 @@ const refineSystem = `You reword a mads agent's persona prompt per a free-text i
 // Describe drafts a short human-readable description from an existing
 // agent's prompt, for the Library editor's "describe this agent" action.
 func (g *Generator) Describe(ctx context.Context, prompt string) (string, error) {
-	text, _, err := g.FastModel.DoText(ctx, fastmodel.Job{System: describeSystem, Prompt: prompt})
+	text, _, err := g.FastModel.DoText(ctx, fastmodel.Job{System: describeSystem, Prompt: prompt, Kind: "agentgen"})
 	if err != nil {
 		return "", fmt.Errorf("agentgen: describe: %w", err)
 	}
@@ -67,7 +67,7 @@ func (g *Generator) SuggestCapabilities(ctx context.Context, prompt string) (Sug
 		MCPServers []string               `json:"mcp_servers"`
 		Skills     []string               `json:"skills"`
 	}
-	job := fastmodel.Job{System: suggestCapabilitiesSystem, Prompt: prompt + registrySection(caps)}
+	job := fastmodel.Job{System: suggestCapabilitiesSystem, Prompt: prompt + registrySection(caps), Kind: "agentgen"}
 	if _, err := g.FastModel.Do(ctx, job, &out); err != nil {
 		return Suggestion{}, fmt.Errorf("agentgen: suggest capabilities: %w", err)
 	}
@@ -95,7 +95,7 @@ func (g *Generator) SuggestCapabilities(ctx context.Context, prompt string) (Sug
 // concise", "add a constraint about never touching prod").
 func (g *Generator) Refine(ctx context.Context, prompt, instruction string) (string, error) {
 	refinePrompt := fmt.Sprintf("Prompt:\n%s\n\nInstruction: %s", prompt, instruction)
-	text, _, err := g.FastModel.DoText(ctx, fastmodel.Job{System: refineSystem, Prompt: refinePrompt})
+	text, _, err := g.FastModel.DoText(ctx, fastmodel.Job{System: refineSystem, Prompt: refinePrompt, Kind: "agentgen"})
 	if err != nil {
 		return "", fmt.Errorf("agentgen: refine: %w", err)
 	}

@@ -29,7 +29,7 @@ func TestRound2EveryProviderTransportAndResumeKeepsTokensOutOfArgv(t *testing.T)
 	bin := t.TempDir()
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp) // so wrapper / config files land where we can audit them
-	names := []string{"claude", "kiro-cli", "goose", "hermes-acp", "codex"}
+	names := []string{"claude", "kiro-cli", "goose", "hermes-acp", "codex", "agy"}
 	for _, n := range names {
 		// Record argv, then the mode of every argv element that is a file,
 		// then linger briefly so the session is "live" while we look.
@@ -51,13 +51,13 @@ func TestRound2EveryProviderTransportAndResumeKeepsTokensOutOfArgv(t *testing.T)
 		Command: filepath.Join(bin, "mads") + " internal orchestrate-mcp",
 		Env:     []string{"MADS_ROUTER_URL=http://127.0.0.1:1", "MADS_SESSION_ID=ses_x", localauth.EnvRouterToken + "=" + scoped},
 	}
-	binOf := map[string]string{"claude-code": "claude", "kiro-cli": "kiro-cli", "goose": "goose", "hermes": "hermes-acp", "codex": "codex"}
+	binOf := map[string]string{"claude-code": "claude", "kiro-cli": "kiro-cli", "goose": "goose", "hermes": "hermes-acp", "codex": "codex", "antigravity": "agy"}
 	read := func(n string) string {
 		b, _ := os.ReadFile(filepath.Join(dump, n+".argv")) //nolint:gosec // test-written
 		return string(b)
 	}
 	reached := 0
-	for _, name := range []string{"claude-code", "kiro-cli", "goose", "hermes", "codex"} {
+	for _, name := range []string{"claude-code", "kiro-cli", "goose", "hermes", "codex", "antigravity"} {
 		p, err := reg.Get(name)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)

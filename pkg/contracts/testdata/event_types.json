@@ -59,6 +59,7 @@
   "job.completed",
   "job.failed",
   "job.cancelled",
+  "fastmodel.call",
   "capability.created",
   "capability.updated",
   "capability.deleted",

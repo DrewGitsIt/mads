@@ -540,11 +540,6 @@ func (r *Runner) Start(ctx context.Context) error {
 		// on the record until the fork's own ref is persisted.
 		Fork: sess.ForkOnResume && sess.ProviderRef != "",
 		Env:  capEnv,
-		// The level the provider can actually run: auto_review on a
-		// harness with no reviewer starts as limited. The record keeps
-		// what the user asked for; the Router reports the difference
-		// (Session.EffectiveTrust), so the fallback is visible, not silent.
-		Trust: provider.EffectiveTrust(provider.Trust(sess.Trust), p.Matrix()),
 	}
 	// Persona-level tool-intent policy (agent-concept redesign §2). The
 	// persona's Allowlist/Denylist fold through EffectiveToolIntents,
@@ -581,6 +576,15 @@ func (r *Runner) Start(ctx context.Context) error {
 			opts.PersonaAllowedPaths = agent.Permissions.AllowedPaths
 		}
 	}
+	// The level the provider can actually run: auto_review on a harness
+	// with no reviewer starts as limited, and so does auto_review on one
+	// whose persona restrictions ride asks its reviewer skips, when the
+	// provider judges this persona's restrictions don't hold there
+	// (provider.EffectiveTrustFor — after the persona fold above). The record keeps what the user asked for; the
+	// Router reports the difference through the same function
+	// (Session.EffectiveTrust), so the fallback is visible, not silent.
+	opts.Trust = provider.EffectiveTrustFor(provider.Trust(sess.Trust), p,
+		opts.PersonaAllowedPaths, opts.ToolIntents)
 	if orchestrateMCP != nil {
 		opts.MCPServers = []provider.MCPServerRef{*orchestrateMCP}
 	}
@@ -602,8 +606,10 @@ func (r *Runner) Start(ctx context.Context) error {
 	if err != nil {
 		// Evidence for learned compatibility (harnessinv, decision 6): this
 		// harness version failed to start. A cancelled start says nothing
-		// about the version.
-		if ctx.Err() == nil {
+		// about the version, and neither does one the harness refused
+		// because its login is signed out: that signs the login out instead,
+		// as an auth-refused turn would.
+		if !r.reportSignInRequired(p, sess.Provider, err) && ctx.Err() == nil {
 			recordHarnessStart(ctx, sess.Provider, false, err)
 		}
 		return fmt.Errorf("runner: start provider session: %w", err)
@@ -670,7 +676,15 @@ func (r *Runner) Start(ctx context.Context) error {
 		log.Printf("runner: append session.activity_changed: %v", err)
 	}
 
-	r.synthEngine = synth.New(sess.SynthesisMode, r.sessionID, r.data.As("synthesizer"), r.FastModel)
+	// The in-session engine runs only when this runner was given a Fast
+	// Model; a nil engine is a no-op. services/session/main.go gives it
+	// none: task synthesis is the Router's SynthesisReactor
+	// (services/router/internal/job/synthesis.go), which runs only with a
+	// Fast Model endpoint so provider mode doesn't spend tokens on every
+	// substantive turn (78cd4e59).
+	if r.FastModel != nil {
+		r.synthEngine = synth.New(sess.SynthesisMode, r.sessionID, r.data.As("synthesizer"), r.FastModel)
+	}
 
 	// Decided before the session is installed so the pass is in flight
 	// from the moment anything can reach the session (beginCompactLocked).
@@ -1750,7 +1764,7 @@ func mcpServersEqual(a, b []provider.MCPServerRef) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].Name != b[i].Name || a[i].Command != b[i].Command || a[i].AlwaysLoad != b[i].AlwaysLoad ||
+		if a[i].Name != b[i].Name || a[i].Command != b[i].Command || a[i].AlwaysLoad != b[i].AlwaysLoad || a[i].Builtin != b[i].Builtin ||
 			len(a[i].Env) != len(b[i].Env) {
 			return false
 		}
@@ -1819,6 +1833,7 @@ func (r *Runner) swapTransport(ctx context.Context, b swapBasis, requireResumabl
 		return "", ErrNoResumeRef
 	}
 	prov := r.prov
+	providerName := r.providerName
 	opts := r.baseOpts
 	// Nil sess before releasing the lock: Send/Interrupt/TerminalWrite see
 	// "no transport" (ErrNotReady) for the whole switch, and pumpPTY's
@@ -1847,6 +1862,8 @@ func (r *Runner) swapTransport(ctx context.Context, b swapBasis, requireResumabl
 
 	newSess, err := prov.Start(ctx, opts)
 	if err != nil {
+		// A login that signed out since the last start reads as one.
+		r.reportSignInRequired(prov, providerName, err)
 		// Leave r.sess == nil: the session has no live transport until the
 		// caller retries the switch or reopens the mode it just left. Never
 		// fall back silently — a wrong-mode transport is worse than none.

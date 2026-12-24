@@ -84,6 +84,6 @@ describe("PreflightStep's installed agents", () => {
     const codex = document.querySelector<HTMLElement>('[data-harness="codex"]')!;
     expect(codex.textContent).toContain("Codex (ChatGPT)");
     expect(codex.textContent).toContain("signed in");
-    expect(screen.getByTestId("harnesses-detected").textContent).toContain("Gemini CLI");
+    expect(screen.getByTestId("harnesses-detected").textContent).toContain("Qwen Code");
   });
 });

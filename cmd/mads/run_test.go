@@ -27,6 +27,19 @@ func TestResolveProviderHermes(t *testing.T) {
 	}
 }
 
+// TestResolveProviderAntigravity pins "antigravity" to the agycli adapter,
+// which takes no args of its own: the trust flags handed to other
+// providers never reach it (the spawn is exactly `agy acp`).
+func TestResolveProviderAntigravity(t *testing.T) {
+	prov, err := resolveProvider("antigravity", "--dangerously-skip-permissions", "--trust-all-tools", "", "", "", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prov.Name() != "antigravity" {
+		t.Fatalf("Name() = %q, want %q", prov.Name(), "antigravity")
+	}
+}
+
 func TestResolveProviderUnknown(t *testing.T) {
 	if _, err := resolveProvider("no-such-provider", "", "", "", "", "", t.TempDir()); err == nil {
 		t.Fatal("resolveProvider(no-such-provider) = nil error, want unknown-provider error")

@@ -55,7 +55,7 @@ func GenerateSessionTitle(sessionID, delta string) Func {
 		}
 
 		var d sessionTitleDraft
-		if _, err := deps.FastModel.Do(ctx, fastmodel.Job{System: sessionTitleSystem, Prompt: delta}, &d); err != nil {
+		if _, err := deps.FastModel.Do(ctx, fastmodel.Job{System: sessionTitleSystem, Prompt: delta, Kind: "title"}, &d); err != nil {
 			if fastmodel.IsSkippable(err) {
 				return nil
 			}

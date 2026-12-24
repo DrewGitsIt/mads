@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/testleakcheck"
 	"github.com/drewkidwell/mads/providers/fake"
 	"github.com/drewkidwell/mads/providers/fastmodel"
+	"github.com/drewkidwell/mads/providers/provider"
 	"github.com/drewkidwell/mads/services/data/datatest"
 	"github.com/drewkidwell/mads/services/router/internal/job"
 	"github.com/drewkidwell/mads/services/router/internal/supervisor"
@@ -211,6 +213,40 @@ func TestTerminateDoesNotEmitCrashEvent(t *testing.T) {
 	}
 	if len(events) != 0 {
 		t.Fatalf("session.crashed events after Terminate: %v, want none", events)
+	}
+}
+
+// TestSignInRequiredExitIsNotACrash: a session child that exits
+// childsock.ExitSignInRequired (its harness refused the signed-out login)
+// fails the spawn as provider.ErrSignInRequired and leaves the session
+// inactive without a session.crashed.
+func TestSignInRequiredExitIsNotACrash(t *testing.T) {
+	base := datatest.Start(t)
+	data := dataclient.New(base, "router")
+	argv := []string{"/bin/sh", "-c", "exit " + strconv.Itoa(childsock.ExitSignInRequired)}
+	sup := supervisor.New(data, argv, []string{testChildBin}, nil)
+	t.Cleanup(func() { sup.Shutdown(context.Background()) })
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	admin := dataclient.New(base, "test-setup")
+	sess := &contracts.Session{Name: "signed-out", Provider: "fake", Activity: contracts.SessionActive}
+	if err := admin.CreateSession(ctx, sess); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if _, err := sup.SpawnSession(ctx, sess.ID); !errors.Is(err, provider.ErrSignInRequired) {
+		t.Fatalf("SpawnSession: %v, want ErrSignInRequired", err)
+	}
+	eventually(t, 5*time.Second, func() bool {
+		got, err := admin.Session(ctx, sess.ID)
+		return err == nil && got.Activity == contracts.SessionInactive
+	})
+	events, err := admin.Events(ctx, 0, sess.ID, []string{"session.crashed"})
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	if len(events) != 0 {
+		t.Fatalf("session.crashed after a sign-in refusal: %v, want none", events)
 	}
 }
 

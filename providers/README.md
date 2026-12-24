@@ -79,6 +79,16 @@ agents — not services themselves.
   codex 0.154.0 (`codexcli/testdata/captures/`); CI runs the full
   conformance suite against a scripted stand-in, `MADS_CODEX_SMOKE=1` opts
   into the real-binary smoke.
+- `agycli/` — the Google Antigravity CLI adapter, registry name
+  `antigravity` (shown as "Antigravity (Gemini)"): `agy acp` on the acprpc
+  engine, spawned with no other args so nothing can move agy's login or
+  skip its permissions (Antigravity terms §6), trust mapped onto agy's
+  `default` and `auto` modes, `session/load` resume, `session/fork`
+  branching, `/compact <focus>`, and the persona as session `_meta`
+  (`SystemPromptSessionMeta`). agy's own login is never read; `/usage` is
+  never sent. Capture-pinned against agy 1.6.3
+  (`agycli/testdata/captures/`); CI runs the full conformance suite
+  against a scripted stand-in.
 
 ## Test it
 

@@ -171,8 +171,8 @@ channels:                     # realpath pattern → install channel (drives upd
   is built, these fields move into the descriptor unchanged.
   `knownProviderBinaries` (preflight) and `knownLocations` (binlocate)
   are folded into the catalog, giving one source of truth.
-- **Detect-only entries** (Gemini CLI, OpenCode, Cursor, Copilot, Amp,
-  Qwen, droid, Cline, Crush, aider, the ACP adapters) are what lets mads
+- **Detect-only entries** (OpenCode, Cursor, Copilot, Amp, Qwen, droid,
+  Cline, Crush, aider, the ACP adapters) are what lets mads
   show "every other harness on this device".
 - **The ACP registry cannot seed this catalog.** It has no binary names,
   paths, version commands or config homes. It is linked by `registry_id`
@@ -304,9 +304,12 @@ The inventory provides what those need:
    - New preflight row `shell_env`, which says where PATH came from; no row
      for hermetic runs. `MADS_SHELL_ENV=off` disables capture.
 3. ✅ `pkg/harnesscatalog`. As built:
-   - 17 YAML files in `pkg/harnesscatalog/harnesses/`: the 5 with adapters
-     plus 12 detect-only (Gemini, Qwen, OpenCode, Crush, Cline, Cursor,
-     Copilot, Amp, droid, aider, and the two official ACP adapters).
+   - 17 YAML files in `pkg/harnesscatalog/harnesses/`: the 6 with adapters
+     (agy added 2026-12-23) plus 11 detect-only (Qwen, OpenCode, Crush,
+     Cline, Cursor, Copilot, Amp, droid, aider, and the two official ACP
+     adapters). Gemini CLI's entry was dropped 2026-12-23: it stopped
+     serving consumer accounts on 2026-06-18
+     (`docs/ANTIGRAVITY-ADAPTER-DESIGN.md` decision 8).
    - Validated at load: unknown keys, schema version, path shape, binary
      names and duplicates are all refused. A test requires every variable
      an adapter's paths read to be in `agentenv.HarnessHomeVars`.

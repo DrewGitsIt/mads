@@ -25,6 +25,12 @@ export interface TrustLevel {
    * a session asking for it (fullAccessOnly) — pickers show it disabled.
    */
   unavailable?: boolean;
+  /**
+   * Set when the selected provider runs this level but with a reach the
+   * summary doesn't cover — a fact about that harness, not a lack of
+   * support, so it carries no ⚠ (levelNote).
+   */
+  note?: string;
 }
 
 /** Display names, in picker order (pkg/contracts SessionTrusts). */
@@ -93,6 +99,36 @@ const SUMMARIES: Record<SessionTrust, string> = {
 };
 
 /**
+ * Per-provider caveats on levels the provider does run, keyed by registry
+ * name. The matrix records whether a level is enforced, not how far it
+ * reaches; these say what a user choosing the level would otherwise be
+ * surprised by. Each takes the provider's display name.
+ *
+ * antigravity (docs/ANTIGRAVITY-ADAPTER-DESIGN.md §Trust): its Read-only
+ * rejects every project edit and command agy asks about, but agy's sandbox
+ * lets it write to system temp directories without asking (a /tmp write ran
+ * unasked on Linux). Its Auto-review is agy's own reviewer, which approves
+ * routine calls and escalates the rest — and once re-ran a command its
+ * sandbox had refused outside the sandbox, unasked.
+ */
+const LEVEL_NOTES: Record<string, Partial<Record<SessionTrust, (name: string) => string>>> = {
+  antigravity: {
+    auto_review: (name) =>
+      `${name} uses its own reviewer, which can approve routine commands — including re-running a sandbox-blocked command outside the sandbox — and asks you about the rest.`,
+    read_only: (name) =>
+      `${name} blocks project edits and commands, but may still write to system temp directories without asking.`,
+  },
+};
+
+/**
+ * The caveat `provider` (registry name) carries on `value`, worded with its
+ * display name `name`, or undefined.
+ */
+export function levelNote(provider: string | undefined, value: SessionTrust, name: string): string | undefined {
+  return provider ? LEVEL_NOTES[provider]?.[value]?.(name) : undefined;
+}
+
+/**
  * The warning line for a restricted level, or undefined when the provider
  * runs it natively. `name` is the provider's display name (providerLabel —
  * passed in, since providerBehaviors imports this module).
@@ -123,15 +159,20 @@ function levelWarning(
  * from the selected provider's capability matrix (§11 GET /providers)
  * instead of a hardcoded disclaimer. `providerName` is the provider's
  * display name, e.g. "Goose"; without one the warnings say "This provider".
+ * `provider` is its registry name, for the caveats a level carries there
+ * (levelNote).
  */
 export function trustLevels(
   matrix?: Record<ProviderBehavior, ProviderSupport>,
   providerName?: string,
+  provider?: string,
 ): TrustLevel[] {
   const name = providerName ?? "This provider";
   const fullOnly = fullAccessOnly(matrix);
   return (Object.keys(TRUST_LABELS) as SessionTrust[]).map((value) => {
     const level: TrustLevel = { value, label: TRUST_LABELS[value], summary: SUMMARIES[value] };
+    const note = levelNote(provider, value, name);
+    if (note) level.note = note;
     if (value === "full") return level;
     level.warning = levelWarning(value, matrix, name);
     level.fallback = trustFallback(value, matrix);

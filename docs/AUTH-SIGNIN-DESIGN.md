@@ -102,6 +102,34 @@ sign-in (copilot's may come from `gh` itself), so there Sign in stays hidden; th
 is still tracked. The command is withheld if launching `hermes` in that home would start
 its dependency install.
 
+### Refused at start
+
+A harness may refuse a signed-out login before any turn (antigravity answers
+`session/new` with `-32000`), so no auth `EventError` and no error row ever come. The
+adapter returns `provider.ErrSignInRequired` from Start, and the send that woke the
+session becomes the failed message instead:
+
+- The runner signs the login out (below) and the session child exits with
+  `childsock.ExitSignInRequired` (3), not 1. Nothing is listening yet to answer otherwise.
+- The Router reads that status as `provider.ErrSignInRequired` again (`child.Spawn`):
+  the waking send answers 502 `{code: "sign_in_required", retryable: true}` instead of
+  `spawn_failed`, and the exit is no `session.crashed` (no "Crashed", no notification).
+  Over the mesh the host's answer is relayed unchanged.
+- The UI puts that send in the stream as a failed message classified auth (a
+  `failedSend` row: `failed`, `failedKind: "auth"`), so `SendDelivery` shows "Signed out
+  of {provider}" with Sign in and Retry, a Retry refused again folds into the next one,
+  and `latestAuthFailure` resends it after signing in. Live only, like a send the stream
+  reported unsaved. A send with attachments keeps today's toast and composer text: Retry
+  resends text alone.
+- Creating a session whose first start is refused keeps it, as another provider's would
+  start signed out and fail its first turn. `POST /sessions` answers 201 with the record
+  asleep (`activity: inactive`, empty `addr`) instead of rolling it back; any other failed
+  spawn still rolls back. The child's exit already put the record to sleep, which also ends
+  the provisioning strip. The launchpad (or `/new`) then sends the opening message as usual,
+  its wake is refused the same way, and it becomes the failed message above, with Sign in
+  and the resend after it. `POST /retros/{id}/follow-up-session` keeps its session the
+  same way, with the follow-up tasks linked to it.
+
 ### Session runner
 
 - On an auth `EventError`: `PUT /accounts/auth/failed {account, provider, session_id, at}`.

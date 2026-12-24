@@ -25,6 +25,11 @@ type openAIBackend struct {
 	client    *http.Client
 }
 
+func (b *openAIBackend) completeTarget(ctx context.Context, system, prompt, model string) (string, provider.Usage, target, error) {
+	text, usage, err := b.Complete(ctx, system, prompt, model)
+	return text, usage, target{provider: EndpointProvider, model: model}, err
+}
+
 func (b *openAIBackend) Complete(ctx context.Context, system, prompt, model string) (string, provider.Usage, error) {
 	var msgs []map[string]string
 	if system != "" {

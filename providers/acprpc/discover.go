@@ -2,7 +2,9 @@ package acprpc
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"os"
 
 	"github.com/drewkidwell/mads/providers/provider"
@@ -33,8 +35,20 @@ func (e *Engine) DiscoverModels(ctx context.Context) ([]provider.Model, error) {
 	// children as ppid-1 orphans every retry).
 	probe := *e
 	probe.cfg.OwnProcessTree = true
+	// A session/new that fails or times out after the agent persisted the
+	// session leaves it with no id to delete (goose wrote the row ~20 ms
+	// in, then hung on an unreachable ollama past the router's 20 s
+	// discovery deadline). The scratch dir is this probe's alone, so the
+	// sessions the agent lists in it are exactly what it left.
+	initialized := false
+	probe.onInit = func(*streamSession) { initialized = true }
 	sess, err := probe.Start(ctx, provider.StartOptions{Mode: provider.ModeACP, Cwd: tmp, Trust: provider.TrustFull})
 	if err != nil {
+		if initialized && !probe.cfg.Complete.Cleanup.UnpromptedLeavesNothing {
+			if cerr := probe.cleanupByCwd(tmp); cerr != nil && !errors.Is(cerr, errCleanupUnavailable) {
+				log.Printf("acprpc: %s: model discovery's session in %s not cleaned up: %v", e.cfg.Bin, tmp, cerr)
+			}
+		}
 		return nil, fmt.Errorf("%s acp model discovery: %w: %w", e.cfg.Bin, err, provider.ErrDiscoveryUnavailable)
 	}
 	ss, ok := sess.(*streamSession)
@@ -44,10 +58,23 @@ func (e *Engine) DiscoverModels(ctx context.Context) ([]provider.Model, error) {
 	}
 	// Delete before close: the probe's session is an artifact of asking a
 	// question, not something the user started, and session/close alone
-	// leaves it persisted.
+	// leaves it persisted. A binding whose agent deletes only through a
+	// CLI after it exits (Complete.Cleanup.Command: agy, hermes) gets that
+	// after the close instead, as does a delete that failed in-process.
 	defer func() {
-		ss.discard(ctx)
+		ref := ss.Ref()
+		var derr error
+		if probe.cfg.Complete.Cleanup.Command == nil {
+			derr = ss.discard()
+		}
 		_ = ss.Close()
+		cleanup := probe.cfg.Complete.Cleanup
+		if (cleanup.Command != nil && !cleanup.UnpromptedLeavesNothing) || (derr != nil && !errors.Is(derr, errCleanupUnavailable)) {
+			derr = probe.cleanup(ref)
+		}
+		if derr != nil && !errors.Is(derr, errCleanupUnavailable) {
+			log.Printf("acprpc: %s: model discovery's session %s not cleaned up: %v", e.cfg.Bin, ref, derr)
+		}
 	}()
 	ss.mu.Lock()
 	options := ss.configOptions

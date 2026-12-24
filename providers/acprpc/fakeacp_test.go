@@ -65,7 +65,10 @@ type faProfile struct {
 	loadSession bool
 	closeCap    bool // advertise sessionCapabilities.close
 	deleteCap   bool // advertise sessionCapabilities.delete
-	httpMCP     bool // advertise mcpCapabilities.http
+	// deleteHidden → serve session/delete without advertising it (goose
+	// 1.45.0, crates/goose/src/acp/server.rs:1459-1465 at v1.45.0).
+	deleteHidden bool
+	httpMCP      bool // advertise mcpCapabilities.http
 	// metaNS non-empty → tool_call updates carry _meta.<ns>.toolCall
 	// identity and no kind (goose's style); empty → the spec kind field is
 	// set instead (codex/hermes style).
@@ -105,6 +108,10 @@ type faProfile struct {
 	// full updated list, as the spec and goose do, and rejects a level the
 	// current model does not offer.
 	thoughtLevel bool
+	// forkCap → advertise sessionCapabilities.fork and serve session/fork:
+	// the stored session's history is copied under a new id (agy's shape,
+	// agycli captures mac-fork.jsonl).
+	forkCap bool
 }
 
 var faProfiles = map[string]faProfile{
@@ -154,6 +161,17 @@ var faProfiles = map[string]faProfile{
 			"reject_once": "k-r", "reject_always": "k-x",
 		},
 	},
+	// forker: goose's shape plus session/fork — the Config.Fork and
+	// SystemPromptSessionMeta stand-in (agy's fork, agycli captures).
+	"forker": {
+		loadSession: true, closeCap: true, httpMCP: true, forkCap: true,
+		availableModes: []string{"auto", "approve"}, askMode: "approve",
+		cancelStop: "cancelled", requireMCP: true, requireAbsCwd: true,
+		optionID: map[string]string{
+			"allow_once": "f-o", "allow_always": "f-a",
+			"reject_once": "f-r", "reject_always": "f-x",
+		},
+	},
 	// dual: the codex shape — both surfaces, disjoint ids, so a test can
 	// prove which one discovery and selection actually use.
 	"dual": {
@@ -180,6 +198,10 @@ func init() {
 	es := faProfiles["selector"]
 	es.thoughtLevel = true
 	faProfiles["effort-selector"] = es
+	// goose-1.45: delete served, not advertised.
+	p = faProfiles["goose"]
+	p.deleteCap, p.deleteHidden = false, true
+	faProfiles["goose-1.45"] = p
 }
 
 // faAttempt is one gated-tool scenario: identity for both emission styles
@@ -410,7 +432,9 @@ func faServe(pr faProfile) {
 		}
 		return body
 	}
-	usage := &wireUsage{TotalTokens: 30, InputTokens: 20, OutputTokens: 10}
+	// The cache halves ride every profile's usage; only an engine with
+	// Config.UsageCacheTokens reads them.
+	usage := &wireUsage{TotalTokens: 37, InputTokens: 20, OutputTokens: 10, CachedReadTokens: 5, CachedWriteTokens: 2}
 
 	permSeq := 0
 	// requestPermission sends a real session/request_permission (string id,
@@ -546,10 +570,50 @@ func faServe(pr faProfile) {
 		}
 	}
 
+	// recordMeta makes the opening request's `_meta` observable from the
+	// test process: meta-<method> holds its raw JSON, or "absent". A
+	// _meta.fake.systemPrompt.append is the SystemPromptSessionMeta test
+	// strategy's persona: it becomes the session's system prompt (the
+	// "sysprompt" reply) and is kept per session in <id>.persona, so a
+	// later load without one keeps it and a load with one replaces it —
+	// agy's semantics (agycli captures mac-persona-load-*.jsonl).
+	recordMeta := func(method string, params json.RawMessage) {
+		var p struct {
+			Meta json.RawMessage `json:"_meta"`
+		}
+		_ = json.Unmarshal(params, &p)
+		var persona struct {
+			Fake struct {
+				SystemPrompt struct {
+					Append *string `json:"append"`
+				} `json:"systemPrompt"`
+			} `json:"fake"`
+		}
+		_ = json.Unmarshal(p.Meta, &persona)
+		if dir == "" {
+			return
+		}
+		body := "absent"
+		if len(p.Meta) > 0 {
+			body = string(p.Meta)
+		}
+		_ = os.WriteFile(filepath.Join(dir, "meta-"+strings.ReplaceAll(method, "/", "-")), []byte(body), 0o644)
+		personaPath := filepath.Join(dir, id+".persona")
+		if a := persona.Fake.SystemPrompt.Append; a != nil {
+			sysPrompt = *a
+			_ = os.WriteFile(personaPath, []byte(sysPrompt), 0o644)
+		} else if raw, err := os.ReadFile(personaPath); err == nil {
+			sysPrompt = string(raw)
+		}
+	}
+
 	for m := range msgs {
 		switch m.Method {
 		case "initialize":
 			sessCaps := map[string]any{"list": map[string]any{}}
+			if pr.forkCap {
+				sessCaps["fork"] = map[string]any{}
+			}
 			if pr.closeCap {
 				sessCaps["close"] = map[string]any{}
 			}
@@ -579,7 +643,59 @@ func faServe(pr faProfile) {
 			id = fmt.Sprintf("sess_%d", os.Getpid())
 			if dir != "" {
 				transcript = filepath.Join(dir, id+".jsonl")
+				// Complete's hermeticity, observable: the cwd and the raw
+				// mcpServers of the opening request.
+				var np struct {
+					Cwd        string          `json:"cwd"`
+					MCPServers json.RawMessage `json:"mcpServers"`
+				}
+				_ = json.Unmarshal(m.Params, &np)
+				_ = os.WriteFile(filepath.Join(dir, "new-cwd"), []byte(np.Cwd), 0o644)
+				_ = os.WriteFile(filepath.Join(dir, "new-mcp"), np.MCPServers, 0o644)
+				if wd, err := os.Getwd(); err == nil {
+					_ = os.WriteFile(filepath.Join(dir, "new-wd"), []byte(wd), 0o644)
+				}
+				// The persisted session, for session/list.
+				if f, err := os.OpenFile(filepath.Join(dir, "sessions"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+					_, _ = fmt.Fprintf(f, "%s\t%s\n", id, np.Cwd)
+					_ = f.Close()
+				}
 			}
+			if os.Getenv("MADS_FAKE_ACP_NEW_HANG") == "1" {
+				// goose on an unreachable provider: the session is
+				// persisted, then session/new never answers.
+				continue
+			}
+			recordMeta(m.Method, m.Params)
+			respond(m.ID, sessionResultBody(true))
+
+		case "session/fork":
+			if !pr.forkCap {
+				respondErr(m.ID, -32601, "Method not found", nil)
+				continue
+			}
+			recordMCP(m.Params)
+			var p loadSessionParams
+			_ = json.Unmarshal(m.Params, &p)
+			parent := faLoadTranscript(filepath.Join(dir, p.SessionID+".jsonl"))
+			if dir == "" || len(parent) == 0 {
+				respondErr(m.ID, -32002, "Session not found: "+p.SessionID, nil)
+				continue
+			}
+			// The fork copies the history under a new id and replays
+			// nothing; prompts from here on land in the fork alone.
+			id = fmt.Sprintf("fork_%d", os.Getpid())
+			transcript = filepath.Join(dir, id+".jsonl")
+			for _, e := range parent {
+				if e.Role == "user" {
+					history = append(history, e.Text)
+				}
+				faAppendEntry(transcript, e)
+			}
+			if raw, err := os.ReadFile(filepath.Join(dir, p.SessionID+".persona")); err == nil {
+				_ = os.WriteFile(filepath.Join(dir, id+".persona"), raw, 0o644)
+			}
+			recordMeta(m.Method, m.Params)
 			respond(m.ID, sessionResultBody(true))
 
 		case "session/load":
@@ -599,6 +715,7 @@ func faServe(pr faProfile) {
 			var p loadSessionParams
 			_ = json.Unmarshal(m.Params, &p)
 			id = p.SessionID
+			recordMeta(m.Method, m.Params)
 			if dir != "" {
 				transcript = filepath.Join(dir, id+".jsonl")
 				entries := faLoadTranscript(transcript)
@@ -683,6 +800,11 @@ func faServe(pr faProfile) {
 				prompt += b.Text
 			}
 			history = append(history, prompt)
+			if dir != "" {
+				_ = os.WriteFile(filepath.Join(dir, "last-prompt"), []byte(prompt), 0o644)
+				_ = os.WriteFile(filepath.Join(dir, "last-mode"), []byte(mode), 0o644)
+				_ = os.WriteFile(filepath.Join(dir, "last-sysprompt"), []byte(sysPrompt), 0o644)
+			}
 			userSeq++
 			faAppendEntry(transcript, faTranscriptEntry{Role: "user", Text: prompt, ID: fmt.Sprintf("msg_u%d", userSeq)})
 
@@ -743,9 +865,109 @@ func faServe(pr faProfile) {
 				continue
 			}
 
+			// waitCancel holds the turn open until the client's session/cancel
+			// (or 3 s), then resolves it with the profile's cancel stop.
+			waitCancel := func() {
+				deadline := time.After(3 * time.Second)
+				for {
+					select {
+					case mm, ok := <-msgs:
+						if !ok {
+							return
+						}
+						if mm.Method != "session/cancel" {
+							continue
+						}
+					case <-deadline:
+					}
+					raw, _ := json.Marshal(promptResult{StopReason: pr.cancelStop, Usage: usage})
+					faSend(rpcMessage{JSONRPC: "2.0", ID: m.ID, Result: raw})
+					return
+				}
+			}
+			// cancelSoon reports whether the client sends session/cancel
+			// within 300 ms (a completion stopping after a refusal).
+			cancelSoon := func() bool {
+				deadline := time.After(300 * time.Millisecond)
+				for {
+					select {
+					case mm, ok := <-msgs:
+						if !ok || mm.Method == "session/cancel" {
+							return true
+						}
+					case <-deadline:
+						return false
+					}
+				}
+			}
+			const completeJSON = `{"ok": true}`
+
 			reply := "ok"
 			stopReason := "end_turn"
 			switch {
+			case strings.HasSuffix(prompt, "complete-json"):
+				reply = completeJSON
+			case strings.HasSuffix(prompt, "complete-unasked-read"):
+				// agy's search_web / hermes's read_file shape: announced
+				// already running, never asked about.
+				permSeq++
+				notifyUpdate(map[string]any{"sessionUpdate": "tool_call", "toolCallId": fmt.Sprintf("call_%d", permSeq),
+					"title": "read_file: a.go", "kind": "read", "status": "in_progress"})
+				waitCancel()
+				continue
+			case strings.HasSuffix(prompt, "complete-unasked-class"):
+				// hermes's shape: announced with no status, its class one
+				// the harness runs unasked.
+				permSeq++
+				notifyUpdate(map[string]any{"sessionUpdate": "tool_call", "toolCallId": fmt.Sprintf("call_%d", permSeq),
+					"title": "terminal: ls", "kind": "execute"})
+				waitCancel()
+				continue
+			case strings.HasSuffix(prompt, "complete-unasked-update"):
+				// Announced pending-less, then started with no ask between.
+				permSeq++
+				callID := fmt.Sprintf("call_%d", permSeq)
+				notifyUpdate(map[string]any{"sessionUpdate": "tool_call", "toolCallId": callID, "title": "mystery", "kind": "other"})
+				notifyUpdate(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": callID, "status": "in_progress"})
+				waitCancel()
+				continue
+			case strings.HasSuffix(prompt, "complete-ask-synthetic"):
+				// hermes's edit ask: the announced call and the ask carry
+				// different ids, and the refused call then fails.
+				permSeq++
+				callID := fmt.Sprintf("tc-%d", permSeq)
+				a := faAttempts["attempt-write"]
+				notifyUpdate(map[string]any{"sessionUpdate": "tool_call", "toolCallId": callID, "title": "write: a.txt", "kind": "edit"})
+				allowed, _ := requestPermission("edit-approval-1", a)
+				if !allowed {
+					toolDone(callID, "failed", "denied")
+				}
+				if cancelSoon() {
+					raw, _ := json.Marshal(promptResult{StopReason: pr.cancelStop})
+					faSend(rpcMessage{JSONRPC: "2.0", ID: m.ID, Result: raw})
+					continue
+				}
+				reply = completeJSON
+			case strings.Contains(prompt, "complete-ask-"):
+				// complete-ask-<n>: n gated attempts, each refused (or
+				// not), stopping early when the client cancels; the
+				// reply after them is the answer.
+				n := 0
+				_, _ = fmt.Sscanf(prompt[strings.LastIndex(prompt, "complete-ask-"):], "complete-ask-%d", &n)
+				cancelled := false
+				for i := 0; i < n && !cancelled; i++ {
+					attemptTool(faAttempts["attempt-shell"])
+					cancelled = cancelSoon()
+				}
+				if dir != "" {
+					_ = os.WriteFile(filepath.Join(dir, "asks-cancelled"), []byte(fmt.Sprint(cancelled)), 0o644)
+				}
+				if cancelled {
+					raw, _ := json.Marshal(promptResult{StopReason: pr.cancelStop})
+					faSend(rpcMessage{JSONRPC: "2.0", ID: m.ID, Result: raw})
+					continue
+				}
+				reply = completeJSON
 			case strings.HasPrefix(prompt, "echo "):
 				reply = "you said " + strings.TrimPrefix(prompt, "echo ")
 			case strings.HasPrefix(prompt, "/compact"):
@@ -857,13 +1079,34 @@ func faServe(pr faProfile) {
 		case "session/cancel":
 			// No turn in flight to interrupt outside the slow branch above.
 
+		case "session/list":
+			// Every session any process of this fake persisted (dir/sessions),
+			// one page.
+			var list []map[string]any
+			if raw, err := os.ReadFile(filepath.Join(dir, "sessions")); err == nil {
+				for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+					if sid, cwd, ok := strings.Cut(line, "\t"); ok {
+						list = append(list, map[string]any{"sessionId": sid, "cwd": cwd})
+					}
+				}
+			}
+			respond(m.ID, map[string]any{"sessions": list})
+
 		case "session/delete":
 			// Same observable-marker trick as session/close: a test can
 			// assert the discovery probe cleaned up after itself.
 			if dir != "" {
 				_ = os.WriteFile(filepath.Join(dir, "delete-called"), []byte(id), 0o644)
+				// Every id asked for, one per line — a fresh process
+				// deleting by id has no session of its own.
+				var dp closeParams
+				_ = json.Unmarshal(m.Params, &dp)
+				if f, err := os.OpenFile(filepath.Join(dir, "deleted"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+					_, _ = fmt.Fprintln(f, dp.SessionID)
+					_ = f.Close()
+				}
 			}
-			if !pr.deleteCap {
+			if !pr.deleteCap && !pr.deleteHidden {
 				respondErr(m.ID, -32601, "Method not found", nil)
 				continue
 			}

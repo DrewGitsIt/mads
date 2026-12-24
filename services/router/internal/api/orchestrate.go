@@ -14,6 +14,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/dataclient"
 	"github.com/drewkidwell/mads/pkg/linkwrap"
 	"github.com/drewkidwell/mads/pkg/turndigest"
+	"github.com/drewkidwell/mads/providers/fastmodel"
 	"github.com/drewkidwell/mads/services/router/internal/job"
 )
 
@@ -171,7 +172,7 @@ func (s *server) handleOrchestrateSummary(w http.ResponseWriter, r *http.Request
 		turns[i] = orchestrateTurnFromEnvelope(env)
 	}
 
-	res, err := turndigest.New(s.jobs.FastModel()).Digest(r.Context(), turndigest.Request{
+	res, err := turndigest.New(s.jobs.FastModel()).Digest(fastmodel.WithScope(r.Context(), fastmodel.Scope{SessionID: subjectID}), turndigest.Request{
 		Turns:        turns,
 		Audience:     turndigest.LeaderCatchup,
 		BudgetTokens: orchestrateSummaryBudgetTokens,

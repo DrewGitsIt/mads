@@ -3,9 +3,13 @@
 // Prompt in, structured JSON out, with validation and bounded feedback
 // retries.
 //
-// Two transports, invisible to callers: the baseline goes through the
-// provider layer (any registered provider's OneShot), and when Settings
+// Two transports, invisible to callers: "use my provider" goes through the
+// default provider's hermetic provider.Completer, and when Settings
 // configures an OpenAI-compatible endpoint the same jobs go straight to it.
+// Services build their Runner with NewDynamic over Resolve, so the Router's
+// jobs and a session's synthesis always agree on which (New's OneShot
+// transport remains for tests). Every call can be reported to an Observer
+// (observe.go), which the services turn into fastmodel.call events.
 // Rate limits are never retried — the typed error bubbles up so the platform
 // can inform and wait (§11.9).
 package fastmodel
@@ -50,6 +54,9 @@ type Job struct {
 	System string
 	Prompt string
 	Model  string // overrides the runner's default
+	// Kind labels the job in the CallRecord an Observer receives ("title",
+	// "synthesis", ...). Empty reports as UnlabeledKind.
+	Kind string
 }
 
 // Validator lets output types veto semantically-bad JSON; failures feed the
@@ -83,6 +90,7 @@ type Runner struct {
 	backend     Backend
 	model       string
 	maxAttempts int
+	observer    Observer
 }
 
 // New builds a runner over p, unless cfg.BaseURL selects the endpoint path.
@@ -106,7 +114,31 @@ func NewWithBackend(b Backend, cfg Config) *Runner {
 
 // DoText runs a plain-text job: one attempt, no JSON handling.
 func (r *Runner) DoText(ctx context.Context, job Job) (string, provider.Usage, error) {
-	return r.backend.Complete(ctx, job.System, job.Prompt, r.jobModel(job))
+	c := r.begin(ctx, job)
+	var total provider.Usage
+	prompt := job.Prompt
+	for attempt := 1; ; attempt++ {
+		text, usage, err := c.attempt(job.System, prompt, r.jobModel(job))
+		total.InputTokens += usage.InputTokens
+		total.OutputTokens += usage.OutputTokens
+		total.CacheCreationInputTokens += usage.CacheCreationInputTokens
+		total.CacheReadInputTokens += usage.CacheReadInputTokens
+		if total.Model == "" {
+			total.Model = usage.Model
+		}
+		// A completion the provider stopped because it reached for a tool
+		// gets the bounded feedback retry Do gives bad JSON; anything else
+		// returns as it came (plain text has nothing to validate).
+		var toolUse *provider.CompleteToolUseError
+		if !errors.As(err, &toolUse) || attempt >= r.maxAttempts {
+			if toolUse != nil {
+				return text, total, c.end(fmt.Errorf("%w after %d attempts: %v", ErrUnusableOutput, attempt, err), true)
+			}
+			return text, total, c.end(err, false)
+		}
+		prompt = fmt.Sprintf("%s\n\nYour previous reply could not be used: you tried to use the tool %q, but no tools are available in this call. Reply with the requested text only.",
+			job.Prompt, toolUse.Tool)
+	}
 }
 
 // Do runs a structured job: the reply must contain JSON that unmarshals into
@@ -115,28 +147,43 @@ func (r *Runner) DoText(ctx context.Context, job Job) (string, provider.Usage, e
 // MaxAttempts; transport failures and rate limits are not retried. Usage
 // accumulates across attempts — every token spent is accounted for (§8).
 func (r *Runner) Do(ctx context.Context, job Job, out any) (provider.Usage, error) {
+	c := r.begin(ctx, job)
 	var total provider.Usage
 	prompt := job.Prompt
 	var lastErr error
+	lastToolUse := false
 	for attempt := 1; attempt <= r.maxAttempts; attempt++ {
-		text, usage, err := r.backend.Complete(ctx, job.System, prompt, r.jobModel(job))
+		text, usage, err := c.attempt(job.System, prompt, r.jobModel(job))
 		total.InputTokens += usage.InputTokens
 		total.OutputTokens += usage.OutputTokens
+		total.CacheCreationInputTokens += usage.CacheCreationInputTokens
+		total.CacheReadInputTokens += usage.CacheReadInputTokens
 		if total.Model == "" {
 			total.Model = usage.Model
 		}
-		if err != nil {
-			return total, err // transport / rate limit: the caller's problem, not a retry
+		var toolUse *provider.CompleteToolUseError
+		lastToolUse = false
+		switch {
+		case errors.As(err, &toolUse):
+			lastToolUse = true
+			// The provider stopped a distracted completion (it reached for
+			// a tool): a reply that couldn't be used, so it gets the same
+			// feedback retry as bad JSON, and a best-effort caller skips it
+			// once attempts run out (ErrUnusableOutput).
+			lastErr = fmt.Errorf("you tried to use the tool %q, but no tools are available in this call", toolUse.Tool)
+		case err != nil:
+			return total, c.end(err, false) // transport / rate limit: the caller's problem, not a retry
+		default:
+			lastErr = decode(text, out)
 		}
-		lastErr = decode(text, out)
 		if lastErr == nil {
-			return total, nil
+			return total, c.end(nil, false)
 		}
 		prompt = fmt.Sprintf(
 			"%s\n\nYour previous reply could not be used: %v.\nReply with ONLY valid JSON of the requested shape — no prose, no code fences.",
 			job.Prompt, lastErr)
 	}
-	return total, fmt.Errorf("%w after %d attempts: %v", ErrUnusableOutput, r.maxAttempts, lastErr)
+	return total, c.end(fmt.Errorf("%w after %d attempts: %v", ErrUnusableOutput, r.maxAttempts, lastErr), lastToolUse)
 }
 
 func (r *Runner) jobModel(job Job) string {
@@ -207,9 +254,15 @@ type providerBackend struct {
 }
 
 func (b *providerBackend) Complete(ctx context.Context, system, prompt, model string) (string, provider.Usage, error) {
+	text, usage, _, err := b.completeTarget(ctx, system, prompt, model)
+	return text, usage, err
+}
+
+func (b *providerBackend) completeTarget(ctx context.Context, system, prompt, model string) (string, provider.Usage, target, error) {
+	tgt := target{provider: b.p.Name(), model: model}
 	res, err := b.p.OneShot(ctx, provider.OneShotRequest{Prompt: prompt, System: system, Model: model})
 	if err != nil {
-		return "", provider.Usage{}, err
+		return "", provider.Usage{}, tgt, err
 	}
-	return res.Text, res.Usage, nil
+	return res.Text, res.Usage, tgt, nil
 }

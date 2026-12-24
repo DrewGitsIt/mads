@@ -23,7 +23,7 @@ func TestEmbeddedCatalogLoads(t *testing.T) {
 	}
 	slices.Sort(adapters)
 	// One entry per shipped adapter, keyed by its provider.Registry name.
-	if want := []string{"claude-code", "codex", "goose", "hermes", "kiro-cli"}; !slices.Equal(adapters, want) {
+	if want := []string{"antigravity", "claude-code", "codex", "goose", "hermes", "kiro-cli"}; !slices.Equal(adapters, want) {
 		t.Errorf("adapters = %v; want %v", adapters, want)
 	}
 	if len(hs) <= len(adapters) {
@@ -59,8 +59,71 @@ func TestLookups(t *testing.T) {
 	if _, ok := ByAdapter("fake"); ok {
 		t.Error("the fake provider has no catalog entry")
 	}
-	if h, ok := ByID("gemini"); !ok || h.Adapter != "" {
-		t.Errorf("gemini should be detect-only: %+v, %v", h, ok)
+	if h, ok := ByID("qwen"); !ok || h.Adapter != "" {
+		t.Errorf("qwen should be detect-only: %+v, %v", h, ok)
+	}
+	if h, ok := ByAdapter("antigravity"); !ok || h.ID != "agy" || h.Bin != "agy" {
+		t.Errorf("ByAdapter(antigravity) = %+v, %v", h, ok)
+	}
+	// Gemini CLI stopped serving consumer accounts on 2026-06-18; agy
+	// replaced it (docs/ANTIGRAVITY-ADAPTER-DESIGN.md decision 8).
+	if _, ok := ByID("gemini"); ok {
+		t.Error("the gemini entry was dropped")
+	}
+	if _, ok := ByBin("gemini"); ok {
+		t.Error("no entry should claim the gemini binary")
+	}
+}
+
+func TestAgyEntry(t *testing.T) {
+	h, ok := ByID("agy")
+	if !ok {
+		t.Fatal("no agy entry")
+	}
+	if h.DisplayName != "Antigravity (Gemini)" || h.Adapter != "antigravity" || h.Bin != "agy" {
+		t.Errorf("agy = %q / %q / %q", h.DisplayName, h.Adapter, h.Bin)
+	}
+	if !slices.Equal(h.Locations, []string{"~/.local/bin/agy"}) {
+		t.Errorf("locations = %v", h.Locations)
+	}
+	if !slices.Equal(h.Version.Args, []string{"--version"}) {
+		t.Errorf("version args = %v", h.Version.Args)
+	}
+	for out, want := range map[string]string{"1.6.3": "1.6.3", "1.6.3\n": "1.6.3"} {
+		if got, ok := h.Version.ParseVersion(out); !ok || got != want {
+			t.Errorf("ParseVersion(%q) = %q, %v; want %q", out, got, ok, want)
+		}
+	}
+	get := func(k string) string { return map[string]string{"HOME": "/home/u"}[k] }
+	if got := h.ConfigHome(get); got != "/home/u/.gemini/antigravity-cli" {
+		t.Errorf("config home = %q", got)
+	}
+	// One existence-only marker; never `agy login --status` (network).
+	if len(h.Auth) != 1 || h.Auth[0].File != "antigravity-oauth-token-unified" || h.Auth[0].Means != "signed_in" || h.Auth[0].Note == "" {
+		t.Errorf("auth = %+v", h.Auth)
+	}
+	if got := h.ChannelOf("/home/u/.local/bin/agy"); got != "agy-installer" {
+		t.Errorf("ChannelOf(installer copy) = %q", got)
+	}
+	if got := h.ChannelOf("/opt/elsewhere/agy"); got != "" {
+		t.Errorf("ChannelOf(unknown copy) = %q", got)
+	}
+	// The vendor's guidance, verbatim.
+	if h.Install.URL != "https://antigravity.google/docs/getting-started?tab=cli" ||
+		h.Install.Command != "curl -fsSL https://antigravity.google/cli/install.sh | bash" ||
+		!strings.Contains(h.Install.Hint, "~/.local/bin/agy") {
+		t.Errorf("install = %+v", h.Install)
+	}
+	// Closed source: no latest source. The installer's copy updates with
+	// `agy update`; an unrecognised copy gets no command.
+	if h.Updates.Latest != (Latest{}) {
+		t.Errorf("latest = %+v; want none", h.Updates.Latest)
+	}
+	if a, ok := h.UpdateFor("agy-installer"); !ok || !slices.Equal(a.Run, []string{"update"}) || a.Bin != "" {
+		t.Errorf("agy-installer update = %+v, %v", a, ok)
+	}
+	if _, ok := h.UpdateFor(""); ok {
+		t.Error("an unrecognised agy copy must not get agy update")
 	}
 }
 

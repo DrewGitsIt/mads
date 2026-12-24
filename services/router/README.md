@@ -199,7 +199,10 @@ pattern lookup.
   bounce, resume, retros and pipelines) is the child's Unix socket path — see "Children
   on Unix sockets" below. On spawn failure, the
   session record is rolled back (best-effort delete) so a failed create doesn't leave an
-  orphaned record with nothing backing it. Before either step, an empty
+  orphaned record with nothing backing it, except a spawn refused because the harness's
+  login is signed out (`provider.ErrSignInRequired`): that session is kept, asleep, and
+  201 returns it inactive with an empty `addr`, so its first send wakes it and fails for
+  auth with Sign in (docs/AUTH-SIGNIN-DESIGN.md "Refused at start"). Before either step, an empty
   provider/model/agent/isolation/trust is resolved (spec §10's inheritance chain: session
   → named workspace's `Defaults` → global `Config`) and the resolved values are what gets
   persisted and spawned with — the UI sees what actually ran, not what it left blank. An
@@ -213,7 +216,11 @@ pattern lookup.
   uses) and then delivers, transparently — the UI never sees a bare 404
   "session not running" from the composer. Pre-checks the resolved
   provider before spawning (400 `{"code": "provider_missing"}` if it's
-  gone); a spawn failure itself is 502 `{"code": "spawn_failed"}`, and a
+  gone); a spawn failure itself is 502 `{"code": "spawn_failed"}`, or
+  502 `{"code": "sign_in_required"}` when the harness refused to start
+  because its login is signed out (the child exits
+  `childsock.ExitSignInRequired` after signing the login out; the UI shows
+  the send as failed for auth, with Sign in), and a
   device whose OS keyring is locked or not answering while it holds
   stored credentials is 503 `{"code": "keyring_locked", "retryable":
   true}` within about 5 s, naming the device ("pop-os's keyring is

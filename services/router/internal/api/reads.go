@@ -17,8 +17,11 @@ func (s *server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	// One persona read per distinct persona per list, and only for the
+	// sessions whose effective trust depends on one (decorateSessionWith).
+	personas := s.memoPersonaRestrictions(r.Context())
 	for i := range sessions {
-		s.decorateSession(&sessions[i])
+		s.decorateSessionWith(&sessions[i], personas)
 	}
 	ptrs := make([]*contracts.Session, len(sessions))
 	for i := range sessions {
@@ -50,11 +53,21 @@ func (s *server) decorateWaiting(ctx context.Context, sessions ...*contracts.Ses
 // Data Service, which knows no providers, nor the Session runner, which
 // exists only while the agent runs — says when the two disagree: an
 // auto_review session on a provider declaring BehaviorTrustAutoReview
-// unsupported runs as limited (provider.EffectiveTrust, exactly what the
-// runner starts it at). Left empty when they agree, when the session has
-// no trust yet, or when its provider isn't registered here — "unknown" is
-// not a downgrade to report.
-func (s *server) decorateSession(sess *contracts.Session) {
+// unsupported runs as limited, and so does one on a provider declaring
+// that this persona's restrictions don't hold at auto_review (provider.EffectiveTrustFor, exactly what the runner starts
+// it at). Left empty when they agree, when the session has no trust yet, or
+// when its provider isn't registered here — "unknown" is not a downgrade to
+// report.
+func (s *server) decorateSession(ctx context.Context, sess *contracts.Session) {
+	s.decorateSessionWith(sess, s.memoPersonaRestrictions(ctx))
+}
+
+// decorateSessionWith is decorateSession with the persona lookup supplied,
+// so a list reads each persona once. The persona is read only when it can
+// change the answer: an auto_review session with a persona, on a provider
+// implementing provider.PersonaScopeAtAutoReview (which then judges the
+// persona's restrictions).
+func (s *server) decorateSessionWith(sess *contracts.Session, personaRestrictions func(agent string) ([]string, provider.ToolIntents)) {
 	sess.EffectiveTrust = ""
 	if sess.Trust == "" || sess.Provider == "" || s.providers == nil {
 		return
@@ -63,9 +76,64 @@ func (s *server) decorateSession(sess *contracts.Session) {
 	if err != nil {
 		return
 	}
-	if eff := contracts.SessionTrust(provider.EffectiveTrust(provider.Trust(sess.Trust), p.Matrix())); eff != sess.Trust {
+	var paths []string
+	var intents provider.ToolIntents
+	if sess.Trust == contracts.TrustAutoReview && sess.Agent != "" {
+		if _, ok := p.(provider.PersonaScopeAtAutoReview); ok {
+			paths, intents = personaRestrictions(sess.Agent)
+		}
+	}
+	if eff := contracts.SessionTrust(provider.EffectiveTrustFor(provider.Trust(sess.Trust), p, paths, intents)); eff != sess.Trust {
 		sess.EffectiveTrust = eff
 	}
+}
+
+// personaRestrictions is a persona's per-call restrictions as the runner
+// hands them to the provider: StartOptions.PersonaAllowedPaths and
+// ToolIntents.
+type personaRestrictions struct {
+	paths   []string
+	intents provider.ToolIntents
+}
+
+// memoPersonaRestrictions returns a per-request lookup of a persona's
+// path scope and tool intents — the same fold the runner gives the
+// provider (StartOptions.PersonaAllowedPaths and ToolIntents from
+// Permissions.AllowedPaths and EffectiveToolIntents). A persona that can't
+// be read counts as none, as the runner's loadAgent failure starts the
+// session with none.
+func (s *server) memoPersonaRestrictions(ctx context.Context) func(agent string) ([]string, provider.ToolIntents) {
+	seen := map[string]personaRestrictions{}
+	return func(agent string) ([]string, provider.ToolIntents) {
+		if v, ok := seen[agent]; ok {
+			return v.paths, v.intents
+		}
+		var v personaRestrictions
+		if s.data != nil {
+			if a, err := s.data.Agent(ctx, agent); err == nil {
+				allowed, denied := a.EffectiveToolIntents()
+				v = personaRestrictions{
+					paths: a.Permissions.AllowedPaths,
+					intents: provider.ToolIntents{
+						Allowed: providerToolIntents(allowed),
+						Denied:  providerToolIntents(denied),
+					},
+				}
+			}
+		}
+		seen[agent] = v
+		return v.paths, v.intents
+	}
+}
+
+// providerToolIntents casts the contracts vocabulary onto the provider's,
+// string-for-string by construction (as the runner's toProviderIntents).
+func providerToolIntents(in []contracts.ToolIntent) []provider.ToolIntent {
+	out := make([]provider.ToolIntent, 0, len(in))
+	for _, i := range in {
+		out = append(out, provider.ToolIntent(i))
+	}
+	return out
 }
 
 func (s *server) handleListWorkspaces(w http.ResponseWriter, r *http.Request) {

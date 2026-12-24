@@ -29,6 +29,15 @@ import (
 // RunDir is the directory, inside $MADS_HOME, that holds child sockets.
 const RunDir = "run"
 
+// ExitSignInRequired is the exit status of a session child whose harness
+// refused to start because its login is signed out
+// (provider.ErrSignInRequired): the start-time refusal the child can't
+// answer over its socket, since it exits before it listens. The Router
+// reads it as that error again (services/router/internal/child), so a send
+// that woke the session fails for auth rather than as a bare failed spawn.
+// Not 1 (log.Fatal, any other start failure) or 2 (a Go panic).
+const ExitSignInRequired = 3
+
 // IsSocketAddr reports whether addr names a Unix socket (an absolute path)
 // rather than a TCP host:port.
 func IsSocketAddr(addr string) bool { return strings.HasPrefix(addr, "/") }

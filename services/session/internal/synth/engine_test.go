@@ -218,3 +218,22 @@ func TestMediumValueTriggerDebouncedInFullMode(t *testing.T) {
 		return len(tasks) == 2
 	})
 }
+
+// An unconfigured Fast Model (mode off, or a provider without Completer)
+// is a skip: fire reports no error, so the synthesis job completes rather
+// than fails, and nothing is written.
+func TestFireSkipsUnconfiguredFastModel(t *testing.T) {
+	base := datatest.Start(t)
+	data := dataclient.New(base, "synthesizer")
+	fm := fastmodel.NewDynamic(func(context.Context) (fastmodel.DynamicConfig, error) {
+		return fastmodel.DynamicConfig{}, nil
+	})
+	e := New(contracts.SynthesisFull, "ses_skip", data, fm)
+	if err := e.fire(context.Background(), "user: looks good, ship it"); err != nil {
+		t.Fatalf("fire = %v, want a skip", err)
+	}
+	tasks, err := data.Tasks(context.Background(), "ses_skip", "")
+	if err != nil || len(tasks) != 0 {
+		t.Fatalf("tasks = %+v, %v", tasks, err)
+	}
+}

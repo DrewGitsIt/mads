@@ -175,7 +175,9 @@ func (r *Runner) run(ctx context.Context, id, kind, sessionID string, fn Func) {
 		log.Printf("job: append job.started for %s: %v", id, err)
 	}
 
-	err := r.invoke(ctx, fn)
+	// Fast Model calls the job makes are recorded against its session and
+	// job (fastmodel.call events).
+	err := r.invoke(fastmodel.WithScope(ctx, fastmodel.Scope{SessionID: sessionID, JobID: id}), fn)
 
 	// The terminal append must not use ctx: if this is a cancellation report,
 	// ctx is already cancelled and the append would fail immediately,

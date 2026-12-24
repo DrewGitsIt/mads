@@ -32,3 +32,14 @@ export function refusalOf(err: unknown, text: string): RefusedSend | null {
       return null;
   }
 }
+
+/**
+ * A send refused because the session's harness wouldn't start signed out
+ * (the Router's `sign_in_required` wake error): the send failed for auth
+ * before any turn, and the harness has signed the login out
+ * (docs/AUTH-SIGNIN-DESIGN.md). Over the mesh the host's answer is relayed
+ * unchanged, so a remote session's reads the same.
+ */
+export function isSignInRequired(err: unknown): boolean {
+  return err instanceof SessionWakeError && err.code === "sign_in_required";
+}

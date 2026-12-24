@@ -42,6 +42,20 @@ type rpcError struct {
 	Data    json.RawMessage `json:"data,omitempty"`
 }
 
+// RPCError is the error a request the agent answered with a JSON-RPC error
+// returns, wrapped into Start's and the other callers' errors: bindings
+// reach the code with errors.As (agy's -32000 "Authentication required" on
+// session/new, -32002 "Session not found" on session/load and
+// session/fork — agycli). The text is unchanged from before the type
+// existed: "<method>: <message>".
+type RPCError struct {
+	Method  string
+	Code    int
+	Message string
+}
+
+func (e *RPCError) Error() string { return e.Method + ": " + e.Message }
+
 // errorKind classifies the error for provider.Event.ErrorKind and
 // Message.ErrorKind: -32000 is ACP's reserved "authentication required",
 // so ErrorKindAuth; anything else is unclassified.
@@ -139,6 +153,9 @@ type envVariable struct {
 type newSessionParams struct {
 	Cwd        string            `json:"cwd"`
 	MCPServers []json.RawMessage `json:"mcpServers"`
+	// Meta is the SystemPromptSessionMeta strategy's `_meta`; absent (nil)
+	// under every other strategy.
+	Meta any `json:"_meta,omitempty"`
 }
 
 // loadSessionParams — "session/load"; the agent replays the session's
@@ -149,6 +166,34 @@ type loadSessionParams struct {
 	SessionID  string            `json:"sessionId"`
 	Cwd        string            `json:"cwd"`
 	MCPServers []json.RawMessage `json:"mcpServers"`
+	Meta       any               `json:"_meta,omitempty"` // as newSessionParams
+}
+
+// forkSessionParams — "session/fork" (ACP unstable; Config.Fork): the
+// stored session to fork, plus the same cwd/mcpServers pair as
+// session/new — the shape agy accepts (agycli captures mac-fork.jsonl
+// line 11). Its result is a session/new result: the new sessionId plus
+// modes, configOptions and models.
+type forkSessionParams struct {
+	SessionID  string            `json:"sessionId"`
+	Cwd        string            `json:"cwd"`
+	MCPServers []json.RawMessage `json:"mcpServers"`
+	Meta       any               `json:"_meta,omitempty"` // as newSessionParams
+}
+
+// listSessionsParams — "session/list": an optional cursor from the last
+// page's nextCursor; no cwd filter (agycli captures linux-list.jsonl line
+// 3 sends {}).
+type listSessionsParams struct {
+	Cursor string `json:"cursor,omitempty"`
+}
+
+// listSessionsResult — one page of stored sessions, {sessionId, cwd,
+// title, updatedAt} each (linux-list.jsonl line 4), and the next page's
+// cursor when there is one.
+type listSessionsResult struct {
+	Sessions   []SessionInfo `json:"sessions"`
+	NextCursor string        `json:"nextCursor,omitempty"`
 }
 
 // sessionResult decodes both session/new and session/load results: the
@@ -326,6 +371,10 @@ type wireUsage struct {
 	TotalTokens  int `json:"totalTokens"`
 	InputTokens  int `json:"inputTokens"`
 	OutputTokens int `json:"outputTokens"`
+	// The spec Usage's optional cache halves, read only under
+	// Config.UsageCacheTokens (agy: agycli captures mac-fork.jsonl line 22).
+	CachedReadTokens  int `json:"cachedReadTokens,omitempty"`
+	CachedWriteTokens int `json:"cachedWriteTokens,omitempty"`
 }
 
 // cancelParams — "session/cancel", sent as a notification (no response).
@@ -382,6 +431,11 @@ type sessionUpdate struct {
 	// ContextTokens/ContextWindow.
 	Used int `json:"used,omitempty"`
 	Size int `json:"size,omitempty"`
+	// Locations is the spec ToolCall's locations: the files the call
+	// touches (agy sets it on every edit — agycli captures
+	// mac-trust-default-allow.jsonl line 12). Read by a binding's gate
+	// (ToolHooks), not rendered.
+	Locations []toolLocation `json:"locations,omitempty"`
 }
 
 // nsToolCallMeta quarantines the engine's tool-identity _meta read (the
@@ -489,6 +543,7 @@ type permissionToolCall struct {
 	Kind       string          `json:"kind,omitempty"`
 	RawInput   json.RawMessage `json:"rawInput,omitempty"`
 	Meta       json.RawMessage `json:"_meta,omitempty"`
+	Locations  []toolLocation  `json:"locations,omitempty"`
 }
 
 // permissionOption is one offered reply. OptionID is an agent-chosen

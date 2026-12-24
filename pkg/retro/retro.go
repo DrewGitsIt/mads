@@ -108,7 +108,7 @@ func (g *Generator) Generate(ctx context.Context, sessionIDs []string, userObser
 
 	progress("generating")
 	var reply dpaListReply
-	if _, err := g.FastModel.Do(ctx, fastmodel.Job{System: generationSystem, Prompt: b.String()}, &reply); err != nil {
+	if _, err := g.FastModel.Do(ctx, fastmodel.Job{System: generationSystem, Prompt: b.String(), Kind: "retro"}, &reply); err != nil {
 		return nil, fmt.Errorf("retro: generate: %w", err)
 	}
 

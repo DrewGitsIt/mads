@@ -2,13 +2,17 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/drewkidwell/mads/pkg/agentenv"
+	"github.com/drewkidwell/mads/pkg/childsock"
 	"github.com/drewkidwell/mads/pkg/contracts"
+	"github.com/drewkidwell/mads/providers/provider"
 	"github.com/drewkidwell/mads/services/session/internal/api"
 	"github.com/drewkidwell/mads/services/session/internal/runner"
 )
@@ -38,16 +42,16 @@ func TestHealth(t *testing.T) {
 }
 
 // TestBuildProviderRegistryIncludesGoose pins the registration set main()
-// boots with — goose and hermes alongside the pre-existing three — and that
-// building goose's and hermes's passthrough lists never mutates the
-// caller's passthrough slice.
+// boots with — goose, hermes, codex and antigravity alongside the
+// pre-existing three — and that building the per-provider passthrough lists
+// never mutates the caller's passthrough slice.
 func TestBuildProviderRegistryIncludesGoose(t *testing.T) {
 	passthrough := []string{"CUSTOM_VAR"}
 	reg, err := buildProviderRegistry(t.TempDir(), agentenv.ModeIsolated, passthrough, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"claude-code", "kiro-cli", "goose", "hermes", "fake"} {
+	for _, name := range []string{"claude-code", "kiro-cli", "goose", "hermes", "codex", "antigravity", "fake"} {
 		if _, err := reg.Get(name); err != nil {
 			t.Fatalf("Get(%q): %v", name, err)
 		}
@@ -105,5 +109,15 @@ func TestResolveWorktreeRoot(t *testing.T) {
 		if got := resolveWorktreeRoot(in, "/h/.mads"); got != want {
 			t.Errorf("resolveWorktreeRoot(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestStartFailureStatus(t *testing.T) {
+	refused := fmt.Errorf("runner: start provider session: %w", &provider.SignInRequiredError{Account: "a", Err: errors.New("-32000")})
+	if got := startFailureStatus(refused); got != childsock.ExitSignInRequired {
+		t.Errorf("signed-out start: status %d, want %d", got, childsock.ExitSignInRequired)
+	}
+	if got := startFailureStatus(errors.New("runner: provider \"x\": unknown")); got != 1 {
+		t.Errorf("other start failure: status %d, want 1", got)
 	}
 }

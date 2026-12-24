@@ -16,6 +16,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/credstore"
 	"github.com/drewkidwell/mads/pkg/sessionwt"
+	"github.com/drewkidwell/mads/providers/provider"
 )
 
 func (s *server) handleGetSession(w http.ResponseWriter, r *http.Request) {
@@ -24,7 +25,7 @@ func (s *server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	s.decorateSession(&sess)
+	s.decorateSession(r.Context(), &sess)
 	s.decorateWaiting(r.Context(), &sess)
 	writeJSON(w, http.StatusOK, sess)
 }
@@ -120,6 +121,18 @@ func (s *server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	addr, err := s.sup.SpawnSession(r.Context(), sess.ID)
+	if errors.Is(err, provider.ErrSignInRequired) {
+		// The harness refused its signed-out login before any turn
+		// (docs/AUTH-SIGNIN-DESIGN.md "Refused at start"). The session is
+		// kept, asleep, as another provider's would start signed out: its
+		// opening send wakes it and fails for auth there, with Sign in.
+		// The child's exit has already set the record inactive (onExit runs
+		// before Spawn returns), so answer with the record as it now reads.
+		if cur, gerr := s.data.Session(r.Context(), sess.ID); gerr == nil {
+			*sess = cur
+		}
+		addr, err = "", nil
+	}
 	if err != nil {
 		// Best-effort rollback so a failed spawn doesn't leave an orphaned
 		// session record (or its staged links) with no child behind it. Uses
@@ -130,7 +143,7 @@ func (s *server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.adoptDraftAttachments(req.AttachmentDraft, sess.ID)
-	s.decorateSession(sess)
+	s.decorateSession(r.Context(), sess)
 	resp := map[string]any{"session": req.Session, "addr": addr}
 	if len(req.Links) > 0 {
 		resp["links"] = links
@@ -165,7 +178,7 @@ func (s *server) handleRenameSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	s.decorateSession(&sess)
+	s.decorateSession(r.Context(), &sess)
 	writeJSON(w, http.StatusOK, sess)
 }
 
@@ -204,7 +217,7 @@ func (s *server) handleSetSessionAside(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	s.decorateSession(&sess)
+	s.decorateSession(r.Context(), &sess)
 	writeJSON(w, http.StatusOK, sess)
 }
 
@@ -235,7 +248,7 @@ func (s *server) handleSetSessionRailRank(w http.ResponseWriter, r *http.Request
 		writeError(w, err)
 		return
 	}
-	s.decorateSession(&sess)
+	s.decorateSession(r.Context(), &sess)
 	writeJSON(w, http.StatusOK, sess)
 }
 
@@ -290,7 +303,7 @@ func (s *server) handleSetSessionTrust(w http.ResponseWriter, r *http.Request) {
 	if changed {
 		s.appendTrustChanged(r.Context(), id, from, body.Trust, restarted, nil)
 	}
-	s.decorateSession(&sess)
+	s.decorateSession(r.Context(), &sess)
 	writeJSON(w, http.StatusOK, sess)
 }
 
@@ -373,7 +386,7 @@ func (s *server) handleSetSessionModel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	s.decorateSession(&sess)
+	s.decorateSession(r.Context(), &sess)
 	addr, running := s.sup.SessionAddr(id)
 	if !running {
 		// Nothing live to reconfigure; the updated record is what the next
@@ -472,7 +485,7 @@ func (s *server) handleResumeSession(w http.ResponseWriter, r *http.Request) {
 // services/session/internal/api's writeSwitchError/TransportSwitchError
 // convention (code/retryable in the JSON body).
 type wakeError struct {
-	code string // "provider_missing" | "spawn_failed"
+	code string // "provider_missing" | "spawn_failed" | "sign_in_required"
 	err  error
 }
 
@@ -506,6 +519,12 @@ func (s *server) wakeSession(ctx context.Context, id string) (string, error) {
 	addr, err := s.sup.SpawnSession(ctx, id)
 	if errors.Is(err, credstore.ErrKeyringUnavailable) {
 		return "", &wakeError{code: "keyring_locked", err: s.keyringLocked(err)}
+	}
+	if errors.Is(err, provider.ErrSignInRequired) {
+		// The harness refused its signed-out login before any turn, and
+		// the child has signed the login out (docs/AUTH-SIGNIN-DESIGN.md):
+		// the send that woke it failed for auth, as a refused turn's does.
+		return "", &wakeError{code: "sign_in_required", err: errors.New("wake session: the agent's login is signed out")}
 	}
 	if err != nil {
 		return "", &wakeError{code: "spawn_failed", err: fmt.Errorf("wake session: %w", err)}
@@ -576,7 +595,7 @@ func writeWakeError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": we.err.Error(), "code": we.code, "retryable": false})
 	case "keyring_locked":
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": we.err.Error(), "code": we.code, "retryable": true})
-	default: // spawn_failed
+	default: // spawn_failed, sign_in_required (retryable once signed in)
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": we.err.Error(), "code": we.code, "retryable": true})
 	}
 }

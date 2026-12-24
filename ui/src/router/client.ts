@@ -668,7 +668,9 @@ export class TransportSwitchError extends Error {
  * carries a `code` (services/router's wakeSession/writeWakeError) — i.e. the
  * session had no live child and the wake-then-deliver path failed before
  * ever reaching the child. Lets ConversationTab show a specific reason
- * ("provider_missing" vs "spawn_failed") instead of a bare error string.
+ * ("provider_missing" vs "spawn_failed") instead of a bare error string, and
+ * show a "sign_in_required" one (the harness refused its signed-out login at
+ * start) as a send that failed for auth.
  */
 export class SessionWakeError extends Error {
   constructor(

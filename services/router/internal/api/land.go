@@ -62,7 +62,7 @@ func (s *server) handleSessionLandDraft(w http.ResponseWriter, r *http.Request) 
 		prompt += fmt.Sprintf("The diff below was cut at %d KB; describe the change from what is shown and the commits.\n\n", sessionwt.DraftDiffLimit>>10)
 	}
 	prompt += "Diff against the base:\n" + diff
-	text, _, err := fm.DoText(r.Context(), fastmodel.Job{System: landDraftSystem, Prompt: prompt})
+	text, _, err := fm.DoText(fastmodel.WithScope(r.Context(), fastmodel.Scope{SessionID: id}), fastmodel.Job{System: landDraftSystem, Prompt: prompt, Kind: "land_draft"})
 	if errors.Is(err, fastmodel.ErrBackendUnconfigured) {
 		writeCommitRefusal(w, &sessionwt.CommitRefusal{Body: contracts.CommitError{
 			Code: contracts.CommitNoFastModel, Error: "No Fast Model is configured to write landing messages.",

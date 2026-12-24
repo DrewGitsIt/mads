@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"sort"
 	"strings"
 	"sync"
@@ -664,12 +665,18 @@ func (s *Supervisor) onSessionExit(sessionID string, expected bool, exitErr erro
 		// Terminate/Bounce already emits its own event and the Session
 		// Service child sets Activity = Inactive itself before exiting
 		// (services/session/internal/runner.Shutdown); an unexpected exit
-		// never got that chance, so the Supervisor does both here.
-		if err := s.data.Append(ctx, &contracts.Envelope{
-			Type: contracts.SessionCrashed, SessionID: sessionID,
-			Payload: mustJSON(map[string]any{"reason": reason}),
-		}); err != nil {
-			log.Printf("supervisor: append session.crashed for %s: %v", sessionID, err)
+		// never got that chance, so the Supervisor does both here. A child
+		// whose harness refused its signed-out login didn't crash: the
+		// login reads signed out and the send that woke it failed for auth,
+		// so no session.crashed ("Crashed" on the rail, a notification).
+		var ee *exec.ExitError
+		if !errors.As(exitErr, &ee) || ee.ExitCode() != childsock.ExitSignInRequired {
+			if err := s.data.Append(ctx, &contracts.Envelope{
+				Type: contracts.SessionCrashed, SessionID: sessionID,
+				Payload: mustJSON(map[string]any{"reason": reason}),
+			}); err != nil {
+				log.Printf("supervisor: append session.crashed for %s: %v", sessionID, err)
+			}
 		}
 		if sess, err := s.data.Session(ctx, sessionID); err == nil {
 			sess.Activity = contracts.SessionInactive

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -135,14 +136,14 @@ func TestBuildProviderRegistryLeavesOutFakeOutsideTestMode(t *testing.T) {
 }
 
 // TestBuildProviderRegistryIncludesGoose pins the registration set main()
-// boots with: goose and hermes alongside the pre-existing three, proving the
-// extraction out of main() was lossless.
+// boots with: goose, hermes, codex and antigravity alongside the
+// pre-existing three, proving the extraction out of main() was lossless.
 func TestBuildProviderRegistryIncludesGoose(t *testing.T) {
 	reg, err := buildProviderRegistry(t.TempDir(), true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"claude-code", "kiro-cli", "goose", "hermes", "fake"} {
+	for _, name := range []string{"claude-code", "kiro-cli", "goose", "hermes", "codex", "antigravity", "fake"} {
 		p, err := reg.Get(name)
 		if err != nil {
 			t.Fatalf("Get(%q): %v", name, err)
@@ -440,4 +441,18 @@ func sameDir(a, b string) bool {
 	ra, _ := filepath.EvalSymlinks(a)
 	rb, _ := filepath.EvalSymlinks(b)
 	return ra == rb
+}
+
+// The Router's -fastmodel-* flags ride along to every Session Service
+// child, so in-session synthesis resolves the same endpoint; unset flags
+// pass nothing.
+func TestFastModelSessionArgs(t *testing.T) {
+	if got := fastModelSessionArgs("", "", ""); len(got) != 0 {
+		t.Errorf("no flags = %q", got)
+	}
+	got := fastModelSessionArgs("https://fm.example", "", "m")
+	want := []string{"-fastmodel-base-url", "https://fm.example", "-fastmodel-model", "m"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("args = %q, want %q", got, want)
+	}
 }

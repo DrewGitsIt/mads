@@ -53,6 +53,17 @@ func fgMain() {
 		fgSessionMain(os.Args[2:])
 		return
 	}
+	// A Fast Model completion spawns bare `goose acp` (complete.go): the
+	// argv and its completion-only env are recorded for the test.
+	if len(os.Args) == 2 && os.Args[1] == "acp" {
+		if root := os.Getenv("GOOSE_PATH_ROOT"); root != "" {
+			env := "GOOSE_DISABLE_SESSION_NAMING=" + os.Getenv("GOOSE_DISABLE_SESSION_NAMING") +
+				" GOOSE_MAX_TURNS=" + os.Getenv("GOOSE_MAX_TURNS")
+			_ = os.WriteFile(filepath.Join(root, "bare-acp-env"), []byte(env), 0o644)
+		}
+		fgServe()
+		return
+	}
 	// The argv assertion: the binding must spawn `goose acp --with-builtin
 	// developer` (the captured spawn shape) — this is what proves the
 	// Builtins knob reaches the child.
@@ -786,6 +797,19 @@ func fgServe() {
 			// notification; nothing in flight to stop in these scenarios
 
 		case "session/close":
+			respond(m.ID, map[string]any{})
+
+		case "session/delete":
+			// By id from any process, as goose 1.64 does (research
+			// acpdelete.py); the row and its messages go.
+			var p struct {
+				SessionID string `json:"sessionId"`
+			}
+			_ = json.Unmarshal(m.Params, &p)
+			if db != nil {
+				_, _ = db.Exec("DELETE FROM messages WHERE session_id = ?", p.SessionID)
+				_, _ = db.Exec("DELETE FROM sessions WHERE id = ?", p.SessionID)
+			}
 			respond(m.ID, map[string]any{})
 
 		default:

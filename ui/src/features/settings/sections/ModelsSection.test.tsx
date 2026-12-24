@@ -2,8 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeEventSource } from "../../../router/testFakeEventSource";
 import { resetDevicesForTests } from "../../../router/devices";
-import { ModelsSection } from "./ModelsSection";
-import { fixtureConfig } from "../../../router/fixtures";
+import { ModelsSection, fastModelFootprintText } from "./ModelsSection";
+import { fixtureConfig, fixtureProviders } from "../../../router/fixtures";
 import type { BehaviorInfo, ProviderInfo } from "../../../router/types";
 import type { UseConfig } from "../state/useConfig";
 
@@ -143,6 +143,30 @@ describe("ModelsSection", () => {
       render(<ModelsSection config={withProvider("goose")} />);
       await screen.findByTestId("provider-capability-tags");
       expect(screen.queryByTestId("provider-trust-note")).toBeNull();
+      expect(screen.queryByTestId("provider-trust-caveat")).toBeNull();
+    });
+
+    it("states Antigravity's reach at Read-only and Auto-review under the picker, and tags only what isn't native", async () => {
+      providerList = [...providers, fixtureProviders.find((p) => p.name === "antigravity")!];
+      render(<ModelsSection config={withProvider("antigravity")} />);
+      const tags = await screen.findByTestId("provider-capability-tags");
+      // Every trust level is native on agy: no trust tags, no full-trust note.
+      expect(within(tags).queryByText(/trust/i)).toBeNull();
+      expect(screen.queryByTestId("provider-trust-note")).toBeNull();
+      expect(screen.getAllByTestId("provider-trust-caveat").map((n) => n.textContent)).toEqual([
+        "Auto-review: Antigravity (Gemini) uses its own reviewer, which can approve routine commands — including re-running a sandbox-blocked command outside the sandbox — and asks you about the rest.",
+        "Read-only: Antigravity (Gemini) blocks project edits and commands, but may still write to system temp directories without asking.",
+      ]);
+    });
+
+    it("offers Antigravity as \"Antigravity (Gemini)\" and saves its registry id", async () => {
+      providerList = [...providers, fixtureProviders.find((p) => p.name === "antigravity")!];
+      const config = makeConfig();
+      render(<ModelsSection config={config} />);
+      fireEvent.click(screen.getByLabelText("Default provider"));
+      await waitFor(() => expect(screen.getByRole("option", { name: "Antigravity (Gemini)" })).toBeTruthy());
+      fireEvent.click(screen.getByRole("option", { name: "Antigravity (Gemini)" }));
+      expect(config.setDraft).toHaveBeenCalledWith(expect.objectContaining({ default_provider: "antigravity" }));
     });
 
     it("names a provider by its product where it has one, and still saves the registry id", async () => {
@@ -259,19 +283,78 @@ describe("ModelsSection", () => {
       render(<ModelsSection config={makeConfig()} />);
       const runsOn = screen.getByRole("radiogroup", { name: "Runs on" });
       expect(within(runsOn).getByRole("radio", { name: "My provider" }).getAttribute("aria-checked")).toBe("true");
-      await waitFor(() => expect(status().textContent).toMatch(/running via claude-code/));
+      await waitFor(() => expect(status().textContent).toMatch(/running via Claude Code/));
       expect(status().getAttribute("data-tone")).toBe("ok");
     });
 
-    it("is bad, naming the provider, when it can't do completions", async () => {
+    it("is bad, naming the provider, when it can't do completions (a Router without the provider list)", async () => {
       fastModelStatus = { mode: "provider", provider_name: "kiro-cli", provider_completer: false };
-      render(<ModelsSection config={makeConfig()} />);
+      render(<ModelsSection config={withProvider("kiro-cli")} />);
       await waitFor(() =>
         expect(status().textContent).toBe(
-          "kiro-cli can't do background completions. Use an API endpoint or switch provider. Until then, these are skipped: titles, summaries, digests, retros, commit messages.",
+          "kiro-cli can't run Fast Model jobs yet. Use an API endpoint or switch provider. Until then, these are skipped: titles, summaries, digests, retros, commit messages.",
         ),
       );
       expect(status().getAttribute("data-tone")).toBe("bad");
+    });
+
+    describe("the selected provider's support and footprint", () => {
+      beforeEach(() => {
+        fastModelStatus = {
+          mode: "provider",
+          provider_name: "claude-code",
+          provider_completer: true,
+          providers: [
+            { name: "claude-code", completer: true },
+            {
+              name: "antigravity",
+              completer: true,
+              footprint: { leaves_session: false, cleanup: "agy conversations clean", unasked_tools: ["read", "search"] },
+            },
+            { name: "hermes", completer: true, footprint: { leaves_session: false } },
+            { name: "goose", completer: false },
+          ],
+        };
+      });
+      const footprint = () => screen.queryByTestId("fast-model-footprint");
+
+      it("names the draft's provider and says what each call leaves behind", async () => {
+        render(<ModelsSection config={withProvider("antigravity")} />);
+        await waitFor(() => expect(status().getAttribute("data-tone")).toBe("ok"));
+        expect(status().textContent).toMatch(/^Fast Model is active, running via Antigravity \(Gemini\)\./);
+        expect(footprint()?.textContent).toBe(
+          "Deletes its own session after each call (agy conversations clean). Can read files and search the web without asking.",
+        );
+      });
+
+      it("says a provider that declares an empty footprint leaves nothing behind", async () => {
+        render(<ModelsSection config={withProvider("hermes")} />);
+        await waitFor(() => expect(footprint()?.textContent).toBe("Leaves nothing behind."));
+      });
+
+      it("doesn't claim nothing is left behind for a provider that takes no stance", async () => {
+        render(<ModelsSection config={withProvider("claude-code")} />);
+        await waitFor(() => expect(footprint()?.textContent).toBe("Doesn't say what each call leaves behind."));
+      });
+
+      it("says a provider without Completer can't run Fast Model jobs, with no footprint", async () => {
+        render(<ModelsSection config={withProvider("goose")} />);
+        await waitFor(() => expect(status().getAttribute("data-tone")).toBe("bad"));
+        expect(status().textContent).toMatch(/^goose can't run Fast Model jobs yet\./);
+        expect(footprint()).toBeNull();
+      });
+
+      it("shows no footprint outside My provider mode", async () => {
+        render(
+          <ModelsSection
+            config={makeConfig({
+              draft: { ...fixtureConfig, default_provider: "antigravity", fast_model_mode: "off" },
+            })}
+          />,
+        );
+        await screen.findByText(/3 providers/);
+        expect(footprint()).toBeNull();
+      });
     });
 
     it("is warn while dormant in endpoint mode without an endpoint", () => {
@@ -323,5 +406,19 @@ describe("ModelsSection", () => {
       fireEvent.click(screen.getByLabelText("Credential"));
       await waitFor(() => expect(screen.getByRole("option", { name: "OPENAI_API_KEY" })).toBeTruthy());
     });
+  });
+});
+
+describe("fastModelFootprintText", () => {
+  it("puts each kind of footprint in plain words", () => {
+    expect(fastModelFootprintText(undefined)).toBe("Doesn't say what each call leaves behind.");
+    expect(fastModelFootprintText({ leaves_session: false })).toBe("Leaves nothing behind.");
+    expect(fastModelFootprintText({ leaves_session: true })).toBe("Keeps a session record of each call.");
+    expect(fastModelFootprintText({ leaves_session: true, cleanup: "session/delete" })).toBe(
+      "Keeps a session record of each call, even after its cleanup (session/delete).",
+    );
+    expect(
+      fastModelFootprintText({ leaves_session: false, unasked_tools: ["read", "search", "execute"], note: "Uses its own model." }),
+    ).toBe("Can read files, search the web and run commands without asking. Uses its own model.");
   });
 });

@@ -287,6 +287,40 @@ describe("SessionDock", () => {
       expect(onChangeTrust).toHaveBeenCalledWith("auto_review");
     });
 
+    it("puts a provider's caveat in the level's tooltip, without a ⚠ (Antigravity's Read-only)", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation((input: URL) => {
+          const url = input.toString();
+          if (url.endsWith("/providers")) {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify([
+                  {
+                    name: "antigravity",
+                    matrix: { trust_limited: "native", trust_read_only: "native", trust_auto_review: "native" },
+                  },
+                ]),
+                { status: 200 },
+              ),
+            );
+          }
+          return Promise.resolve(new Response(JSON.stringify({ models: [] }), { status: 200 }));
+        }),
+      );
+      renderDock({ session: { ...fixtureSessions["session-active"], provider: "antigravity", trust: "limited" }, onChangeTrust: vi.fn() });
+      fireEvent.click(screen.getByRole("button", { name: "Trust: Limited" }));
+      // Matrix loaded: no level is warned about.
+      await waitFor(() => expect(screen.getByRole("option", { name: "Read-only" })).toBeTruthy());
+      expect(screen.getByRole("option", { name: "Read-only" }).getAttribute("title")).toBe(
+        "Blocks edits and commands entirely.\n" +
+          "Antigravity (Gemini) blocks project edits and commands, but may still write to system temp directories without asking.",
+      );
+      expect(screen.getByRole("option", { name: "Limited" }).getAttribute("title")).toBe(
+        "The agent asks you before running commands or other risky actions.",
+      );
+    });
+
     it("disables the restricted levels on a provider that runs at full trust only", async () => {
       vi.stubGlobal(
         "fetch",

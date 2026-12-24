@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/drewkidwell/mads/providers/provider"
 )
@@ -86,6 +87,10 @@ func (p *Provider) Complete(ctx context.Context, req provider.CompleteRequest) (
 	if model == "" {
 		model = DefaultCompleteModel
 	}
+	// A completion is a classifier call: bounded like codex's (60 s), so a
+	// wedged claude can't hold a Fast Model job open indefinitely.
+	ctx, cancel := context.WithTimeout(ctx, completeTimeout)
+	defer cancel()
 
 	scratch, err := os.MkdirTemp("", "mads-complete-*")
 	if err != nil {
@@ -110,11 +115,15 @@ func (p *Provider) Complete(ctx context.Context, req provider.CompleteRequest) (
 		"--strict-mcp-config",
 		"--mcp-config", emptyMCPConfig,
 		"--tools", "",
+		// No transcript under ~/.claude/projects: a completion is not a
+		// conversation anyone resumes (claude --help: "Don't save sessions to
+		// disk; they can't be resumed (only works with --print)").
+		"--no-session-persistence",
 	}
 
 	cmd := exec.CommandContext(ctx, p.bin(), args...)
 	cmd.Dir = scratch
-	cmd.Env = p.env(nil)
+	cmd.Env = completeEnv(p.env(nil))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
@@ -136,4 +145,31 @@ func (p *Provider) Complete(ctx context.Context, req provider.CompleteRequest) (
 		return provider.CompleteResult{}, err
 	}
 	return provider.CompleteResult{Text: res.Text, Usage: res.Usage}, nil
+}
+
+// CompleteFootprint declares that a Complete call leaves nothing behind:
+// --no-session-persistence keeps it out of ~/.claude/projects, --tools ""
+// and an empty --mcp-config give the model no tools, and the scratch cwd and
+// --settings file are removed when the call returns.
+func (p *Provider) CompleteFootprint() provider.CompleteFootprint {
+	return provider.CompleteFootprint{}
+}
+
+// completeTimeout bounds one Complete call end to end.
+const completeTimeout = 60 * time.Second
+
+// completeEnv is the Complete child's environment: base with extended
+// thinking off. claude -p thinks by default, which on a classifier prompt
+// is nearly all of the cost — a 5-word title took 619 output tokens and
+// 5.8 s on haiku with thinking, 23 tokens and 0.75 s with
+// MAX_THINKING_TOKENS=0 (2026-12-23 probe; --effort low still thought,
+// and combining the two failed). Any inherited value is overridden.
+func completeEnv(base []string) []string {
+	out := make([]string, 0, len(base)+1)
+	for _, e := range base {
+		if !strings.HasPrefix(e, "MAX_THINKING_TOKENS=") {
+			out = append(out, e)
+		}
+	}
+	return append(out, "MAX_THINKING_TOKENS=0")
 }

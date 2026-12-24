@@ -12,6 +12,7 @@ import { render, screen, fireEvent, waitFor, within } from "@testing-library/rea
 import type { ReactNode } from "react";
 import { ConversationTab } from "./ConversationTab";
 import { FakeRouterClient } from "../router/fixtures";
+import { SessionWakeError } from "../router/client";
 import { FakeEventSource } from "../router/testFakeEventSource";
 import { HostScopeProvider } from "../router/hostScope";
 import type { SessionAuth, SessionHost, TranscriptMessage } from "../router/types";
@@ -86,11 +87,21 @@ const authFailed: TranscriptMessage[] = [
   },
 ];
 
-function mount(client: FakeRouterClient, host?: SessionHost, transcript = authFailed) {
+function mount(client: FakeRouterClient, host?: SessionHost, transcript = authFailed, sessionId = "session-active") {
   vi.spyOn(client, "getTranscriptPage").mockResolvedValue(page(transcript));
   const wrap = (node: ReactNode) => (host ? <HostScopeProvider host={host}>{node}</HostScopeProvider> : node);
-  const view = render(wrap(<ConversationTab sessionId="session-active" routerClient={client} />));
-  return { rerender: () => view.rerender(wrap(<ConversationTab sessionId="session-active" routerClient={client} />)) };
+  const view = render(wrap(<ConversationTab sessionId={sessionId} routerClient={client} />));
+  return { rerender: () => view.rerender(wrap(<ConversationTab sessionId={sessionId} routerClient={client} />)) };
+}
+
+// The Router's answer to a send whose wake the harness refused signed out.
+const refusedAtStart = () => new SessionWakeError("wake session: the agent's login is signed out", "sign_in_required", true);
+
+async function sendFromComposer(text: string) {
+  const textarea = (await screen.findByPlaceholderText(/message the agent/i)) as HTMLTextAreaElement;
+  fireEvent.change(textarea, { target: { value: text } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  return textarea;
 }
 
 describe("ConversationTab — Sign in", () => {
@@ -139,6 +150,105 @@ describe("ConversationTab — Sign in", () => {
       ),
     ).toBeTruthy();
     expect(send).not.toHaveBeenCalled();
+  });
+
+  // A sleeping session whose harness refuses to start signed out (agy's
+  // session/new): no turn runs, so the send itself is the failed message.
+  it("a send refused at the agent's start is a failed message with Sign in, and signing in resends it", async () => {
+    const client = new FakeRouterClient();
+    const bounce = vi.spyOn(client, "bounce");
+    const send = vi.spyOn(client, "sendMessage").mockRejectedValueOnce(refusedAtStart());
+    mount(client, undefined, [], "session-inactive");
+    const textarea = await sendFromComposer("are you there?");
+
+    const label = await screen.findByText("Signed out of Claude Code");
+    expect(label.getAttribute("title")).toBe("wake session: the agent's login is signed out");
+    expect(screen.getByText("are you there?")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.queryByText("Couldn't send your message")).toBeNull();
+    expect(textarea.value).toBe("");
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    fireEvent.click(screen.getByRole("button", { name: "Login exited 0" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send).toHaveBeenLastCalledWith("session-inactive", expect.objectContaining({ text: "are you there?" }));
+    // Asleep: no process to restart; the resend wakes a fresh one.
+    expect(bounce).not.toHaveBeenCalled();
+  });
+
+  // A new session whose first start was refused signed out: the create kept
+  // it asleep (POST /sessions answered 201), so the launchpad opened it,
+  // provisioning, with the goal to auto-send — and that send's wake is
+  // refused the same way.
+  it("a new session's opening send refused at start is a failed message with Sign in", async () => {
+    const client = new FakeRouterClient();
+    vi.spyOn(client, "getTranscriptPage").mockResolvedValue(page([]));
+    // The refused start's history: setup began, then the exit put the
+    // record to sleep.
+    vi.spyOn(client, "getEvents").mockResolvedValue([
+      {
+        seq: 1,
+        timestamp: "2026-12-23T00:00:00Z",
+        type: "session.provisioning",
+        session_id: "session-inactive",
+        actor: "session",
+        payload: { step: "worktree" },
+      },
+      {
+        seq: 2,
+        timestamp: "2026-12-23T00:00:01Z",
+        type: "session.activity_changed",
+        session_id: "session-inactive",
+        actor: "router",
+        payload: { from: "active", to: "inactive" },
+      },
+    ]);
+    const send = vi.spyOn(client, "sendMessage").mockRejectedValueOnce(refusedAtStart());
+    const onProvisioningDone = vi.fn();
+    render(
+      <ConversationTab
+        sessionId="session-inactive"
+        routerClient={client}
+        provisioning
+        onProvisioningDone={onProvisioningDone}
+        pendingFirstMessage="fix the deploy script"
+      />,
+    );
+
+    await waitFor(() =>
+      expect(send).toHaveBeenCalledWith("session-inactive", expect.objectContaining({ text: "fix the deploy script" })),
+    );
+    expect(await screen.findByText("Signed out of Claude Code")).toBeTruthy();
+    expect(screen.getByText("fix the deploy script")).toBeTruthy();
+    expect(screen.queryByText("Couldn't send your message")).toBeNull();
+    // The start is over, so the provisioning strip goes.
+    await waitFor(() => expect(onProvisioningDone).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    fireEvent.click(screen.getByRole("button", { name: "Login exited 0" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send).toHaveBeenLastCalledWith("session-inactive", expect.objectContaining({ text: "fix the deploy script" }));
+  });
+
+  it("a Retry refused at start again folds into a new failed message", async () => {
+    const client = new FakeRouterClient();
+    vi.spyOn(client, "sendMessage").mockRejectedValue(refusedAtStart());
+    mount(client, undefined, [], "session-inactive");
+    await sendFromComposer("are you there?");
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("1 failed attempt")).toBeTruthy();
+    expect(screen.getAllByText("are you there?")).toHaveLength(1);
+    expect(screen.getByText("Signed out of Claude Code")).toBeTruthy();
+  });
+
+  it("any other failed wake keeps the composer text and the toast, as before", async () => {
+    const client = new FakeRouterClient();
+    vi.spyOn(client, "sendMessage").mockRejectedValue(new SessionWakeError("wake session: boom", "spawn_failed", true));
+    mount(client, undefined, [], "session-inactive");
+    const textarea = await sendFromComposer("hello");
+    expect(await screen.findByText("Couldn't send your message")).toBeTruthy();
+    expect(screen.queryByText("Signed out of Claude Code")).toBeNull();
+    expect(textarea.value).toBe("hello");
   });
 
   it("a remote session says the login is on its host, and closes with the toast once the host signs in", async () => {

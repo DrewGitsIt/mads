@@ -265,3 +265,28 @@ func TestCheckProviderBinary_Hermes(t *testing.T) {
 		t.Errorf("checkProviderBinary(hermes) = %+v, want healthy with Detail %q", check, "hermes v0.22.2")
 	}
 }
+
+// TestCheckProviderBinary_Antigravity proves the antigravity row end to end
+// with a stand-in: the catalog's agy.yaml supplies the probe, `agy
+// --version`, which prints the bare version (agy 1.6.3, local, no network)
+// and needs no Ready hook — it sets nothing up.
+func TestCheckProviderBinary_Antigravity(t *testing.T) {
+	bin := t.TempDir()
+	script := filepath.Join(bin, "agy")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho 1.6.3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("HOME", t.TempDir()) // keep binlocate's ~/.local/bin fallback out of it
+	spec, ok := knownProviderBinaries["antigravity"]
+	if !ok {
+		t.Fatal("no antigravity entry in knownProviderBinaries")
+	}
+	if spec.Ready != nil {
+		t.Error("antigravity has a Ready hook; `agy --version` needs none")
+	}
+	check := checkProviderBinary(context.Background(), "antigravity", spec)
+	if !check.Healthy || check.Detail != "antigravity v1.6.3" {
+		t.Errorf("checkProviderBinary(antigravity) = %+v, want healthy with Detail %q", check, "antigravity v1.6.3")
+	}
+}

@@ -21,6 +21,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/dataclient"
 	"github.com/drewkidwell/mads/pkg/pipelinerun"
 	"github.com/drewkidwell/mads/pkg/shellenv"
+	"github.com/drewkidwell/mads/providers/agycli"
 	"github.com/drewkidwell/mads/providers/claudecode"
 	"github.com/drewkidwell/mads/providers/codexcli"
 	"github.com/drewkidwell/mads/providers/fake"
@@ -40,7 +41,7 @@ func cmdRun(args []string, out io.Writer) error {
 	workspace := fs.String("workspace", ".", "workspace repo the run works in")
 	tplName := fs.String("template", "default-implementation", "pipeline template (registry name)")
 	exclude := fs.String("exclude", "", "comma-separated task IDs to leave out of the run (dependents stranded only by them are left out too; neither makes the run incomplete)")
-	providerName := fs.String("provider", "claude-code", "agent provider: claude-code, kiro-cli, goose, hermes, codex, or fake")
+	providerName := fs.String("provider", "claude-code", "agent provider: claude-code, kiro-cli, goose, hermes, codex, antigravity, or fake")
 	model := fs.String("model", "", "model override for agent stages")
 	concurrency := fs.Int("concurrency", 5, "simultaneous tasks — agent stages run in parallel up to "+
 		"this cap; dependencies express prerequisites, not anti-collision. Integration is always "+
@@ -237,6 +238,14 @@ func resolveProvider(name, claudeArgs, kiroArgs, gooseArgs, codexArgs, fakeScena
 		// danger-full-access, approvals never); codex has no CLI flag that
 		// app-server threads would need on top.
 		return codexcli.New(codexcli.Config{ExtraArgs: strings.Fields(codexArgs)}), nil
+	case agycli.Name:
+		// No -agy-args: the adapter spawns exactly `agy acp` and takes no
+		// extra args by design (Antigravity terms §6 — no --app-data-dir,
+		// --gemini-dir or --dangerously-skip-permissions can reach it).
+		// Pipeline one-shots run at full trust, which agy serves in its
+		// `default` mode with the engine allowing each ask. The user's own
+		// agy login (real HOME; the Keychain on macOS) supplies auth.
+		return agycli.New(agycli.Config{}), nil
 	default:
 		return nil, fmt.Errorf("unknown provider %q", name)
 	}

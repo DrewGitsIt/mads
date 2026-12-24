@@ -483,7 +483,7 @@ func (s *server) draftCommitMessage(ctx context.Context, id, repo string, paths 
 		prompt += fmt.Sprintf("The diff below was cut at %d KB; describe the change from what is shown and the file list.\n\n", sessionwt.DraftDiffLimit>>10)
 	}
 	prompt += "Diff:\n" + diff
-	text, _, err := fm.DoText(ctx, fastmodel.Job{System: commitDraftSystem, Prompt: prompt})
+	text, _, err := fm.DoText(fastmodel.WithScope(ctx, fastmodel.Scope{SessionID: id}), fastmodel.Job{System: commitDraftSystem, Prompt: prompt, Kind: "commit_draft"})
 	if errors.Is(err, fastmodel.ErrBackendUnconfigured) {
 		return "", false, &sessionwt.CommitRefusal{Body: contracts.CommitError{
 			Code: contracts.CommitNoFastModel, Error: "No Fast Model is configured to write commit messages.",

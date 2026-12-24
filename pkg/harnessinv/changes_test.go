@@ -120,7 +120,7 @@ func TestDetectOnlyHarnessesAreNotTracked(t *testing.T) {
 	ctx := context.Background()
 	svc, rec := newTrackedService(t, d, newProbe(nil))
 	svc.Inventory(ctx)
-	d.install(filepath.Join(d.path1, "gemini"))
+	d.install(filepath.Join(d.path1, "qwen"))
 	svc.Inventory(ctx)
 	if got := rec.take(); len(got) != 0 {
 		t.Errorf("a detect-only harness raised %+v", got)

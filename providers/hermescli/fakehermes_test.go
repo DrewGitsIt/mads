@@ -135,6 +135,10 @@ var fhModes = []map[string]string{
 }
 
 func fhMain() {
+	if len(os.Args) == 5 && os.Args[1] == "sessions" && os.Args[2] == "delete" && os.Args[3] == "--yes" {
+		fhDelete(os.Args[4])
+		return
+	}
 	if len(os.Args) != 1 {
 		fhFail("argv = %v, want no arguments (hermes-acp takes none)", os.Args[1:])
 	}
@@ -152,6 +156,25 @@ func fhMain() {
 		return
 	}
 	(&fakeHermes{db: db, model: "copilot:gpt-4.1", mode: "default"}).serve()
+}
+
+// fhDelete is `hermes sessions delete --yes <id>` (the stand-in serves the
+// CLI too, Config.CLIBin): the session's rows go; an unknown id prints
+// hermes's "No session '<id>'" and exits 1 (sessions_cmd.py _not_found).
+func fhDelete(id string) {
+	db, err := openTestStore(filepath.Join(os.Getenv("HERMES_HOME"), "state.db"))
+	if err != nil {
+		fhFail("store: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	res, _ := db.Exec("DELETE FROM sessions WHERE id = ?", id)
+	if n, _ := res.RowsAffected(); n == 0 {
+		fmt.Printf("No session '%s'. Run: hermes sessions list to find the id.\n", id)
+		_ = db.Close()
+		os.Exit(1)
+	}
+	_, _ = db.Exec("DELETE FROM messages WHERE session_id = ?", id)
+	fmt.Printf("Deleted session '%s'.\n", id)
 }
 
 // fhReplay serves a survey capture pair — <prefix>.wire.jsonl (the client's

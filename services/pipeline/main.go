@@ -29,6 +29,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/localguard"
 	"github.com/drewkidwell/mads/pkg/pipelinerun"
 	"github.com/drewkidwell/mads/pkg/sessionwt"
+	"github.com/drewkidwell/mads/providers/agycli"
 	"github.com/drewkidwell/mads/providers/claudecode"
 	"github.com/drewkidwell/mads/providers/codexcli"
 	"github.com/drewkidwell/mads/providers/fake"
@@ -140,6 +141,20 @@ func buildProviderRegistry(madsHome string, mode agentenv.Mode, passthrough, cre
 		Env:            credEnv,
 	})); err != nil {
 		return nil, fmt.Errorf("register codex provider: %w", err)
+	}
+	// agy has no home variable to pass through: it finds its login under
+	// the real HOME (an empty one is signed out — mac-auth-required.jsonl
+	// line 4), and on macOS in the user's Keychain, which HOME reaches.
+	// HOME is on agentenv's base allowlist, so isolated mode needs nothing
+	// extra; the profile's passthrough applies as given. Nothing points agy
+	// at another home (no --app-data-dir/--gemini-dir: Antigravity terms
+	// §6), and its own update and auto-compact settings are left alone.
+	if err := reg.Register(agycli.New(agycli.Config{
+		EnvMode:        mode,
+		EnvPassthrough: passthrough,
+		Env:            credEnv,
+	})); err != nil {
+		return nil, fmt.Errorf("register antigravity provider: %w", err)
 	}
 	fakeOpt := fake.WithTranscriptDir(filepath.Join(madsHome, "fake-transcripts"))
 	fakeProv := fake.New(fakeOpt)

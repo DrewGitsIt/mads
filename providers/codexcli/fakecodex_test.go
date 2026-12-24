@@ -62,6 +62,8 @@ type fcThread struct {
 	Items    []itemEntry `json:"items"`
 	Turns    []fcStored  `json:"turns"`
 
+	Ephemeral bool `json:"ephemeral,omitempty"`
+
 	turn   *fcTurn
 	totals tokenBreakdown
 }
@@ -182,6 +184,9 @@ func (srv *fcServer) newID() string {
 func (srv *fcServer) path(id string) string { return filepath.Join(srv.store, id+".json") }
 
 func (srv *fcServer) save(th *fcThread) {
+	if th.Ephemeral && os.Getenv("MADS_FAKE_CODEX_EPHEMERAL_PATH") != "1" {
+		return // nothing persisted, as codex's ephemeral threads
+	}
 	b, _ := json.Marshal(th)
 	_ = os.WriteFile(srv.path(th.ID), b, 0o600)
 }
@@ -298,6 +303,16 @@ func (srv *fcServer) handle(line []byte) {
 			data = append(data, map[string]any{"id": t.ID, "items": []any{}, "itemsView": "notLoaded", "status": t.Status, "error": t.Error})
 		}
 		srv.result(m.ID, map[string]any{"data": data, "nextCursor": nil, "backwardsCursor": nil})
+	case "thread/delete":
+		tid := str("threadId")
+		srv.mu.Lock()
+		delete(srv.threads, tid)
+		srv.mu.Unlock()
+		if err := os.Remove(srv.path(tid)); err != nil {
+			srv.fail(m.ID, -32600, "no thread "+tid)
+			return
+		}
+		srv.result(m.ID, map[string]any{})
 	case "turn/start":
 		th := srv.load(str("threadId"))
 		if th == nil {
@@ -391,6 +406,26 @@ func (srv *fcServer) threadOpen(id json.RawMessage, method string, p map[string]
 			return
 		}
 	}
+	var ephemeral, isolated bool
+	_ = json.Unmarshal(p["ephemeral"], &ephemeral)
+	_ = json.Unmarshal(p["isolatedDynamicTools"], &isolated)
+	if isolated {
+		// codex 0.180.0's rules, as probed 2026-12-23
+		// (/tmp/fm-research-codex/logs C0, C1).
+		if os.Getenv("MADS_FAKE_CODEX_NO_ISOLATED") == "1" {
+			srv.fail(id, -32600, "unknown field `isolatedDynamicTools`")
+			return
+		}
+		if string(p["baseInstructions"]) == "" || string(p["baseInstructions"]) == "null" ||
+			string(p["developerInstructions"]) == "" || string(p["developerInstructions"]) == "null" {
+			srv.fail(id, -32600, "isolated dynamic tools require explicit baseInstructions and developerInstructions")
+			return
+		}
+		if method != "thread/start" || !ephemeral || string(p["environments"]) != "[]" {
+			srv.fail(id, -32600, "explicit isolation requires a fresh ephemeral thread without environments, capability roots or inherited settings")
+			return
+		}
+	}
 	var th *fcThread
 	switch method {
 	case "thread/start":
@@ -407,6 +442,7 @@ func (srv *fcServer) threadOpen(id json.RawMessage, method string, p map[string]
 		}
 	}
 	th.Cwd, th.Sandbox, th.Approval = cwd, sandbox, approval
+	th.Ephemeral = ephemeral
 	srv.mu.Lock()
 	srv.threads[th.ID] = th
 	srv.mu.Unlock()
@@ -415,8 +451,19 @@ func (srv *fcServer) threadOpen(id json.RawMessage, method string, p map[string]
 	if model == "" {
 		model = "gpt-5.6-terra"
 	}
-	thread := map[string]any{"id": th.ID, "cwd": cwd, "path": filepath.Join(srv.store, th.ID+".json"), "status": map[string]any{"type": "idle"}}
-	srv.result(id, map[string]any{"thread": thread, "model": model, "approvalPolicy": approval, "sandbox": map[string]any{"type": sandbox}})
+	// An ephemeral thread has no record: path null, as codex answers —
+	// unless MADS_FAKE_CODEX_EPHEMERAL_PATH=1 plays a codex that persisted
+	// one anyway (it is then saved, for thread/delete to remove).
+	var path any = filepath.Join(srv.store, th.ID+".json")
+	if ephemeral && os.Getenv("MADS_FAKE_CODEX_EPHEMERAL_PATH") != "1" {
+		path = nil
+	}
+	thread := map[string]any{"id": th.ID, "cwd": cwd, "path": path, "ephemeral": ephemeral, "status": map[string]any{"type": "idle"}}
+	res := map[string]any{"thread": thread, "model": model, "approvalPolicy": approval, "sandbox": map[string]any{"type": sandbox}}
+	if isolated {
+		res["isolatedDynamicTools"] = true
+	}
+	srv.result(id, res)
 	srv.notify("thread/started", map[string]any{"thread": thread})
 }
 
@@ -528,6 +575,12 @@ func (srv *fcServer) runTurn(th *fcThread, turn *fcTurn, text, clientID string) 
 		ws.Results = json.RawMessage(`[{"type":"text_result","title":"Release History","url":"https://go.dev/doc/devel/release"}]`)
 		srv.complete(th, turn, ws)
 		srv.reply(th, turn, "final_answer", "Go is current.")
+	case "mcp":
+		mc := threadItem{Type: "mcpToolCall", ID: "exec-" + srv.newID(), Server: "node_repl", Tool: "js", Status: "inProgress"}
+		srv.item(th, turn, mc, false)
+		mc.Status = "completed"
+		srv.complete(th, turn, mc)
+		srv.reply(th, turn, "final_answer", "2")
 	case "attempt-write":
 		status = srv.attemptWrite(th, turn)
 	case "attempt-shell":

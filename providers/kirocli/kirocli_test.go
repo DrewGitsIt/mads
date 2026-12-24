@@ -221,15 +221,6 @@ func TestRegistersCleanly(t *testing.T) {
 	}
 }
 
-// TestNoCompleter proves kiro-cli does not implement provider.Completer:
-// Fast Model's "use my provider" resolution must go dormant for this
-// provider rather than silently falling back to something non-hermetic.
-func TestNoCompleter(t *testing.T) {
-	if _, ok := any(New(Config{})).(provider.Completer); ok {
-		t.Fatal("kirocli.Provider implements provider.Completer, want false (dormant path expected)")
-	}
-}
-
 // `chat --no-interactive` takes no session to continue: a resumed one-shot
 // is refused with the typed error before anything spawns, never run fresh.
 func TestOneShotResumeIsRefused(t *testing.T) {

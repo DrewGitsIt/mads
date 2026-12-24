@@ -213,6 +213,12 @@
   font-weight: 600;
 }
 
+/* A provider's caveat on a level it does run (trustLevels levelNote): no ⚠, not warn-coloured. */
+.trustNote {
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--line-soft);
+}
+
 .trustWarning {
   display: flex;
   align-items: baseline;

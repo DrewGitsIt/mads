@@ -61,6 +61,10 @@ type Config struct {
 	// extensions; 1.48 unions them — the explicit flag is correct on both).
 	// An explicit empty slice loads none.
 	Builtins []string
+	// StateDir is where the binding keeps its mads-side state — the Fast
+	// Model completion ledger (complete.go). Empty: $MADS_HOME/providers/
+	// goose. Tests point it at a temp dir.
+	StateDir string
 }
 
 // Provider is the goose adapter. Registry name "goose"
@@ -207,6 +211,8 @@ func (p *Provider) engineConfig() acprpc.Config {
 		// turn's last message before the prompt response (4-37 ms after
 		// its last chunk).
 		Settle: acprpc.SettlePoints{ToolDone: true, PromptResponse: true},
+		// Fast Model completions (complete.go).
+		Complete: p.completeConfig(),
 	}
 }
 

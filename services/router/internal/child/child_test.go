@@ -8,12 +8,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/drewkidwell/mads/pkg/childsock"
 	"github.com/drewkidwell/mads/pkg/testleakcheck"
+	"github.com/drewkidwell/mads/providers/provider"
 )
 
 var testChildBin string
@@ -149,6 +151,24 @@ func TestExternalKillIsUnexpected(t *testing.T) {
 func TestSpawnEmptyArgv(t *testing.T) {
 	if _, err := Spawn(context.Background(), "empty", sockPath(t, "empty"), nil, nil, nil); err == nil {
 		t.Fatal("Spawn with empty argv: want error, got nil")
+	}
+}
+
+// TestSpawnSignInRequiredExit: a child that exits
+// childsock.ExitSignInRequired before ready reads as
+// provider.ErrSignInRequired; any other early exit doesn't.
+func TestSpawnSignInRequiredExit(t *testing.T) {
+	for _, tc := range []struct {
+		status string
+		want   bool
+	}{{strconv.Itoa(childsock.ExitSignInRequired), true}, {"1", false}} {
+		_, err := Spawn(context.Background(), "exit"+tc.status, sockPath(t, "exit"+tc.status), []string{"/bin/sh", "-c", "exit " + tc.status}, nil, nil)
+		if err == nil {
+			t.Fatalf("exit %s: Spawn succeeded", tc.status)
+		}
+		if got := errors.Is(err, provider.ErrSignInRequired); got != tc.want {
+			t.Errorf("exit %s: errors.Is(%v, ErrSignInRequired) = %v, want %v", tc.status, err, got, tc.want)
+		}
 	}
 }
 

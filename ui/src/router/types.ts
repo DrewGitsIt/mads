@@ -2249,6 +2249,26 @@ export interface FastModelStatus {
   mode: FastModelMode;
   provider_name?: string;
   provider_completer: boolean;
+  // Every registered provider's Fast Model support, so Settings can speak
+  // to a provider picked in an unsaved draft. Absent from older Routers.
+  providers?: FastModelProviderStatus[];
+}
+
+// mirrors config.go's fastModelProviderStatus: whether the provider
+// implements provider.Completer and, if it declares one, what each call
+// leaves behind (provider.CompleteFootprint). No footprint means the
+// provider takes no stance, not that it leaves nothing.
+export interface FastModelProviderStatus {
+  name: string;
+  completer: boolean;
+  footprint?: FastModelFootprint;
+}
+
+export interface FastModelFootprint {
+  leaves_session: boolean;
+  cleanup?: string;
+  unasked_tools?: string[];
+  note?: string;
 }
 
 // mirrors pkg/contracts/profile.go ProfileSnapshot — a sparse, per-field

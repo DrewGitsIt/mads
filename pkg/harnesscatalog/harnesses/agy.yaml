@@ -1,0 +1,35 @@
+# Antigravity CLI, shown as "Antigravity (Gemini)". The adapter drives
+# `agy acp`. Sources: docs/ANTIGRAVITY-ADAPTER-DESIGN.md §"Sign-in" and
+# §"Registration and plumbing"; observed on agy 1.6.3 (macOS arm64 and
+# Pop!_OS x86-64), 2026-12-23.
+schema: 1
+id: agy
+display_name: Antigravity (Gemini)
+adapter: antigravity
+bin: agy
+locations:
+  - ~/.local/bin/agy             # install.sh's default on macOS and Linux
+version:
+  args: [--version]              # bare "1.6.3", local, no network
+  parse: semverish
+config:
+  home: ~/.gemini/antigravity-cli
+auth:
+  # Existence only: mads never opens it (Antigravity terms §6: agy's login
+  # is never read, copied or moved). Not `agy login --status`, which
+  # verifies the token against oauth2.googleapis.com.
+  - file: antigravity-oauth-token-unified
+    means: signed_in
+    note: Linux; macOS keeps the login in the Keychain instead
+channels:
+  # The installer writes the binary itself there: its realpath is the link.
+  - { match: /.local/bin/agy, channel: agy-installer }
+install:
+  url: https://antigravity.google/docs/getting-started?tab=cli
+  command: curl -fsSL https://antigravity.google/cli/install.sh | bash
+  hint: install the Antigravity CLI and ensure `agy` is on PATH (the installer puts it in ~/.local/bin/agy)
+updates:
+  # No public latest-version source (closed-source binary). agy also
+  # updates itself unless AGY_CLI_DISABLE_AUTO_UPDATE is set.
+  channels:
+    agy-installer: { run: [update] }

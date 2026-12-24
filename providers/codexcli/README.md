@@ -175,6 +175,41 @@ the alternative: one process per turn too, but no deltas (whole items,
 rate-limit failure (`codexErrorInfo` `usageLimitExceeded` /
 `rateLimitExceeded`) returns `*provider.RateLimitError`.
 
+## Complete (Fast Model)
+
+`Complete` (`provider.Completer`, `complete.go`) is the hermetic one-shot
+the Fast Model runs on codex. Probed against codex-cli 0.180.0
+(2026-12-23):
+
+- a throwaway `codex app-server` (argv exactly `app-server`, never
+  `Config.ExtraArgs`) in an `os.MkdirTemp` scratch dir, removed after;
+  bounded close and the usual reaping;
+- `thread/start` with `ephemeral: true` (path null; no rollout, no thread
+  row, not in `thread/list`) and `isolatedDynamicTools: true`
+  (experimental: no built-in tools, no MCP, no codex system prompt — ~300
+  input tokens instead of ~13,100), which demands `baseInstructions`
+  (`req.System`, replacing codex's whole prompt), `developerInstructions`
+  (`""`) and `environments: []`; plus `sandbox: read-only`,
+  `approvalPolicy: untrusted` and the scratch trust override;
+- `turn/start` at `effort: low`; the answer is the final `agentMessage`,
+  usage from `thread/tokenUsage/updated`; model default `gpt-6-luna`
+  (`DefaultCompleteModel`), `req.Model` overrides; 60 s overall timeout;
+- a codex that refuses the isolated start (any JSON-RPC error) gets one
+  retry without isolation and with a "no tools" guard closing the system
+  prompt. There web search and MCP tools can start unasked, so the call
+  stops at the first tool item and returns `*provider.CompleteToolUseError`
+  — `Refused` for an approval mads declined, not for a tool codex ran on
+  its own. Every approval is declined, in either mode;
+- a thread that comes back with a non-null path is deleted
+  (`thread/delete`, this call's own id only).
+
+`CompleteFootprint` declares the isolated case — nothing left, no unasked
+tools — and names the fallback in its Note. `MaxOutputTokens` is
+unenforced; `JSONSchemaHint` unused (validation is the fastmodel layer's).
+`TestRealCodexComplete` (under `MADS_CODEX_SMOKE=1`) runs three real calls
+on the user's own codex home and checks the rollout count, `thread/list`
+and `config.toml` are unchanged.
+
 ## Testing without codex installed
 
 - `fakecodex_test.go` re-execs the test binary as a scripted

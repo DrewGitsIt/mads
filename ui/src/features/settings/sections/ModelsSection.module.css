@@ -13,6 +13,13 @@
   letter-spacing: 0.04em;
 }
 
+/* What a Fast Model call on the provider leaves behind: under the status. */
+.footprint {
+  display: block;
+  margin-top: 2px;
+  color: var(--text3);
+}
+
 /* The provider picker, with what that provider can't do natively under it. */
 .provider {
   display: flex;

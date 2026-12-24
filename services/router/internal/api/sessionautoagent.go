@@ -9,6 +9,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/dataclient"
 	"github.com/drewkidwell/mads/pkg/personapick"
+	"github.com/drewkidwell/mads/providers/fastmodel"
 )
 
 // resolveAutoAgent is interactive session-start's agent="auto" path: pick
@@ -70,7 +71,7 @@ func (s *server) resolveAutoAgent(ctx context.Context, sess *contracts.Session, 
 		cands = append(cands, personapick.Candidate{ID: defaultPersonaID})
 	}
 
-	res, perr := personapick.AutoPick(ctx, s.jobs.FastModel(), personapick.Request{
+	res, perr := personapick.AutoPick(fastmodel.WithScope(ctx, fastmodel.Scope{SessionID: sess.ID}), s.jobs.FastModel(), personapick.Request{
 		OpeningPrompt:   openingPrompt,
 		Candidates:      cands,
 		FallbackPersona: fallback,

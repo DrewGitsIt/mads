@@ -6,7 +6,9 @@ import {
   fullTrustOnlyNote,
   providerLabel,
   topCapabilityTags,
+  trustCaveatNotes,
 } from "./providerBehaviors";
+import { fixtureProviderBehaviors, fixtureProviders } from "../../router/fixtures";
 import type { BehaviorInfo, ProviderInfo } from "../../router/types";
 
 const behaviors: BehaviorInfo[] = [
@@ -32,6 +34,10 @@ describe("providerLabel", () => {
   it("names the Codex CLI so it reads as ChatGPT's too", () => {
     expect(providerLabel("codex")).toBe("Codex (ChatGPT)");
     expect(providerLabel("claude-code")).toBe("Claude Code");
+  });
+
+  it("names the Antigravity CLI so it reads as Gemini's too", () => {
+    expect(providerLabel("antigravity")).toBe("Antigravity (Gemini)");
   });
 
   it("keeps ids that already read as names", () => {
@@ -107,5 +113,28 @@ describe("differingBehaviors", () => {
     const fake: ProviderInfo = { name: "fake", matrix: { ...goose.matrix, branching: "native" } };
     const rows = differingBehaviors([goose, fake], behaviors).map((b) => b.behavior);
     expect(rows).toEqual(["branching", "mcp_servers", "trust_read_only"]);
+  });
+});
+
+describe("trustCaveatNotes", () => {
+  const antigravity = fixtureProviders.find((p) => p.name === "antigravity")!;
+
+  it("states Antigravity's reach at Auto-review and Read-only, led by the level", () => {
+    expect(trustCaveatNotes(antigravity)).toEqual([
+      "Auto-review: Antigravity (Gemini) uses its own reviewer, which can approve routine commands — including re-running a sandbox-blocked command outside the sandbox — and asks you about the rest.",
+      "Read-only: Antigravity (Gemini) blocks project edits and commands, but may still write to system temp directories without asking.",
+    ]);
+  });
+
+  it("says nothing for a provider with no caveats", () => {
+    expect(trustCaveatNotes(goose)).toEqual([]);
+  });
+
+  it("tags only what Antigravity doesn't do natively", () => {
+    expect(capabilityTags(antigravity, fixtureProviderBehaviors).map((t) => t.label)).toEqual([
+      "One-shot emulated",
+      "No terminal mode",
+      "No folder reroot",
+    ]);
   });
 });

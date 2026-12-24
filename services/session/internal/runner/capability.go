@@ -222,7 +222,7 @@ func (r *Runner) setupOrchestrate(ctx context.Context, sess contracts.Session) (
 	// AlwaysLoad: the tools are how the user meant this session to reach its
 	// linked sessions, so they belong in the prompt from the start, not
 	// behind a tool search the agent may never run (2026-10-19).
-	return &provider.MCPServerRef{Name: linkToolsServerName, Command: c.Config.Command, Env: env, AlwaysLoad: true}, nil
+	return &provider.MCPServerRef{Name: linkToolsServerName, Command: c.Config.Command, Env: env, AlwaysLoad: true, Builtin: true}, nil
 }
 
 // RefreshOrchestrate re-evaluates this session's held orchestrate grants

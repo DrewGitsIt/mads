@@ -53,6 +53,7 @@ type fkMessage struct {
 	Method  string          `json:"method,omitempty"`
 	Params  json.RawMessage `json:"params,omitempty"`
 	Result  json.RawMessage `json:"result,omitempty"`
+	Error   json.RawMessage `json:"error,omitempty"`
 }
 
 // fkArgs is a loose parse of the kiro-cli flags the adapter uses.
@@ -389,6 +390,14 @@ func fkACP() {
 
 		case "session/cancel":
 			// No turn in flight to interrupt outside the slow branch above.
+
+		default:
+			// A spec agent answers a request it doesn't serve (session/delete:
+			// kiro documents none) with method-not-found.
+			if len(m.ID) > 0 {
+				raw, _ := json.Marshal(map[string]any{"code": -32601, "message": "Method not found"})
+				fkSend(fkMessage{JSONRPC: "2.0", ID: m.ID, Error: raw})
+			}
 		}
 	}
 }

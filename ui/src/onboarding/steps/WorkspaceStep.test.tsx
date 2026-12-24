@@ -82,6 +82,13 @@ describe("WorkspaceStep", () => {
     );
   });
 
+  it("names a provider by its product, e.g. Antigravity (Gemini), and keeps the registry id as the value", async () => {
+    vi.stubGlobal("fetch", routedFetch({ "GET /providers": fixtureProviders }));
+    render(<WorkspaceStep onNext={vi.fn()} onBack={vi.fn()} config={makeConfig()} />);
+    const option = await screen.findByRole("option", { name: "Antigravity (Gemini)" });
+    expect((option as HTMLOptionElement).value).toBe("antigravity");
+  });
+
   it("does not stage default_provider when left at its no-default placeholder", async () => {
     const fetchMock = routedFetch({
       "GET /providers": fixtureProviders,

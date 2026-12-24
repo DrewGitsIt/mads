@@ -257,12 +257,12 @@ func TestDetectOnlyHarnessesAppearOnlyWhenFound(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(d.home, ".copilot"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	gemini := d.install(filepath.Join(d.path1, "gemini"))
-	p := newProbe(map[string]string{gemini: "0.30.1"})
+	qwen := d.install(filepath.Join(d.path1, "qwen"))
+	p := newProbe(map[string]string{qwen: "0.30.1"})
 
 	inv := NewScanner(Options{Probe: p.probe}).Scan(context.Background())
-	if g := find(t, inv, "gemini"); g.Adapter != "" || g.Copies[0].Version != "0.30.1" {
-		t.Errorf("gemini = %+v", g)
+	if g := find(t, inv, "qwen"); g.Adapter != "" || g.Copies[0].Version != "0.30.1" {
+		t.Errorf("qwen = %+v", g)
 	}
 	if c := find(t, inv, "copilot"); !hasNotice(c, NoticeConfigNoBinary) {
 		t.Errorf("copilot notices = %+v; want config_without_binary", c.Notices)
@@ -275,6 +275,48 @@ func TestDetectOnlyHarnessesAppearOnlyWhenFound(t *testing.T) {
 	// Adapter harnesses are always listed, found or not.
 	if k := find(t, inv, "kiro-cli"); len(k.Copies) != 0 || k.Chosen != "" {
 		t.Errorf("kiro-cli = %+v", k)
+	}
+}
+
+func TestAgyInstallerCopyAndSignInMarker(t *testing.T) {
+	d := newDevice(t)
+	agy := d.install(".local/bin/agy") // install.sh's location, off PATH
+	p := newProbe(map[string]string{agy: "1.6.3\n"})
+	scan := func() Harness {
+		return find(t, NewScanner(Options{MadsHome: d.madsHome, Probe: p.probe}).Scan(context.Background()), "agy")
+	}
+
+	h := scan()
+	if h.Adapter != "antigravity" || h.Chosen != agy || h.ChosenBy != "location" {
+		t.Fatalf("agy = %+v; want the installer copy chosen by location", h)
+	}
+	if c := h.Copies[0]; c.Version != "1.6.3" || c.Channel != "agy-installer" {
+		t.Errorf("copy = %+v; want 1.6.3 on agy-installer", c)
+	}
+	if h.Update == nil || len(h.Update.Argv) != 2 || h.Update.Argv[1] != "update" {
+		t.Errorf("update = %+v; want agy update", h.Update)
+	}
+	home := filepath.Join(d.home, ".gemini", "antigravity-cli")
+	if h.ConfigHome != home || h.ConfigFound || len(h.Auth) != 1 || h.Auth[0].Found {
+		t.Errorf("before sign-in: home %q found %v auth %+v", h.ConfigHome, h.ConfigFound, h.Auth)
+	}
+
+	// The marker is only ever stat'ed: an unreadable token file still
+	// counts, so the scan can't have opened it.
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	token := filepath.Join(home, "antigravity-oauth-token-unified")
+	if err := os.WriteFile(token, []byte("secret"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := os.Open(token); err == nil {
+		f.Close()
+		t.Skip("running with privileges that can read a 0000 file")
+	}
+	h = scan()
+	if !h.ConfigFound || len(h.Auth) != 1 || !h.Auth[0].Found || h.Auth[0].Means != "signed_in" {
+		t.Errorf("after sign-in: found %v auth %+v; want the marker found", h.ConfigFound, h.Auth)
 	}
 }
 
@@ -325,7 +367,7 @@ func TestRealProbeTimesOutWholeGroup(t *testing.T) {
 func TestEveryAdapterIsInTheCatalog(t *testing.T) {
 	// The inventory lists adapter harnesses even when absent; that relies on
 	// each shipped adapter having a catalog entry.
-	for _, a := range []string{"claude-code", "codex", "goose", "hermes", "kiro-cli"} {
+	for _, a := range []string{"antigravity", "claude-code", "codex", "goose", "hermes", "kiro-cli"} {
 		if _, ok := harnesscatalog.ByAdapter(a); !ok {
 			t.Errorf("adapter %s has no catalog entry", a)
 		}

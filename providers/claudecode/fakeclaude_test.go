@@ -45,6 +45,7 @@ type fcArgs struct {
 	settingsPath      string
 	systemPrompt      string
 	safeMode          bool
+	noPersist         bool
 	settingSources    string
 	settingSourcesSet bool
 	tools             string
@@ -96,6 +97,8 @@ func parseFCArgs(argv []string) fcArgs {
 			a.systemPrompt = argv[i]
 		case "--safe-mode":
 			a.safeMode = true
+		case "--no-session-persistence":
+			a.noPersist = true
 		case "--setting-sources":
 			i++
 			a.settingSources = argv[i]
@@ -263,8 +266,8 @@ func fcCompleteEcho(a fcArgs) string {
 		}
 	}
 	return fmt.Sprintf(
-		"system=%s model=%s safe_mode=%v setting_sources=%q setting_sources_set=%v tools=%q tools_set=%v strict_mcp=%v mcp_config=%s settings=%s",
-		a.systemPrompt, a.model, a.safeMode, a.settingSources, a.settingSourcesSet, a.tools, a.toolsSet, a.strictMCPConfig, a.mcpConfigPath, settingsRaw,
+		"system=%s model=%s safe_mode=%v no_persist=%v setting_sources=%q setting_sources_set=%v tools=%q tools_set=%v strict_mcp=%v mcp_config=%s settings=%s",
+		a.systemPrompt, a.model, a.safeMode, a.noPersist, a.settingSources, a.settingSourcesSet, a.tools, a.toolsSet, a.strictMCPConfig, a.mcpConfigPath, settingsRaw,
 	)
 }
 

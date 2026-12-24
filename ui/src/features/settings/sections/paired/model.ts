@@ -586,7 +586,10 @@ interface HarnessActionPayload {
   path?: string;
 }
 
+// Keyed by harness catalog id (pkg/harnesscatalog), which for the
+// Antigravity CLI is its binary, agy, not its adapter's registry name.
 const HARNESS_NAMES: Record<string, string> = {
+  agy: "Antigravity (Gemini)",
   "claude-code": "Claude Code",
   codex: "Codex (ChatGPT)",
   goose: "goose",

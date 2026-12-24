@@ -117,7 +117,7 @@ import { HeldUpdates } from "./HeldUpdates/HeldUpdates";
 import { useHeldUpdates } from "./HeldUpdates/useHeldUpdates";
 import { sourceNames, updatesNoun } from "./HeldUpdates/heldText";
 import { RefusedSend } from "./ChatRenderer/RefusedSend";
-import { refusalOf, type RefusedSend as RefusedSendState } from "./ChatRenderer/sendRefusal";
+import { isSignInRequired, refusalOf, type RefusedSend as RefusedSendState } from "./ChatRenderer/sendRefusal";
 import { selfStore } from "../router/devices";
 import styles from "./ConversationTab.module.css";
 import { useWorktreeRefresh } from "./Worktree/worktreeRefresh";
@@ -263,6 +263,8 @@ export function ConversationTab({
   // Why the latest send failed (its HTTP error, or the stream's error
   // frame) — the reason on a send the stream reported unsaved.
   const [sendFailure, setSendFailure] = useState<string>();
+  // Numbers this tab's failedSend rows (refused before any turn).
+  const failedSendSeq = useRef(0);
   // The latest send the session's host refused for this device's grant.
   const [refused, setRefused] = useState<RefusedSendState | null>(null);
   const [retryingRefused, setRetryingRefused] = useState(false);
@@ -1699,9 +1701,17 @@ export function ConversationTab({
     // the message stays in the stream as "Not sent", with Why? and Retry,
     // not as a toast.
     const refusal = detail && detail.attachments === 0 ? refusalOf(detail.error, detail.text) : null;
+    // The harness wouldn't start because its login is signed out: no turn
+    // ever ran, so no row would say so. The message goes into the stream
+    // as a send that failed for auth, where Sign in and Retry are, and
+    // sign-in's resend finds it (docs/AUTH-SIGNIN-DESIGN.md). Only without
+    // attachments: Retry resends the text alone.
+    const signedOut = !refusal && !!detail && detail.attachments === 0 && isSignInRequired(detail.error);
     setWaking(false);
     if (refusal) {
       setRefused(refusal);
+    } else if (signedOut) {
+      noteFailedSend(detail.text, msg);
     } else {
       setSendError(msg);
       setSendFailure(msg);
@@ -1709,7 +1719,21 @@ export function ConversationTab({
     if (optimisticTurn.current) convDispatch({ type: "turn", turn: { active: false } });
     optimisticTurn.current = false;
     convDispatch({ type: "sending", on: false });
-    return refusal !== null;
+    return refusal !== null || signedOut;
+  };
+  const noteFailedSend = (text: string, msg: string) => {
+    failedSendSeq.current += 1;
+    convDispatch({
+      type: "failedSend",
+      key: `failed-send:${failedSendSeq.current}`,
+      text,
+      timestamp: new Date().toISOString(),
+      errorKind: "auth",
+    });
+    setSendFailure(msg);
+    // The child signed the login out before it exited; read it now rather
+    // than wait on the event (a remote host's comes over its lane).
+    refetchAuth();
   };
   const noteQueued = (q: QueuedMessage) => {
     setWaking(false);
@@ -1768,7 +1792,11 @@ export function ConversationTab({
       if (result.status === "queued") noteQueued(result.queued);
       else noteSent();
     } catch (err) {
-      noteSendError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      // Refused signed out again: a failed send of its own, which folds
+      // this try into it.
+      if (isSignInRequired(err)) noteSendError(msg, { error: err, text, attachments: 0 });
+      else noteSendError(msg);
     }
   };
   // Signed in from this session (docs/AUTH-SIGNIN-DESIGN.md): the agent's

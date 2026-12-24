@@ -25,15 +25,20 @@ import (
 // session/load, preseeded config options, trust mode, model, system
 // prompt — goose-as-client's apply order (provider.rs:1578-1589).
 func (e *Engine) Start(ctx context.Context, opts provider.StartOptions) (provider.Session, error) {
-	if opts.Mode != provider.ModeACP {
-		return nil, fmt.Errorf("mode %q: %w", opts.Mode, provider.ErrUnsupported)
+	s, err := e.start(ctx, opts, false)
+	if err != nil {
+		return nil, err
 	}
-	// The engine has no fork mapping (ACP session/fork is unstable and no
-	// shipped adapter declares BehaviorBranching): fail rather than let
-	// session/load resume the original in place.
-	if opts.Fork && opts.Resume != "" {
-		return nil, fmt.Errorf("fork on resume: %w", provider.ErrUnsupported)
-	}
+	return s, nil
+}
+
+// spawn is every session's first half — the process in opts.Cwd
+// (absolutized: it is both the process's working directory and the cwd
+// the session request carries) with the stock argv and env, and
+// initialize — returning the agent's advertised capabilities and the cwd.
+// start and ListSessions share it, so nothing a session or a listing
+// spawns differs.
+func (e *Engine) spawn(ctx context.Context, opts provider.StartOptions) (*streamSession, agentCapabilities, string, error) {
 	// goose (and ACP in general) require an absolute cwd in session/new
 	// (goose 1.51: -32602 "cwd must be an absolute path"); claude-code and
 	// kiro tolerate a relative one. Absolutize here so every caller gets a
@@ -54,14 +59,14 @@ func (e *Engine) Start(ctx context.Context, opts provider.StartOptions) (provide
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, err
+		return nil, agentCapabilities{}, "", err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, err
+		return nil, agentCapabilities{}, "", err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start %s: %w", e.cfg.Bin, err)
+		return nil, agentCapabilities{}, "", fmt.Errorf("start %s: %w", e.cfg.Bin, err)
 	}
 
 	trust := opts.Trust
@@ -84,16 +89,17 @@ func (e *Engine) Start(ctx context.Context, opts provider.StartOptions) (provide
 	if e.cfg.OwnProcessTree {
 		s.reaper = procreap.New(cmd.Process.Pid)
 	}
-	go s.read(stdout)
-
-	fail := func(step string, err error) (provider.Session, error) {
-		_ = s.Close()
-		return nil, fmt.Errorf("%s acp %s: %w", e.cfg.Bin, step, err)
+	if e.cfg.Tools != nil {
+		o := opts
+		o.Cwd = cwd
+		s.hooks = e.cfg.Tools(o)
 	}
+	go s.read(stdout)
 
 	initResp, err := s.request(ctx, "initialize", initializeParams{ProtocolVersion: 1})
 	if err != nil {
-		return fail("initialize", err)
+		_ = s.Close()
+		return nil, agentCapabilities{}, "", fmt.Errorf("%s acp initialize: %w", e.cfg.Bin, err)
 	}
 	var initRes initializeResult
 	_ = json.Unmarshal(initResp.Result, &initRes)
@@ -102,19 +108,81 @@ func (e *Engine) Start(ctx context.Context, opts provider.StartOptions) (provide
 	// bools (codex advertises "close": {}, hermes omits the key —
 	// claude/codex/hermes *-full.jsonl line 2).
 	_, closeOK := caps.SessionCapabilities["close"]
-	_, deleteOK := caps.SessionCapabilities["delete"]
 	s.mu.Lock()
 	s.closeOK = closeOK
-	s.deleteOK = deleteOK
 	s.mu.Unlock()
+
+	return s, caps, cwd, nil
+}
+
+// start is Start, and with readOnly LoadTranscript's half of it: a
+// session/load of opts.Resume whose replay is recorded keyed
+// (streamSession.keyedReplay), and nothing after it — no config options,
+// no mode, no model, no system prompt — so reading a conversation never
+// writes to it.
+func (e *Engine) start(ctx context.Context, opts provider.StartOptions, readOnly bool) (*streamSession, error) {
+	if opts.Mode != provider.ModeACP {
+		return nil, fmt.Errorf("mode %q: %w", opts.Mode, provider.ErrUnsupported)
+	}
+	// Without the Fork knob there is no fork mapping (ACP session/fork is
+	// unstable): fail rather than let session/load resume the original in
+	// place.
+	fork := opts.Fork && opts.Resume != ""
+	if fork && !e.cfg.Fork {
+		return nil, fmt.Errorf("fork on resume: %w", provider.ErrUnsupported)
+	}
+	if e.cfg.SystemPrompt.Mode == SystemPromptSessionMeta && e.cfg.SystemPrompt.Meta == nil && opts.SystemPrompt != "" {
+		return nil, fmt.Errorf("SystemPromptSessionMeta requires Meta")
+	}
+	s, caps, cwd, err := e.spawn(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	if e.onInit != nil {
+		e.onInit(s)
+	}
+
+	fail := func(step string, err error) (*streamSession, error) {
+		_ = s.Close()
+		return nil, fmt.Errorf("%s acp %s: %w", e.cfg.Bin, step, err)
+	}
 
 	// mcpServers is required on both session/new and session/load even when
 	// empty (goose acp-load-replay.jsonl lines 3-4); http entries ride only
 	// when the agent advertised mcpCapabilities.http, sse entries never.
 	mcp := mcpEntries(opts.MCPServers, caps.MCPCapabilities.HTTP)
 
+	// The SystemPromptSessionMeta strategy's _meta merged with MCPMeta's,
+	// on whichever request opens the session; nil (omitted) when neither
+	// has anything to say.
+	var mcpMeta any
+	if e.cfg.MCPMeta != nil {
+		mcpMeta = e.cfg.MCPMeta(opts.MCPServers)
+	}
+	meta := mergeMeta(e.sessionMeta(opts.SystemPrompt), mcpMeta)
+
 	var sessRes sessionResult
-	if opts.Resume != "" {
+	if fork {
+		// session/fork of the stored ref, with no load first: the fork's
+		// own id is the ref from here on, and nothing is replayed.
+		// Unadvertised → ErrUnsupported, the loadSession stance.
+		if _, ok := caps.SessionCapabilities["fork"]; !ok {
+			_ = s.Close()
+			return nil, fmt.Errorf("agent does not advertise sessionCapabilities.fork; cannot fork session %s: %w", opts.Resume, provider.ErrUnsupported)
+		}
+		resp, err := s.request(ctx, "session/fork", forkSessionParams{SessionID: opts.Resume, Cwd: cwd, MCPServers: mcp, Meta: meta})
+		if err != nil {
+			return fail("session/fork", err)
+		}
+		if err := json.Unmarshal(resp.Result, &sessRes); err != nil || sessRes.SessionID == "" {
+			return fail("session/fork result", fmt.Errorf("no sessionId in %s", resp.Result))
+		}
+		s.mu.Lock()
+		s.ref = sessRes.SessionID
+		s.configOptions = sessRes.ConfigOptions
+		s.models = sessRes.Models
+		s.mu.Unlock()
+	} else if opts.Resume != "" {
 		// Resume without the loadSession capability fails loudly rather than
 		// silently starting a fresh, unrelated session — same stance as
 		// goose-as-client's "does not support session/load" error
@@ -125,8 +193,9 @@ func (e *Engine) Start(ctx context.Context, opts provider.StartOptions) (provide
 		}
 		s.mu.Lock()
 		s.replaying = true
+		s.keyedReplay = readOnly
 		s.mu.Unlock()
-		resp, err := s.request(ctx, "session/load", loadSessionParams{SessionID: opts.Resume, Cwd: cwd, MCPServers: mcp})
+		resp, err := s.request(ctx, "session/load", loadSessionParams{SessionID: opts.Resume, Cwd: cwd, MCPServers: mcp, Meta: meta})
 		s.mu.Lock()
 		s.replaying = false
 		s.ref = opts.Resume
@@ -142,7 +211,7 @@ func (e *Engine) Start(ctx context.Context, opts provider.StartOptions) (provide
 		s.models = sessRes.Models
 		s.mu.Unlock()
 	} else {
-		resp, err := s.request(ctx, "session/new", newSessionParams{Cwd: cwd, MCPServers: mcp})
+		resp, err := s.request(ctx, "session/new", newSessionParams{Cwd: cwd, MCPServers: mcp, Meta: meta})
 		if err != nil {
 			return fail("session/new", err)
 		}
@@ -154,6 +223,13 @@ func (e *Engine) Start(ctx context.Context, opts provider.StartOptions) (provide
 		s.configOptions = sessRes.ConfigOptions
 		s.models = sessRes.Models
 		s.mu.Unlock()
+		if e.onNew != nil {
+			e.onNew(s)
+		}
+	}
+
+	if readOnly {
+		return s, nil
 	}
 
 	// Config options apply before the mode — goose-as-client's order after
@@ -165,7 +241,7 @@ func (e *Engine) Start(ctx context.Context, opts provider.StartOptions) (provide
 	}
 
 	if e.cfg.SendModeAtSessionNew {
-		if err := s.applyTrustMode(ctx, trust, sessRes); err != nil {
+		if err := s.applyTrustMode(ctx, s.trust, sessRes); err != nil {
 			return fail("trust mode", err)
 		}
 	}
@@ -217,20 +293,21 @@ func (e *Engine) Start(ctx context.Context, opts provider.StartOptions) (provide
 }
 
 // discard deletes the session server-side, for a throwaway the user should
-// never see. Best-effort and capability-gated, like Close's session/close:
-// an agent without sessionCapabilities.delete simply keeps it. Only
-// DiscoverModels calls this — session/close alone leaves the session
-// persisted (goose keeps it in sessions.db and lists it in `goose session
-// list`), so a per-boot discovery pass would otherwise deposit one junk
-// session per startup, forever.
-func (s *streamSession) discard(ctx context.Context) {
-	s.mu.Lock()
-	ok, ref := s.deleteOK, s.ref
-	s.mu.Unlock()
-	if !ok || ref == "" {
-		return
+// never see — only DiscoverModels calls this: session/close alone leaves
+// the session persisted (goose keeps it in sessions.db and lists it in
+// `goose session list`), so a per-boot discovery pass would otherwise
+// deposit one junk session per startup, forever. Sent whether or not the
+// agent advertises sessionCapabilities.delete (deleteSession), on a fresh
+// 2 s context: a probe ending near its own deadline must still delete.
+// errCleanupUnavailable means the agent can't delete at all.
+func (s *streamSession) discard() error {
+	ref := s.Ref()
+	if ref == "" {
+		return nil
 	}
-	_, _ = s.request(ctx, "session/delete", closeParams{SessionID: ref})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return s.deleteSession(ctx, ref)
 }
 
 // modelSetter picks the call that can actually select id, and must stay in
@@ -349,6 +426,16 @@ func (s *streamSession) applyTrustMode(ctx context.Context, trust provider.Trust
 	return err
 }
 
+// sessionMeta is the `_meta` for the request opening a session: the
+// SystemPromptSessionMeta strategy's object for a non-empty prompt, nil
+// (so omitted from the params) otherwise.
+func (e *Engine) sessionMeta(text string) any {
+	if e.cfg.SystemPrompt.Mode != SystemPromptSessionMeta || text == "" || e.cfg.SystemPrompt.Meta == nil {
+		return nil
+	}
+	return e.cfg.SystemPrompt.Meta(text)
+}
+
 // applySystemPrompt delivers the agent persona per the SystemPrompt knob.
 // The extension-method strategy falls back to FirstSendPrefix on
 // method_not_found (-32601) — a vendor dropping its extension must not
@@ -357,6 +444,8 @@ func (s *streamSession) applySystemPrompt(ctx context.Context, text string) erro
 	switch s.cfg.SystemPrompt.Mode {
 	case SystemPromptNone:
 		return nil // dropped by declared decision
+	case SystemPromptSessionMeta:
+		return nil // already delivered on the opening request (sessionMeta)
 	case SystemPromptExtensionMethod:
 		if s.cfg.SystemPrompt.Method == "" || s.cfg.SystemPrompt.Params == nil {
 			return fmt.Errorf("SystemPromptExtensionMethod requires Method and Params")
@@ -431,6 +520,22 @@ type toolCallInfo struct {
 	class    string
 	name     string
 	rawInput json.RawMessage
+	// The binding's view (ToolHooks.Identify; viewOK false when it had
+	// none) and the announced locations, for the gate (ToolHooks.Gate).
+	view      ToolView
+	viewOK    bool
+	locations []string
+	// announced is the identity fields the call was last shown with, and
+	// tool the ToolUse it was last shown as — what a tool_call_update's
+	// own fields replace (refreshedTool).
+	announced sessionUpdate
+	tool      *provider.ToolUse
+}
+
+// identityOf copies the fields classify and the display read off a
+// tool_call update.
+func identityOf(u *sessionUpdate) sessionUpdate {
+	return sessionUpdate{Title: u.Title, Kind: u.Kind, Meta: u.Meta}
 }
 
 // permAsk is one session/request_permission forwarded to the asker and not
@@ -460,18 +565,14 @@ type streamSession struct {
 	readDone chan struct{}
 	reaper   *procreap.Reaper
 
-	mu      sync.Mutex
-	stdin   io.WriteCloser
-	nextID  int
-	pending map[int]chan rpcMessage
-	turnID  int // the in-flight session/prompt's request id; 0 = idle
-	ref     string
-	trust   provider.Trust
-	closeOK bool // agent advertised sessionCapabilities.close
-	// deleteOK — agent advertised sessionCapabilities.delete. Only the
-	// DiscoverModels probe uses it: a real session is closed, never
-	// deleted, because its transcript is the user's.
-	deleteOK    bool
+	mu          sync.Mutex
+	stdin       io.WriteCloser
+	nextID      int
+	pending     map[int]chan rpcMessage
+	turnID      int // the in-flight session/prompt's request id; 0 = idle
+	ref         string
+	trust       provider.Trust
+	closeOK     bool // agent advertised sessionCapabilities.close
 	interrupted bool // an interrupt was requested this turn
 	// compacting — the in-flight turn is Compact's: reported as an
 	// EventCompact start (on its first update) / done (at its response)
@@ -485,6 +586,15 @@ type streamSession struct {
 	compactAt  time.Time
 	replaying  bool // session/load is in flight: buffer updates, don't stream them
 	replay     []provider.Message
+	// keyedReplay — this session is LoadTranscript's: the replay is also
+	// recorded in keyed, as keyed rows the live stream's keys would
+	// carry (Config.Keys), thinking included — the projection the live
+	// stream makes, applied to the agent's own replay.
+	keyedReplay bool
+	keyed       []provider.Message
+	// prompting is the text of the session/prompt awaiting its response
+	// (turnID != 0), for InFlightPrompt.
+	prompting string
 	// transcript + lastAgentMsgID — the session's own record of its
 	// conversation, in wire order (session/load's replayed history first,
 	// then every live turn). agent_message_chunk fragments sharing one
@@ -511,6 +621,12 @@ type streamSession struct {
 	asker  provider.PermissionAsker
 	asks   map[string]*permAsk
 	closed bool
+	// hooks are the binding's tool identity and gate refinements
+	// (Config.Tools), zero when it has none.
+	hooks ToolHooks
+	// complete is set on a completion's session (Engine.Complete): every
+	// permission ask is refused, and tool calls feed its referee.
+	complete *completeWatch
 	// Latest usage_update snapshot (absolute occupancy + real window size),
 	// attached to the next turn end's Usage. Agents push these throughout a
 	// turn (and a post-compaction one can legitimately DROP below the prior
@@ -672,6 +788,10 @@ func (s *streamSession) finishTurn(resp rpcMessage, interrupted bool, ctxUsed, c
 	end := provider.Event{Kind: provider.EventTurnEnd, Interrupted: interrupted}
 	if pr.Usage != nil {
 		end.Usage = &provider.Usage{InputTokens: pr.Usage.InputTokens, OutputTokens: pr.Usage.OutputTokens}
+		if s.cfg.UsageCacheTokens {
+			end.Usage.CacheReadInputTokens = pr.Usage.CachedReadTokens
+			end.Usage.CacheCreationInputTokens = pr.Usage.CachedWriteTokens
+		}
 	}
 	// usage_update's absolute occupancy + real window ride the turn end even
 	// when the prompt result carries no token counts of its own — the
@@ -750,6 +870,10 @@ func compactDone(resp rpcMessage, interrupted bool) provider.Event {
 func (s *streamSession) handlePermission(id json.RawMessage, params json.RawMessage) {
 	var p requestPermissionParams
 	_ = json.Unmarshal(params, &p)
+	var wire struct {
+		ToolCall json.RawMessage `json:"toolCall"`
+	}
+	_ = json.Unmarshal(params, &wire)
 
 	s.mu.Lock()
 	info, known := s.toolCalls[p.ToolCall.ToolCallID]
@@ -766,6 +890,45 @@ func (s *streamSession) handlePermission(id json.RawMessage, params json.RawMess
 			Meta:     p.ToolCall.Meta,
 		})
 	}
+	rawInput := p.ToolCall.RawInput
+	if len(rawInput) == 0 {
+		rawInput = info.rawInput
+	}
+
+	// The binding's refinements (Config.Tools): its view of the call names
+	// a forwarded ask, and its gate answers first, at every level.
+	call := ToolCall{Class: class, Title: p.ToolCall.Title, RawInput: rawInput,
+		Locations: appendNew(info.locations, locationPaths(p.ToolCall.Locations)...), Wire: wire.ToolCall}
+	if call.Title == "" {
+		call.Title = name
+	}
+	view, viewOK := info.view, info.viewOK
+	if !known {
+		view, viewOK = s.identify(call)
+	}
+	if viewOK {
+		name = view.Name
+	}
+	// A completion refuses every ask, whatever the class — the refusal is
+	// answered first, then the referee counts it (and may stop the turn).
+	s.mu.Lock()
+	watch := s.complete
+	s.mu.Unlock()
+	if watch != nil {
+		s.answer(id, p.Options, false)
+		watch.refused(p.ToolCall.ToolCallID, name)
+		return
+	}
+	if s.hooks.Gate != nil {
+		switch s.hooks.Gate(call, view, trust) {
+		case VerdictAllow:
+			s.answer(id, p.Options, true)
+			return
+		case VerdictDeny:
+			s.answer(id, p.Options, false)
+			return
+		}
+	}
 
 	// The safe classes are exactly read_only's allowed set. Only limited's
 	// mode asks about everything (PermissionAsksEveryCall); auto_review's
@@ -774,9 +937,9 @@ func (s *streamSession) handlePermission(id json.RawMessage, params json.RawMess
 		classAllowed(provider.TrustReadOnly, class)
 	asksUser := trust == provider.TrustLimited || trust == provider.TrustAutoReview
 	if asksUser && asker != nil && !answerSafeLocally {
-		input := p.ToolCall.RawInput
-		if len(input) == 0 {
-			input = info.rawInput
+		input := rawInput
+		if viewOK {
+			input = view.Input
 		}
 		s.forwardPermission(id, p.Options, asker, provider.PermissionAsk{
 			ToolUseID: p.ToolCall.ToolCallID,
@@ -790,12 +953,43 @@ func (s *streamSession) handlePermission(id json.RawMessage, params json.RawMess
 		return
 	}
 
-	allow := trust == provider.TrustFull || classAllowed(trust, class)
+	s.answer(id, p.Options, trust == provider.TrustFull || classAllowed(trust, class))
+}
+
+// answer replies to a permission request from the engine itself, selecting
+// the offered option of the decision's kind (selectOption).
+func (s *streamSession) answer(id json.RawMessage, options []permissionOption, allow bool) {
 	outcome := permissionOutcome{Outcome: "cancelled"}
-	if optionID, ok := selectOption(p.Options, allow); ok {
+	if optionID, ok := selectOption(options, allow); ok {
 		outcome = permissionOutcome{Outcome: "selected", OptionID: optionID}
 	}
 	s.replyPermission(id, outcome)
+}
+
+// identify is the binding's ToolHooks.Identify, if any.
+func (s *streamSession) identify(call ToolCall) (ToolView, bool) {
+	if s.hooks.Identify == nil {
+		return ToolView{}, false
+	}
+	return s.hooks.Identify(call)
+}
+
+// appendNew appends each of more not already in list, to a fresh slice.
+func appendNew(list []string, more ...string) []string {
+	out := append([]string(nil), list...)
+	for _, m := range more {
+		seen := false
+		for _, l := range out {
+			if l == m {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // forwardPermission hands one request to the asker on its own goroutine —
@@ -1035,6 +1229,10 @@ func (s *streamSession) handleUpdate(raw json.RawMessage) {
 			if !compacting || replaying {
 				s.recordAgentChunk(text, u.MessageID)
 			}
+			if s.recordingKeyed(replaying) {
+				s.recordKeyed(provider.Message{Role: "agent", Key: s.chunkKey("text", &u), Text: text})
+				return
+			}
 			// A compaction turn's only text is the agent's ack ("Compaction
 			// complete" from goose) — the EventCompact pair already says so.
 			if replaying || compacting {
@@ -1046,6 +1244,12 @@ func (s *streamSession) handleUpdate(raw json.RawMessage) {
 			}
 		}
 	case "agent_thought_chunk":
+		if s.recordingKeyed(replaying) {
+			if text := u.chunkText(); text != "" {
+				s.recordKeyed(provider.Message{Role: "thinking", Key: s.chunkKey("thinking", &u), Text: text})
+			}
+			return
+		}
 		if replaying {
 			return // Message has no thinking role; replay keeps the reply only
 		}
@@ -1058,6 +1262,13 @@ func (s *streamSession) handleUpdate(raw json.RawMessage) {
 		s.mu.Unlock()
 		if text := u.chunkText(); text != "" && !echo {
 			s.appendReplay(provider.Message{Role: "user", Text: text})
+			if s.recordingKeyed(replaying) {
+				// A user message is a turn's start: the boundary a live
+				// turn's prompt is (prompt clears item.open). Its key is
+				// the binding's — ACP gives user messages no id.
+				s.endItem()
+				s.recordKeyed(provider.Message{Role: "user", Text: text})
+			}
 		}
 		if !replaying {
 			return // live echoes of our own prompt aren't surfaced as events
@@ -1069,11 +1280,8 @@ func (s *streamSession) handleUpdate(raw json.RawMessage) {
 			s.reaper.SnapshotSoon(300 * time.Millisecond)
 		}
 		class, name := s.classify(&u)
-		if u.ToolCallID != "" {
-			s.mu.Lock()
-			s.toolCalls[u.ToolCallID] = toolCallInfo{class: class, name: name, rawInput: u.RawInput}
-			s.mu.Unlock()
-		}
+		call := ToolCall{Class: class, Title: u.Title, RawInput: u.RawInput, Locations: locationPaths(u.Locations), Wire: p.Update}
+		view, viewOK := s.identify(call)
 		tool := &provider.ToolUse{
 			ID:      u.ToolCallID,
 			Name:    name,
@@ -1083,7 +1291,30 @@ func (s *streamSession) handleUpdate(raw json.RawMessage) {
 			Kind:    toolKindFor(class),
 			Title:   u.Title,
 		}
+		if viewOK {
+			tool.Name, tool.Input, tool.Kind, tool.Server = view.Name, view.Input, view.Kind, view.Server
+		}
+		if u.ToolCallID != "" {
+			s.mu.Lock()
+			s.toolCalls[u.ToolCallID] = toolCallInfo{class: class, name: name, rawInput: u.RawInput,
+				view: view, viewOK: viewOK, locations: call.Locations, announced: identityOf(&u), tool: tool}
+			s.mu.Unlock()
+		}
+		if w := s.completeWatch(replaying); w != nil {
+			w.toolCall(u.ToolCallID, tool.Name, class, u.Status)
+		}
 		s.appendReplay(provider.Message{Role: "tool", Tool: tool})
+		if s.recordingKeyed(replaying) {
+			// A replayed call arrives once, already in its final state —
+			// the fields its live terminal tool_call_update carried — so
+			// a finished one is its call and its result together.
+			key := s.toolKey(u.ToolCallID)
+			s.recordKeyed(provider.Message{Role: "tool", Key: key, Tool: tool})
+			if u.Status == "completed" || u.Status == "failed" {
+				s.recordKeyed(provider.Message{Role: "tool_result", Key: key, Tool: &provider.ToolUse{ID: u.ToolCallID}, Text: u.toolResultText(), IsError: u.Status == "failed"})
+			}
+			return
+		}
 		if replaying {
 			return
 		}
@@ -1093,6 +1324,9 @@ func (s *streamSession) handleUpdate(raw json.RawMessage) {
 			s.emitSettle(key)
 		}
 	case "tool_call_update":
+		if w := s.completeWatch(replaying); w != nil {
+			w.toolUpdate(u.ToolCallID, u.Status)
+		}
 		// Live updates also arrive in a non-terminal in_progress variant
 		// (goose's carry _meta.toolNotification output chunks) — skip
 		// everything but the terminal completed/failed pair.
@@ -1102,10 +1336,19 @@ func (s *streamSession) handleUpdate(raw json.RawMessage) {
 		isError := u.Status == "failed"
 		text := u.toolResultText()
 		s.appendReplay(provider.Message{Role: "tool_result", Text: text, IsError: isError})
+		if s.recordingKeyed(replaying) {
+			key := s.toolKey(u.ToolCallID)
+			s.refreshKeyedTool(&u)
+			s.recordKeyed(provider.Message{Role: "tool_result", Key: key, Tool: &provider.ToolUse{ID: u.ToolCallID}, Text: text, IsError: isError})
+			return
+		}
 		if replaying {
 			return
 		}
 		key := s.toolKey(u.ToolCallID)
+		if refreshed := s.refreshedTool(&u); refreshed != nil {
+			s.events <- provider.Event{Kind: provider.EventToolUse, Key: key, Tool: refreshed}
+		}
 		s.events <- provider.Event{
 			Kind:    provider.EventToolResult,
 			Key:     key,
@@ -1132,6 +1375,17 @@ func (s *streamSession) handleUpdate(raw json.RawMessage) {
 		// anything unrecognized (including future spec additions): skipped
 		// silently, never an error.
 	}
+}
+
+// completeWatch is a completion's referee for a live update; nil for
+// every other session and during a replay.
+func (s *streamSession) completeWatch(replaying bool) *completeWatch {
+	if replaying {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.complete
 }
 
 // recordCompaction appends the transcript entry for a successful compaction
@@ -1224,6 +1478,110 @@ func (s *streamSession) emitSettle(key string) {
 		return
 	}
 	s.events <- provider.Event{Kind: provider.EventSettle, Key: key}
+}
+
+// refreshedTool applies a terminal tool_call_update's own title and kind —
+// ACP's update replaces whatever fields it carries — to the call as last
+// shown, and returns the new ToolUse when its name, kind or title changed;
+// nil otherwise. The agent's store keeps a call as it finished, so a
+// keyed live stream re-shows a call whose display moved since its
+// announcement (agy announces a call it is about to ask permission for as
+// "File a.txt" and finishes it as "File ../../../../tmp/…/a.txt" when the
+// workspace's real path differs — agycli captures mac-trust-default-
+// reject.jsonl lines 12, 16), so the latest live tool_use and the stored
+// row agree. Only for a session started with Keyed (s.settle): the plain
+// stream shows exactly what it always has. Agents whose updates omit the
+// title and repeat the kind (goose, hermes) never refresh.
+func (s *streamSession) refreshedTool(u *sessionUpdate) *provider.ToolUse {
+	if !s.settle {
+		return nil
+	}
+	return s.applyToolUpdate(u)
+}
+
+// applyToolUpdate is refreshedTool's merge, ungated: also LoadTranscript's,
+// for a replayed call an update finishes.
+func (s *streamSession) applyToolUpdate(u *sessionUpdate) *provider.ToolUse {
+	if u.Title == "" && u.Kind == "" {
+		return nil
+	}
+	s.mu.Lock()
+	info, ok := s.toolCalls[u.ToolCallID]
+	s.mu.Unlock()
+	if !ok || info.tool == nil {
+		return nil
+	}
+	merged := info.announced
+	if u.Title != "" {
+		merged.Title = u.Title
+	}
+	if u.Kind != "" {
+		merged.Kind = u.Kind
+	}
+	class, name := s.classify(&merged)
+	kind := toolKindFor(class)
+	if info.viewOK {
+		// The binding named this call (ToolHooks.Identify — an MCP call
+		// unwrapped to its server's tool): its name and kind stand; only
+		// the title follows the update.
+		name, kind = info.tool.Name, info.tool.Kind
+	}
+	if name == info.tool.Name && kind == info.tool.Kind && merged.Title == info.tool.Title {
+		return nil
+	}
+	tool := *info.tool
+	tool.Name, tool.Kind, tool.Title = name, kind, merged.Title
+	if !info.viewOK {
+		tool.Mutates = classMutates(class)
+	}
+	info.class, info.name, info.announced, info.tool = class, name, merged, &tool
+	s.mu.Lock()
+	s.toolCalls[u.ToolCallID] = info
+	s.mu.Unlock()
+	return &tool
+}
+
+// refreshKeyedTool is applyToolUpdate for LoadTranscript: the keyed row of
+// the call takes the finished display.
+func (s *streamSession) refreshKeyedTool(u *sessionUpdate) {
+	tool := s.applyToolUpdate(u)
+	if tool == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := len(s.keyed) - 1; i >= 0; i-- {
+		if s.keyed[i].Role == "tool" && s.keyed[i].Tool != nil && s.keyed[i].Tool.ID == u.ToolCallID {
+			s.keyed[i].Tool = tool
+			return
+		}
+	}
+}
+
+// recordingKeyed reports whether an update goes to the keyed replay record
+// (LoadTranscript's session, during its session/load).
+func (s *streamSession) recordingKeyed(replaying bool) bool {
+	if !replaying {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.keyedReplay
+}
+
+// recordKeyed appends one keyed row, joining a text or thinking chunk onto
+// the row before it when both carry the same role and key — one item, as
+// the live stream's contiguous chunks are.
+func (s *streamSession) recordKeyed(msg provider.Message) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n := len(s.keyed); n > 0 && msg.Key != "" && (msg.Role == "agent" || msg.Role == "thinking") {
+		if last := &s.keyed[n-1]; last.Role == msg.Role && last.Key == msg.Key {
+			last.Text += msg.Text
+			return
+		}
+	}
+	s.keyed = append(s.keyed, msg)
 }
 
 func (s *streamSession) appendReplay(msg provider.Message) {
@@ -1331,7 +1689,7 @@ func (s *streamSession) request(ctx context.Context, method string, params any) 
 			return rpcMessage{}, fmt.Errorf("%s: session closed before response", method)
 		}
 		if resp.Error != nil {
-			return resp, fmt.Errorf("%s: %s", method, resp.Error.Message)
+			return resp, &RPCError{Method: method, Code: resp.Error.Code, Message: resp.Error.Message}
 		}
 		return resp, nil
 	case <-ctx.Done():
@@ -1410,6 +1768,7 @@ func (s *streamSession) prompt(text string, compact bool) error {
 	s.nextID++
 	id := s.nextID
 	s.turnID = id
+	s.prompting = text
 	s.item.open = false // a turn's first chunk opens a new message
 	s.compacting, s.compactStarted = compact, false
 	ref := s.ref
@@ -1450,6 +1809,36 @@ func (s *streamSession) prompt(text string, compact bool) error {
 	}
 	return nil
 }
+
+// InFlightPrompt returns the text of the session/prompt still awaiting its
+// response — a turn or a compaction pass in flight — and false when none is
+// (or the session is closed). For a binding whose agent's store holds a
+// turn's items while they are still streaming (agy: a second process's
+// session/load mid-turn replays the in-flight reply cut short — agycli
+// README "Wire facts probed"), so its TranscriptReader can hold that turn
+// back until it ends. Reached by interface assertion, like ReplayMessages.
+func (s *streamSession) InFlightPrompt() (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.turnID == 0 {
+		return "", false
+	}
+	return s.prompting, true
+}
+
+// exited reports whether the agent's output has ended.
+func (s *streamSession) exited() bool {
+	select {
+	case <-s.readDone:
+		return true
+	default:
+		return false
+	}
+}
+
+// Done is closed once the agent's output has ended — the process exited or
+// the session was closed — for a binding that tracks its live sessions.
+func (s *streamSession) Done() <-chan struct{} { return s.readDone }
 
 // Interrupt asks the agent to stop the current response via session/cancel
 // — the standard ACP cancel notification, no response expected. The turn
@@ -1512,7 +1901,11 @@ func (s *streamSession) Close() error {
 
 	if ref != "" && closeOK {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		_, _ = s.request(ctx, "session/close", closeParams{SessionID: ref})
+		// Logged when the agent answered no or never answered; a process
+		// already gone has nothing to close.
+		if _, err := s.request(ctx, "session/close", closeParams{SessionID: ref}); err != nil && !s.exited() {
+			slog.Warn("acprpc: session/close failed", "bin", s.cfg.Bin, "ref", ref, "err", err)
+		}
 		cancel()
 	}
 

@@ -70,6 +70,14 @@ type Config struct {
 	EnvMode agentenv.Mode
 	// EnvPassthrough lists parent env var NAMES let through in isolated mode.
 	EnvPassthrough []string
+	// CLIBin is the hermes CLI a completion's cleanup runs (`hermes
+	// sessions delete --yes <id>`). Empty: the `hermes` beside hermes-acp,
+	// else binlocate.Resolve("hermes"). Tests point it at a stand-in.
+	CLIBin string
+	// StateDir is where the binding keeps its mads-side state — the Fast
+	// Model completion ledger (complete.go). Empty: $MADS_HOME/providers/
+	// hermes. Never a HERMES_HOME. Tests point it at a temp dir.
+	StateDir string
 }
 
 // Provider is the hermes adapter. Registry name "hermes".
@@ -210,6 +218,8 @@ func (p *Provider) engineConfig() acprpc.Config {
 		// last row before the prompt response (10-202 ms after its last
 		// chunk).
 		Settle: acprpc.SettlePoints{ToolCall: true, PromptResponse: true},
+		// Fast Model completions (complete.go).
+		Complete: p.completeConfig(),
 	}
 }
 

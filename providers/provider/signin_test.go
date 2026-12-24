@@ -1,9 +1,35 @@
 package provider
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"testing"
 )
+
+// A wrapped SignInRequiredError matches ErrSignInRequired, yields its
+// account under errors.As, and keeps the harness's own cause reachable.
+func TestSignInRequiredError(t *testing.T) {
+	cause := errors.New("session/new: Authentication required")
+	err := fmt.Errorf("antigravity: %w", &SignInRequiredError{Account: "antigravity:/home/me", Err: cause})
+	if !errors.Is(err, ErrSignInRequired) || !errors.Is(err, cause) {
+		t.Fatalf("errors.Is on %v: want ErrSignInRequired and the cause", err)
+	}
+	var e *SignInRequiredError
+	if !errors.As(err, &e) || e.Account != "antigravity:/home/me" {
+		t.Fatalf("errors.As = %+v", e)
+	}
+	if got := err.Error(); got != "antigravity: provider: sign-in required: session/new: Authentication required" {
+		t.Errorf("text = %q", got)
+	}
+	if got := (&SignInRequiredError{}).Error(); got != ErrSignInRequired.Error() {
+		t.Errorf("no cause: %q", got)
+	}
+	// Any other error isn't one.
+	if errors.Is(fmt.Errorf("start: %w", cause), ErrSignInRequired) {
+		t.Error("a plain error matched ErrSignInRequired")
+	}
+}
 
 func TestPlainText(t *testing.T) {
 	for _, tc := range []struct {

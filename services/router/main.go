@@ -28,6 +28,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/credstore"
 	"github.com/drewkidwell/mads/pkg/dataclient"
 	"github.com/drewkidwell/mads/pkg/devicekey"
+	"github.com/drewkidwell/mads/pkg/fastmodelevent"
 	"github.com/drewkidwell/mads/pkg/harnessinv"
 	"github.com/drewkidwell/mads/pkg/localauth"
 	"github.com/drewkidwell/mads/pkg/localguard"
@@ -38,6 +39,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/repostate"
 	"github.com/drewkidwell/mads/pkg/shellenv"
 	"github.com/drewkidwell/mads/pkg/vault"
+	"github.com/drewkidwell/mads/providers/agycli"
 	"github.com/drewkidwell/mads/providers/claudecode"
 	"github.com/drewkidwell/mads/providers/codexcli"
 	"github.com/drewkidwell/mads/providers/fake"
@@ -101,49 +103,23 @@ func defaultChildCmd(name, goRunFallback string) string {
 	return goRunFallback
 }
 
-// fastModelDynamicConfig implements the Fast Model resolution order (spec
-// §11/§13): explicit endpoint mode wins (Config fields, else the
-// -fastmodel-* flags) -> provider mode resolves the user's default provider
-// from the registry and relies on dynamicBackend to go dormant if it
-// doesn't implement provider.Completer -> off mode leaves it unconfigured.
-//
-// Mode resolution can't just call cfg.FastModelEffectiveMode(): that helper
-// only knows about Config, but a pre-mode-selector install may have
-// configured its endpoint entirely via the -fastmodel-* flags
-// (Config.FastModelBaseURL empty) — that install's unset FastModelMode must
-// still resolve to endpoint, not provider, or Fast Model silently stops
-// working on upgrade.
+// fastModelDynamicConfig is the Router's Fast Model resolution
+// (fastmodel.Resolve, shared with the Session Service so in-session
+// synthesis resolves exactly as the Router's jobs do).
 func fastModelDynamicConfig(cfg contracts.Config, flagBaseURL, flagAPIKeyEnv, flagModel string, providers *provider.Registry) fastmodel.DynamicConfig {
-	mode := cfg.FastModelMode
-	if mode == "" {
-		if cfg.FastModelBaseURL != "" || flagBaseURL != "" {
-			mode = contracts.FastModelModeEndpoint
-		} else {
-			mode = contracts.FastModelModeProvider
+	return fastmodel.Resolve(cfg, fastmodel.FlagFallback{BaseURL: flagBaseURL, APIKeyEnv: flagAPIKeyEnv, Model: flagModel}, providers)
+}
+
+// fastModelSessionArgs passes the Router's -fastmodel-* flags on to a
+// Session Service child; unset flags pass nothing.
+func fastModelSessionArgs(baseURL, apiKeyEnv, model string) []string {
+	var args []string
+	for _, f := range [][2]string{{"-fastmodel-base-url", baseURL}, {"-fastmodel-api-key-env", apiKeyEnv}, {"-fastmodel-model", model}} {
+		if f[1] != "" {
+			args = append(args, f[0], f[1])
 		}
 	}
-	switch mode {
-	case contracts.FastModelModeOff:
-		return fastmodel.DynamicConfig{}
-	case contracts.FastModelModeEndpoint:
-		baseURL, apiKeyEnv, model := cfg.FastModelBaseURL, cfg.FastModelAPIKeyEnv, cfg.FastModel
-		if baseURL == "" {
-			baseURL, apiKeyEnv, model = flagBaseURL, flagAPIKeyEnv, flagModel
-		}
-		return fastmodel.DynamicConfig{Model: model, BaseURL: baseURL, APIKeyEnv: apiKeyEnv}
-	default: // FastModelModeProvider
-		providerName := cfg.DefaultProvider
-		if providerName == "" {
-			providerName = "claude-code"
-		}
-		p, err := providers.Get(providerName)
-		if err != nil {
-			// Unknown/unregistered provider: dormant, same as a
-			// Completer-less one — never a hard failure here.
-			return fastmodel.DynamicConfig{Model: cfg.FastModel}
-		}
-		return fastmodel.DynamicConfig{Model: cfg.FastModel, Provider: p}
-	}
+	return args
 }
 
 // envTestProviders, set to "1", registers the test-only providers (fake):
@@ -151,6 +127,29 @@ func fastModelDynamicConfig(cfg contracts.Config, flagBaseURL, flagAPIKeyEnv, fl
 // the model picker nor Settings — it's a scripted stand-in, not a harness
 // anyone would start a session in.
 const envTestProviders = "MADS_TEST_PROVIDERS"
+
+// sweepCompletions runs, once and in the background, every registered
+// provider's crash recovery for Fast Model completions
+// (provider.CompletionSweeper): records an earlier Complete created but
+// never cleaned up, because the Router died between the call and its
+// cleanup, are removed from that provider's own ledger. Bounded so a
+// wedged harness can't hold a goroutine forever; a no-op when nothing is
+// owed.
+func sweepCompletions(providers *provider.Registry) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		for _, name := range providers.Names() {
+			p, err := providers.Get(name)
+			if err != nil {
+				continue
+			}
+			if s, ok := p.(provider.CompletionSweeper); ok {
+				s.SweepCompletions(ctx)
+			}
+		}
+	}()
+}
 
 // buildProviderRegistry registers every provider the Router serves (API
 // listing + model-discovery spawns, inherit-mode env), and with
@@ -176,6 +175,9 @@ func buildProviderRegistry(madsHome string, testProviders bool, fakeSignInCLI st
 	}
 	if err := providers.Register(codexcli.New(codexcli.Config{})); err != nil {
 		return nil, fmt.Errorf("register codex provider: %w", err)
+	}
+	if err := providers.Register(agycli.New(agycli.Config{})); err != nil {
+		return nil, fmt.Errorf("register antigravity provider: %w", err)
 	}
 	if !testProviders {
 		return providers, nil
@@ -376,6 +378,9 @@ func main() {
 	// localhost:17374 default: a Router on another -data-url (a scratch
 	// stack) must never have its sessions writing to the default one.
 	sessionArgv := append(strings.Fields(*sessionCmd), "-router-url", "http://"+*addr, "-data-url", *dataURL)
+	// Sessions resolve their Fast Model (in-session synthesis) exactly as
+	// this Router does, flag fallback included (fastmodel.Resolve).
+	sessionArgv = append(sessionArgv, fastModelSessionArgs(*fastmodelBaseURL, *fastmodelAPIKeyEnv, *fastmodelModel)...)
 	pipelineArgv := append(strings.Fields(*pipelineCmd), "-data-url", *dataURL)
 
 	if *meshAllowLoopback && !meshnet.LoopbackAllowed() {
@@ -444,6 +449,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("router: %v", err)
 	}
+	sweepCompletions(providers)
 
 	// resolveFastModel runs on every Fast Model call (job.go's Deps.FastModel
 	// is one long-lived Runner, shared across all job spawns). Reading
@@ -458,6 +464,7 @@ func main() {
 		return fastModelDynamicConfig(cfg, *fastmodelBaseURL, *fastmodelAPIKeyEnv, *fastmodelModel, providers), nil
 	}
 	fm := fastmodel.NewDynamic(resolveFastModel)
+	fm.SetObserver(fastmodelevent.Observer(data, "router", ""))
 	reg := registryclient.New(*registryURL)
 	jobs := job.New(data, fm, reg)
 	sup := supervisor.New(data, sessionArgv, pipelineArgv, jobs)

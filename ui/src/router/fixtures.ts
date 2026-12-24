@@ -2702,6 +2702,7 @@ export const fixtureFastModelStatus: FastModelStatus = {
   mode: "provider",
   provider_name: "claude-code",
   provider_completer: true,
+  providers: [{ name: "claude-code", completer: true }],
 };
 
 export const fixtureSessionDefaults: SessionDefaults = {
@@ -2725,7 +2726,7 @@ export const fixtureProfile: Profile = {
 
 export const fixtureProfiles: Profile[] = [fixtureProfile];
 
-// Spans native/emulated/unsupported across two providers so ProvidersPanel's
+// Spans native/emulated/unsupported across the providers so ProvidersPanel's
 // table has real styling variance to assert against.
 export const fixtureProviders: ProviderInfo[] = [
   {
@@ -2770,6 +2771,66 @@ export const fixtureProviders: ProviderInfo[] = [
       effort: "unsupported",
     },
   },
+  // The Antigravity CLI (agy) over ACP, as its design declares it
+  // (docs/ANTIGRAVITY-ADAPTER-DESIGN.md §"Capability matrix"): every trust
+  // level native, one-shot emulated (ACP has none), delegates and
+  // background output unsupported until agy's wire carries them.
+  {
+    name: "antigravity",
+    matrix: {
+      interactive: "native",
+      interrupt: "native",
+      one_shot: "emulated",
+      one_shot_stream: "emulated",
+      one_shot_resume: "emulated",
+      resume: "native",
+      transcript: "native",
+      model_discovery: "native",
+      cost_reporting: "native",
+      acp: "native",
+      pty: "unsupported",
+      trust_limited: "native",
+      trust_read_only: "native",
+      trust_auto_review: "native",
+      ref_announce: "native",
+      mcp_servers: "native",
+      compaction: "native",
+      compaction_focus: "native",
+      stable_keys: "native",
+      stored_thinking: "native",
+      stored_tool_display: "native",
+      branching: "native",
+      cwd_reroot: "unsupported",
+      delegate_lifecycle: "unsupported",
+      delegate_transcript: "unsupported",
+      delegate_steer: "unsupported",
+      delegate_stop: "unsupported",
+      background_output: "unsupported",
+    },
+    intents: {
+      deny_commands: "native",
+      path_scope: "native",
+      read_only: "native",
+      require_approval: "native",
+    },
+  },
+];
+
+/**
+ * agy's model selector as session/new lists it: `<family>-<effort>` ids with
+ * the effort in the display name (providers/agycli/testdata/captures/
+ * mac-config.jsonl). Discovered at run time and plan-dependent — a fixture,
+ * never a list the UI relies on.
+ */
+export const fixtureAntigravityModels: Model[] = [
+  { id: "gemini-helium-high", name: "Gemini Helium (High)", default: true },
+  { id: "gemini-helium-xhigh", name: "Gemini Helium (XHigh)" },
+  { id: "gemini-helium-medium", name: "Gemini Helium (Medium)" },
+  { id: "gemini-helium-low", name: "Gemini Helium (Low)" },
+  { id: "gemini-4-hydrogen-high", name: "Gemini Hydrogen (High)" },
+  { id: "gemini-4-hydrogen-xhigh", name: "Gemini Hydrogen (XHigh)" },
+  { id: "gemini-4-hydrogen-medium", name: "Gemini Hydrogen (Medium)" },
+  { id: "gemini-4-hydrogen-low", name: "Gemini Hydrogen (Low)" },
 ];
 
 export const fixtureProviderBehaviors: BehaviorInfo[] = [
@@ -2803,7 +2864,7 @@ export const fixtureConversationImportScan: ConversationImportScan = {
  * A device modelled on a real one: Claude Code with Claude Desktop's own
  * copy beside it, codex with its daemon's private copy, goose twice (an old
  * CLI on PATH and Goose Desktop's bundled CLI) plus the Desktop app itself,
- * Kiro and Hermes absent, Gemini CLI detect-only, a leftover Copilot config.
+ * Kiro and Hermes absent, Qwen Code detect-only, a leftover Copilot config.
  */
 /** GET /harnesses/updates for the fixture device: goose and claude are behind, codex current. */
 export const fixtureHarnessLatest: Record<string, HarnessLatest> = {
@@ -2867,16 +2928,15 @@ export const fixtureHarnessInventory: HarnessInventory = {
     { id: "hermes", display_name: "Hermes Agent", adapter: "hermes", bin: "hermes-acp", copies: [], config_home: "/home/u/.hermes", config_found: false, auth: [{ file: "auth.json", means: "signed_in", found: false }] },
     { id: "kiro-cli", display_name: "Kiro CLI", adapter: "kiro-cli", bin: "kiro-cli", copies: [], config_home: "/home/u/.kiro", config_found: false },
     {
-      id: "gemini",
-      display_name: "Gemini CLI",
-      bin: "gemini",
-      chosen: "/home/u/.nvm/versions/node/v24.18.0/bin/gemini",
+      id: "qwen",
+      display_name: "Qwen Code",
+      bin: "qwen",
+      chosen: "/home/u/.nvm/versions/node/v24.18.0/bin/qwen",
       chosen_by: "path",
-      config_home: "/home/u/.gemini",
+      config_home: "/home/u/.qwen",
       config_found: true,
-      auth: [{ file: "oauth_creds.json", means: "signed_in", found: true }],
       copies: [
-        { path: "/home/u/.nvm/versions/node/v24.18.0/bin/gemini", realpath: "/home/u/.nvm/versions/node/v24.18.0/lib/node_modules/@google/gemini-cli/dist/index.js", source: "path", channel: "npm", size: 1, mod_time: "2026-11-20T10:00:00Z", version: "0.30.1", chosen: true },
+        { path: "/home/u/.nvm/versions/node/v24.18.0/bin/qwen", realpath: "/home/u/.nvm/versions/node/v24.18.0/lib/node_modules/@qwen-code/qwen-code/cli.js", source: "path", channel: "npm", size: 1, mod_time: "2026-11-20T10:00:00Z", version: "0.30.1", chosen: true },
       ],
     },
     {

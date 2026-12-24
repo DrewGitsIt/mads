@@ -200,7 +200,7 @@ func (r *SynthesisReactor) reconcile(ctx context.Context, deps Deps, sessionID s
 
 	var draft SynthesisDraft
 	prompt := BuildSynthesisPrompt(turns, tasks, activeTaskID)
-	if _, err := deps.FastModel.Do(ctx, fastmodel.Job{System: synthesisSystemPrompt, Prompt: prompt}, &draft); err != nil {
+	if _, err := deps.FastModel.Do(fastmodel.WithScope(ctx, fastmodel.Scope{SessionID: sessionID}), fastmodel.Job{System: synthesisSystemPrompt, Prompt: prompt, Kind: "synthesis"}, &draft); err != nil {
 		if retry, temporary := fastModelRetry(fmt.Errorf("synthesis: fast model: %w", err)); temporary {
 			return retry
 		}

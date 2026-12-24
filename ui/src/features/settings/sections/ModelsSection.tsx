@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { SegmentedControl, type SegmentedOption } from "../../../components/SegmentedControl/SegmentedControl";
 import { Select, type SelectOption } from "../../../components/Select/Select";
 import { effectiveFastModelMode } from "../../../router/fastModel";
-import type { Config, FastModelMode, FastModelStatus } from "../../../router/types";
+import type { Config, FastModelFootprint, FastModelMode, FastModelStatus } from "../../../router/types";
 import {
   SUPPORT_LABELS,
   SUPPORT_TONES,
@@ -12,6 +12,7 @@ import {
   fullTrustOnlyNote,
   providerLabel,
   topCapabilityTags,
+  trustCaveatNotes,
 } from "../providerBehaviors";
 import { optionsWith } from "../settingHelpers";
 import { SettingRow, SettingTag } from "../SettingRow";
@@ -41,20 +42,44 @@ function credentialOptions(names: string[], current: string): SelectOption[] {
 // What goes quiet without a Fast Model (spec §11/§13).
 const SKIPPED = "titles, summaries, digests, retros, commit messages";
 
+// The provider "My provider" runs on: the draft's default provider, or
+// claude-code when none is picked (providers/fastmodel ProviderName).
+function fastModelProviderName(draft: Config): string {
+  return draft.default_provider || "claude-code";
+}
+
+/**
+ * Whether the draft's provider can run Fast Model jobs, from
+ * GET /fast-model/status. A Router that predates the per-provider list only
+ * knows about the saved provider, so its answer is used when it names the
+ * same one; otherwise unknown (undefined).
+ */
+function draftProviderSupport(
+  draft: Config,
+  status: FastModelStatus,
+): { completer: boolean; footprint?: FastModelFootprint } | undefined {
+  const name = fastModelProviderName(draft);
+  const listed = status.providers?.find((p) => p.name === name);
+  if (listed) return listed;
+  if (!status.providers && status.provider_name === name) return { completer: status.provider_completer };
+  return status.providers ? { completer: false } : undefined;
+}
+
 /**
  * The Fast Model's status line. "provider" mode depends on the live
  * GET /fast-model/status signal, since Config alone can't say whether the
- * resolved default provider implements Completer. Dot: ok when it answers,
+ * draft's default provider implements Completer. Dot: ok when it answers,
  * warn while dormant (no endpoint yet) or still checking, bad when the
- * provider can't do completions at all, and muted when it's switched off —
- * a choice, not a fault.
+ * provider can't run Fast Model jobs at all, and muted when it's switched
+ * off — a choice, not a fault. footprint is what the provider says each
+ * call leaves behind, for "My provider" with a provider that can run them.
  */
 export function fastModelStatusLine(
   mode: FastModelMode,
   draft: Config,
   status: FastModelStatus | null,
   statusLoading: boolean,
-): { tone: StatusTone; text: string } {
+): { tone: StatusTone; text: string; footprint?: string } {
   if (mode === "off") {
     return { tone: "muted", text: `Fast Model is off. These are skipped: ${SKIPPED}.` };
   }
@@ -64,14 +89,57 @@ export function fastModelStatusLine(
       : { tone: "warn", text: `No endpoint yet. Until one is set, these are skipped: ${SKIPPED}.` };
   }
   if (statusLoading || !status) return { tone: "warn", text: "Checking Fast Model status…" };
-  if (status.provider_completer) {
-    return { tone: "ok", text: `Fast Model is active, running via ${status.provider_name}.` };
+  const who = providerLabel(fastModelProviderName(draft));
+  const support = draftProviderSupport(draft, status);
+  if (!support) return { tone: "warn", text: `Save to check whether ${who} can run Fast Model jobs.` };
+  if (support.completer) {
+    return {
+      tone: "ok",
+      text: `Fast Model is active, running via ${who}.`,
+      footprint: fastModelFootprintText(support.footprint),
+    };
   }
-  const who = status.provider_name ?? "Your provider";
   return {
     tone: "bad",
-    text: `${who} can't do background completions. Use an API endpoint or switch provider. Until then, these are skipped: ${SKIPPED}.`,
+    text: `${who} can't run Fast Model jobs yet. Use an API endpoint or switch provider. Until then, these are skipped: ${SKIPPED}.`,
   };
+}
+
+// Plain words for provider.CompleteFootprint's tool classes.
+const UNASKED_TOOL_WORDS: Record<string, string> = {
+  read: "read files",
+  search: "search the web",
+  execute: "run commands",
+  write: "edit files",
+};
+
+function joinWords(words: string[]): string {
+  if (words.length <= 1) return words.join("");
+  return `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+}
+
+/**
+ * What one Fast Model call on this provider leaves behind or can't
+ * prevent, in one or two plain sentences (provider.CompleteFootprint). A
+ * provider that declares nothing takes no stance, and the line says so
+ * rather than implying it leaves nothing.
+ */
+export function fastModelFootprintText(fp: FastModelFootprint | undefined): string {
+  if (!fp) return "Doesn't say what each call leaves behind.";
+  const parts: string[] = [];
+  if (fp.leaves_session) {
+    parts.push(
+      fp.cleanup
+        ? `Keeps a session record of each call, even after its cleanup (${fp.cleanup}).`
+        : "Keeps a session record of each call.",
+    );
+  } else if (fp.cleanup) {
+    parts.push(`Deletes its own session after each call (${fp.cleanup}).`);
+  }
+  const tools = (fp.unasked_tools ?? []).map((t) => UNASKED_TOOL_WORDS[t] ?? t);
+  if (tools.length > 0) parts.push(`Can ${joinWords(tools)} without asking.`);
+  if (fp.note) parts.push(fp.note);
+  return parts.length > 0 ? parts.join(" ") : "Leaves nothing behind.";
 }
 
 export interface ModelsSectionProps {
@@ -93,6 +161,7 @@ export function ModelsSection({ config }: ModelsSectionProps) {
   const provider = matrix.providers.find((p) => p.name === providerName);
   const tags = topCapabilityTags(provider ? capabilityTags(provider, matrix.behaviors) : []);
   const trustNote = provider ? fullTrustOnlyNote(provider) : undefined;
+  const trustCaveats = provider ? trustCaveatNotes(provider) : [];
   const fastModelMode = effectiveFastModelMode(draft);
   const status = fastModelStatusLine(fastModelMode, draft, fastModelStatus.status, fastModelStatus.loading);
 
@@ -145,6 +214,11 @@ export function ModelsSection({ config }: ModelsSectionProps) {
                 {trustNote}
               </StatusLine>
             )}
+            {trustCaveats.map((caveat) => (
+              <StatusLine key={caveat} tone="warn" testId="provider-trust-caveat">
+                {caveat}
+              </StatusLine>
+            ))}
           </div>
         </SettingRow>
       </SettingsCard>
@@ -204,6 +278,11 @@ export function ModelsSection({ config }: ModelsSectionProps) {
 
         <StatusLine tone={status.tone} testId="fast-model-status">
           {status.text}
+          {status.footprint && (
+            <span className={styles.footprint} data-testid="fast-model-footprint">
+              {status.footprint}
+            </span>
+          )}
         </StatusLine>
       </SettingsCard>
 

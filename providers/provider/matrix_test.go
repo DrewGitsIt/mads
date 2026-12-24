@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -165,5 +166,75 @@ func TestFullTrustOnly(t *testing.T) {
 	}
 	if FullTrustOnly(fullMatrix(nil)) {
 		t.Error("all native: want a choice of levels")
+	}
+}
+
+// trustStub is a Provider declaring m, optionally PersonaScopeAtAutoReview.
+type trustStub struct {
+	m     Matrix
+	holds bool
+}
+
+func (s trustStub) Name() string   { return "stub" }
+func (s trustStub) Matrix() Matrix { return s.m }
+func (s trustStub) Start(context.Context, StartOptions) (Session, error) {
+	return nil, ErrUnsupported
+}
+func (s trustStub) OneShot(context.Context, OneShotRequest) (*OneShotResult, error) {
+	return nil, ErrUnsupported
+}
+
+type scopeStub struct{ trustStub }
+
+func (s scopeStub) PersonaRestrictionsHoldAtAutoReview([]string, ToolIntents) bool { return s.holds }
+
+// TestEffectiveTrustFor: auto_review falls back to limited only on a
+// provider declaring this persona's restrictions don't hold there; every
+// other level, and every provider not declaring it, is EffectiveTrust
+// exactly — whatever the persona restricts. (Which restrictions hold is
+// the provider's rule; agy's is pinned in providers/agycli.)
+func TestEffectiveTrustFor(t *testing.T) {
+	native := fullMatrix(nil)
+	none := fullMatrix(map[Behavior]Support{BehaviorTrustAutoReview: Unsupported})
+	silent := trustStub{m: native}
+	holds := scopeStub{trustStub{m: native, holds: true}}
+	bypassed := scopeStub{trustStub{m: native, holds: false}}
+	bypassedNoReviewer := scopeStub{trustStub{m: none, holds: true}}
+	all := []ToolIntent{ToolIntentRead, ToolIntentWrite, ToolIntentEdit, ToolIntentShell}
+	restrictions := []struct {
+		name  string
+		paths []string
+		ti    ToolIntents
+	}{
+		{"no restrictions", nil, ToolIntents{}},
+		{"path scope", []string{"src"}, ToolIntents{}},
+		{"deny write", nil, ToolIntents{Denied: []ToolIntent{ToolIntentWrite}}},
+		{"deny shell", nil, ToolIntents{Denied: []ToolIntent{ToolIntentShell}}},
+		{"allow read only", nil, ToolIntents{Allowed: []ToolIntent{ToolIntentRead}}},
+		{"allow write+edit+shell+read", nil, ToolIntents{Allowed: all}},
+		{"deny fetch", nil, ToolIntents{Denied: []ToolIntent{ToolIntentFetch}}},
+		{"deny mcp", nil, ToolIntents{Denied: []ToolIntent{ToolIntentMCP}}},
+	}
+	cases := []struct {
+		name  string
+		p     Provider
+		trust Trust
+		want  Trust
+	}{
+		{"undeclared", silent, TrustAutoReview, TrustAutoReview},
+		{"holds", holds, TrustAutoReview, TrustAutoReview},
+		{"bypassed", bypassed, TrustAutoReview, TrustLimited},
+		{"holds, no reviewer", bypassedNoReviewer, TrustAutoReview, TrustLimited},
+		{"bypassed, full", bypassed, TrustFull, TrustFull},
+		{"bypassed, read_only", bypassed, TrustReadOnly, TrustReadOnly},
+		{"bypassed, limited", bypassed, TrustLimited, TrustLimited},
+		{"bypassed, unset", bypassed, "", ""},
+	}
+	for _, c := range cases {
+		for _, r := range restrictions {
+			if got := EffectiveTrustFor(c.trust, c.p, r.paths, r.ti); got != c.want {
+				t.Errorf("%s, %s: EffectiveTrustFor(%q) = %q, want %q", c.name, r.name, c.trust, got, c.want)
+			}
+		}
 	}
 }

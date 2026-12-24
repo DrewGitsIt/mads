@@ -1,0 +1,1 @@
+open https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=CLIENT_ID&code_challenge=REDACTED&code_challenge_method=S256&prompt=consent&redirect_uri=http%3A%2F%2Flocalhost%3A54300%2Fauth%2Fcallback&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fflexible-api&state=REDACTED

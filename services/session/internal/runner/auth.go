@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"log"
 	"sync"
 	"time"
@@ -49,25 +50,53 @@ func (r *Runner) authAccount(fromEvent string) (account, providerName string) {
 	prov := r.prov
 	providerName = r.providerName
 	r.mu.Unlock()
+	return r.accountFor(prov, fromEvent), providerName
+}
+
+// accountFor is authAccount's fallback chain for a given provider: one the
+// runner hasn't installed yet, at a first Start, as well as its own.
+func (r *Runner) accountFor(prov provider.Provider, fromEvent string) string {
 	if fromEvent != "" {
-		return fromEvent, providerName
+		return fromEvent
 	}
 	r.auth.mu.Lock()
-	account = r.auth.account
+	account := r.auth.account
 	r.auth.mu.Unlock()
 	if account == "" {
 		if k, ok := prov.(provider.AccountKeyer); ok {
 			account = k.DefaultAccount()
 		}
 	}
-	return account, providerName
+	return account
 }
 
 func (r *Runner) reportAuthFailed(fromEvent string) {
+	account, providerName := r.authAccount(fromEvent)
+	r.postAuthFailed(account, providerName)
+}
+
+// reportSignInRequired signs the login out for a Start the harness refused
+// because it is signed out (provider.ErrSignInRequired): the start-time
+// twin of an auth EventError, which a harness refusing before any turn
+// never sends. The account is the error's own, else authAccount's chain on
+// prov. False for any other error, which the caller handles as before.
+func (r *Runner) reportSignInRequired(prov provider.Provider, providerName string, err error) bool {
+	if !errors.Is(err, provider.ErrSignInRequired) {
+		return false
+	}
+	account := ""
+	var e *provider.SignInRequiredError
+	if errors.As(err, &e) {
+		account = e.Account
+	}
+	r.postAuthFailed(r.accountFor(prov, account), providerName)
+	return true
+}
+
+func (r *Runner) postAuthFailed(account, providerName string) {
 	if r.data == nil {
 		return
 	}
-	account, providerName := r.authAccount(fromEvent)
 	if account == "" {
 		log.Printf("runner: auth failure on an unknown login: not reported")
 		return

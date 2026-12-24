@@ -95,6 +95,44 @@ func EffectiveTrust(t Trust, m Matrix) Trust {
 	return t
 }
 
+// PersonaScopeAtAutoReview is the optional declaration of a provider some
+// of whose persona restrictions — the path scope
+// (StartOptions.PersonaAllowedPaths) and the tool-intent allow/deny
+// (StartOptions.ToolIntents) — ride permission asks its auto_review mode
+// skips. It reports, for this persona's restrictions, whether they all
+// still hold at auto_review; when they don't, the session runs at limited
+// instead (EffectiveTrustFor) — the same fallback, and the same
+// visibility, as auto_review on a harness with no reviewer.
+//
+// Not implementing it means the restrictions hold at auto_review as at
+// every other level — claude-code's path-scope hook and --disallowedTools
+// are trust-independent — or that the provider enforces none (goose, kiro:
+// IntentMatrix Unsupported, nothing to lose at auto_review).
+type PersonaScopeAtAutoReview interface {
+	PersonaRestrictionsHoldAtAutoReview(allowedPaths []string, intents ToolIntents) bool
+}
+
+// EffectiveTrustFor is EffectiveTrust for a session on p whose persona
+// carries allowedPaths and intents (the StartOptions.PersonaAllowedPaths /
+// ToolIntents pair the runner folds a persona into): additionally,
+// auto_review falls back to limited when p declares those restrictions
+// don't hold there (PersonaScopeAtAutoReview) — the persona's promise wins
+// over the reviewer's convenience (agy, docs/ANTIGRAVITY-ADAPTER-DESIGN.md
+// "path_scope at auto_review", decision A). The Session runner starts the
+// provider at this level and the Router reports it (Session.EffectiveTrust),
+// both through this one function. For any provider not declaring it,
+// identical to EffectiveTrust(t, p.Matrix()).
+func EffectiveTrustFor(t Trust, p Provider, allowedPaths []string, intents ToolIntents) Trust {
+	eff := EffectiveTrust(t, p.Matrix())
+	if eff != TrustAutoReview {
+		return eff
+	}
+	if d, ok := p.(PersonaScopeAtAutoReview); ok && !d.PersonaRestrictionsHoldAtAutoReview(allowedPaths, intents) {
+		return TrustLimited
+	}
+	return eff
+}
+
 // FullTrustOnly reports whether a provider declaring m can run sessions at
 // full trust only: every restricted level (limited, read_only, auto_review)
 // declared not working. Such a provider refuses a session asking for any
@@ -236,8 +274,16 @@ type MCPServerRef struct {
 	// up front rather than behind its deferred tool search, for a server the
 	// agent should see without having to go looking (the linked-session
 	// tools, 2026-10-19). claude-code honors it (alwaysLoad, 2.1.285+);
-	// other providers ignore it.
+	// other providers ignore it. agy honors it as
+	// _meta.antigravity.eagerMcpServers.
 	AlwaysLoad bool
+	// Builtin marks mads's own server (the link tools, "mads-links"): its
+	// calls are mads infrastructure the user set up by linking sessions,
+	// not a capability the agent reaches for, so a provider whose gate sees
+	// MCP calls allows them at every trust level, read_only included (link
+	// tools must work read-only). Providers whose harness never asks about
+	// MCP calls ignore it.
+	Builtin bool
 }
 
 // OneShotRequest is a single non-interactive invocation — the Fast Model
@@ -756,6 +802,69 @@ type CompleteResult struct {
 // and SessionLocator, callers detect it with a type assertion.
 type Completer interface {
 	Complete(ctx context.Context, req CompleteRequest) (CompleteResult, error)
+}
+
+// ErrCompleteToolUse marks a Complete call the provider abandoned because the
+// model reached for a tool. A completion stands in for a tuned classifier, so
+// a tool call means the model was distracted: the provider stops the call
+// rather than letting it churn. It is a reply that couldn't be used, not a
+// transport failure — the fastmodel layer retries it with feedback, like
+// unparseable JSON, and a best-effort caller ends up skipping it the same way.
+// Match with errors.Is; CompleteToolUseError carries which tool.
+var ErrCompleteToolUse = errors.New("provider: the completion reached for a tool")
+
+// CompleteToolUseError is ErrCompleteToolUse with the tool the model reached
+// for and whether the provider refused it (a permission ask it answered no)
+// or the harness ran it without asking.
+type CompleteToolUseError struct {
+	// Tool is the harness's name for the call ("run_command", "read_file").
+	Tool string
+	// Refused is true when the provider refused the call itself; false when
+	// the harness started it without asking.
+	Refused bool
+}
+
+func (e *CompleteToolUseError) Error() string {
+	how := "ran it without asking"
+	if e.Refused {
+		how = "was refused"
+	}
+	return fmt.Sprintf("the completion reached for the tool %q and %s", e.Tool, how)
+}
+
+func (e *CompleteToolUseError) Unwrap() error { return ErrCompleteToolUse }
+
+// CompleteFootprint is what one Complete call leaves behind or can't
+// prevent, for Settings to state next to the Fast Model choice. Zero values
+// mean "nothing": claude-code's hermetic completion declares none.
+type CompleteFootprint struct {
+	// LeavesSession: the harness keeps a session or conversation record of
+	// the call (after any cleanup the provider runs).
+	LeavesSession bool
+	// Cleanup names how the provider removes the call's own record, when it
+	// does ("session/delete", "agy conversations clean"); empty for none.
+	Cleanup string
+	// UnaskedTools lists tool classes the harness can run without asking
+	// even in the call's locked-down mode ("read", "search", "execute").
+	UnaskedTools []string
+	// Note is one plain sentence for anything else worth saying.
+	Note string
+}
+
+// CompleteFootprinter is the optional declaration of a Completer's
+// CompleteFootprint. A Completer without it takes no stance; Settings says
+// so rather than implying nothing is left behind.
+type CompleteFootprinter interface {
+	CompleteFootprint() CompleteFootprint
+}
+
+// CompletionSweeper is the optional crash-recovery half of a Completer that
+// cleans up after itself: SweepCompletions removes the records of earlier
+// Complete calls whose cleanup never finished (a crash between the call and
+// its cleanup), from the provider's own ledger only. The Router calls it
+// once at boot; it is a no-op when nothing is owed.
+type CompletionSweeper interface {
+	SweepCompletions(ctx context.Context)
 }
 
 // Compactor is the optional capability for a session that can be asked to

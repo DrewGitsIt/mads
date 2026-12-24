@@ -97,6 +97,29 @@ function CodexMark() {
   );
 }
 
+/**
+ * An arrow lifting off a baseline, for Google's Antigravity CLI (registry
+ * name "antigravity", binary agy). Drawn rather than vendored: Google's and
+ * Antigravity's marks are trademarks, and "the one that lifts off" is what
+ * the name says and what survives at 10px — a shaft, a head, and a gap
+ * above the ground.
+ */
+function AntigravityMark() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 16V4M6.5 9.5L12 4l5.5 5.5M4 20.5h16" />
+    </svg>
+  );
+}
+
 /** A plug, for an adapter that speaks ACP over RPC to something unnamed. */
 function AcpMark() {
   return (
@@ -123,6 +146,7 @@ const MARKS: Record<string, () => React.JSX.Element> = {
   goose: GooseMark,
   hermes: HermesMark,
   codex: CodexMark,
+  antigravity: AntigravityMark,
   "acp-rpc": AcpMark,
 };
 

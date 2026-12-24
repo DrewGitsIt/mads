@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 
 	"github.com/drewkidwell/mads/pkg/contracts"
+	"github.com/drewkidwell/mads/providers/provider"
 	"github.com/drewkidwell/mads/services/router/internal/job"
 )
 
@@ -97,6 +99,15 @@ func (s *server) handleRetroFollowUpSession(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	addr, err := s.sup.SpawnSession(r.Context(), sess.ID)
+	if errors.Is(err, provider.ErrSignInRequired) {
+		// Refused at start for a signed-out login (docs/AUTH-SIGNIN-DESIGN.md
+		// "Refused at start"): keep the session asleep, as handleCreateSession
+		// does, so its first send fails for auth with Sign in.
+		if cur, gerr := s.data.Session(r.Context(), sess.ID); gerr == nil {
+			sess = cur
+		}
+		addr, err = "", nil
+	}
 	if err != nil {
 		_ = s.data.DeleteSession(context.Background(), sess.ID)
 		s.writeSpawnError(w, "spawn session: ", err)

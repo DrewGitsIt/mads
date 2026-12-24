@@ -83,6 +83,9 @@ type Request struct {
 	// Only meaningful on the compressed path — a verbatim or degraded
 	// result is never actionable, because no model ever looked at it.
 	Classify bool
+	// Kind labels the Fast Model call (fastmodel.Job.Kind); empty is
+	// "turndigest".
+	Kind string
 }
 
 // Source reports which path produced Result.Text.
@@ -168,8 +171,12 @@ func (d *Digester) Digest(ctx context.Context, req Request) (Result, error) {
 		return res, nil
 	}
 
+	kind := req.Kind
+	if kind == "" {
+		kind = "turndigest"
+	}
 	reply, _, err := d.fm.DoText(ctx, fastmodel.Job{
-		System: systemPrompt(req), Prompt: "<transcript>\n" + rendering + "</transcript>",
+		System: systemPrompt(req), Prompt: "<transcript>\n" + rendering + "</transcript>", Kind: kind,
 	})
 	if err != nil {
 		if fastmodel.IsSkippable(err) {

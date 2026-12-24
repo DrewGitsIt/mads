@@ -124,7 +124,7 @@ describe("HarnessesCard", () => {
     render(<HarnessesCard />);
     await waitFor(() => expect(screen.getByTestId("harnesses-detected")).toBeTruthy());
     const detected = screen.getByTestId("harnesses-detected");
-    expect(detected.textContent).toContain("Gemini CLI");
+    expect(detected.textContent).toContain("Qwen Code");
     expect(detected.textContent).toContain("v0.30.1");
     expect(detected.textContent).not.toContain("Copilot");
   });

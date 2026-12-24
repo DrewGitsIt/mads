@@ -267,6 +267,18 @@ describe("conversationReducer", () => {
     expect(rowOf(failed, "u")!.paced).toBe(false);
   });
 
+  it("a send refused before any turn is a failed live user row after the history, kept once", () => {
+    const refused: ConvAction = { type: "failedSend", key: "failed-send:1", text: "hi", timestamp: "2026-12-23T00:00:00Z", errorKind: "auth" };
+    let s = run(emptyConversation(), page([{ role: "user", key: "u0", text: "old" }]), refused);
+    expect(view(s)).toEqual(["user:u0=old", "user:failed-send:1=hi*"]);
+    expect(rowOf(s, "failed-send:1")).toMatchObject({ failed: true, failedKind: "auth", timestamp: "2026-12-23T00:00:00Z" });
+    s = run(s, refused);
+    expect(view(s)).toHaveLength(2);
+    // A wake that later works replays from scratch: it stays, as history the agent never had.
+    s = run(s, hello(), f("user_message", { key: "u1", text: "hi" }), f("replay_end"));
+    expect(view(s)).toEqual(["user:u0=old", "user:failed-send:1=hi*", "user:u1=hi*"]);
+  });
+
   it("rows stay current through settling and the stored copy, until the next turn starts", () => {
     let s = run(emptyConversation(), hello(), f("replay_end"), f("user_message", { key: "user:1", text: "go" }));
     s = run(s, f("item_start", { key: "t1", item: "tool_use" }), f("tool_use", { key: "t1", tool: { id: "t1", name: "ls" } }));

@@ -45,24 +45,35 @@ type dynamicBackend struct {
 }
 
 func (b *dynamicBackend) Complete(ctx context.Context, system, prompt, model string) (string, provider.Usage, error) {
+	text, usage, _, err := b.completeTarget(ctx, system, prompt, model)
+	return text, usage, err
+}
+
+func (b *dynamicBackend) completeTarget(ctx context.Context, system, prompt, model string) (string, provider.Usage, target, error) {
 	cfg, err := b.resolve(ctx)
 	if err != nil {
-		return "", provider.Usage{}, err
+		return "", provider.Usage{}, target{model: model}, err
 	}
 	if model == "" {
 		model = cfg.Model
 	}
 	if cfg.BaseURL != "" {
 		backend := &openAIBackend{baseURL: cfg.BaseURL, apiKeyEnv: cfg.APIKeyEnv}
-		return backend.Complete(ctx, system, prompt, model)
+		return backend.completeTarget(ctx, system, prompt, model)
+	}
+	tgt := target{model: model}
+	if cfg.Provider != nil {
+		tgt.provider = cfg.Provider.Name()
 	}
 	completer, ok := cfg.Provider.(provider.Completer)
 	if !ok {
-		return "", provider.Usage{}, ErrBackendUnconfigured
+		return "", provider.Usage{}, tgt, ErrBackendUnconfigured
 	}
 	res, err := completer.Complete(ctx, provider.CompleteRequest{System: system, Prompt: prompt, Model: model})
 	if err != nil {
-		return "", provider.Usage{}, err
+		// Usage a failed call still reports (a tool-use stop spent its
+		// tokens) is kept, so every token is accounted for (§8).
+		return "", res.Usage, tgt, err
 	}
-	return res.Text, res.Usage, nil
+	return res.Text, res.Usage, tgt, nil
 }

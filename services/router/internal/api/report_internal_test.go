@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/drewkidwell/mads/pkg/contracts"
+	"github.com/drewkidwell/mads/providers/agycli"
 	"github.com/drewkidwell/mads/providers/claudecode"
 	"github.com/drewkidwell/mads/providers/goosecli"
 	"github.com/drewkidwell/mads/providers/hermescli"
@@ -12,11 +13,12 @@ import (
 )
 
 // "Compact now" follows the provider matrix's compaction row: offered for a
-// harness that compacts natively (claude-code, goose), never for one that
+// harness that compacts natively (claude-code, goose, antigravity), never for one that
 // declares it unsupported (kiro-cli) or one this Router doesn't know.
 func TestCanCompactFollowsMatrix(t *testing.T) {
 	reg := provider.NewRegistry()
 	for _, p := range []provider.Provider{
+		agycli.New(agycli.Config{}),
 		claudecode.New(claudecode.Config{}),
 		goosecli.New(goosecli.Config{}),
 		hermescli.New(hermescli.Config{}),
@@ -28,6 +30,7 @@ func TestCanCompactFollowsMatrix(t *testing.T) {
 	}
 	s := &server{providers: reg}
 	for name, want := range map[string]bool{
+		"antigravity": true,
 		"claude-code": true,
 		"goose":       true,
 		"hermes":      false,

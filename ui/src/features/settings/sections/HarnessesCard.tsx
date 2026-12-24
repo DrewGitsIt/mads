@@ -27,6 +27,7 @@ const CHANNEL_LABELS: Record<string, string> = {
   "kiro-app": "Kiro app",
   "kiro-installer": "Kiro installer",
   "hermes-installer": "Hermes installer",
+  "agy-installer": "Antigravity installer",
   homebrew: "Homebrew",
   "homebrew-cask": "Homebrew",
   npm: "npm",

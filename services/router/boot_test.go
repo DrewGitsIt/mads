@@ -415,7 +415,7 @@ func TestDigestwatchSubscribesAtBootAndDeliversDigest(t *testing.T) {
 
 // agentBinNames are the harness binaries the boot guard traps and waits
 // for: one per adapter the router registers.
-var agentBinNames = []string{"claude", "goose", "kiro-cli", "codex", "hermes-acp"}
+var agentBinNames = []string{"claude", "goose", "kiro-cli", "codex", "hermes-acp", "agy"}
 
 // bootAgentBins is the hermetic-harness regression guard. The router's boot
 // model discovery spawns every registered harness, so a booted router is

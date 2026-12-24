@@ -172,7 +172,14 @@ func (e *Engine) spawn() {
 // delta, filter by mode, and persist surviving drafts.
 func (e *Engine) fire(ctx context.Context, delta string) error {
 	var draft Draft
-	if _, err := e.fm.Do(ctx, fastmodel.Job{System: synthesisSystemPrompt, Prompt: delta}, &draft); err != nil {
+	if _, err := e.fm.Do(ctx, fastmodel.Job{System: synthesisSystemPrompt, Prompt: delta, Kind: "synthesis"}, &draft); err != nil {
+		if fastmodel.IsSkippable(err) {
+			// No Fast Model (off, or a provider that can't complete), or
+			// one whose replies were never usable: nothing to propose this
+			// pass, not a failed job. The fastmodel.call event records why.
+			log.Printf("synth: %s: skipped: %v", e.sessionID, err)
+			return nil
+		}
 		return err
 	}
 	if e.mode == contracts.SynthesisLight {

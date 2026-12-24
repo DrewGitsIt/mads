@@ -1,14 +1,17 @@
 import type { BehaviorInfo, ProviderInfo, ProviderSupport } from "../../router/types";
-import { fullAccessOnly, fullAccessReason } from "../sessions/pills/trustLevels";
+import { fullAccessOnly, fullAccessReason, trustLevels } from "../sessions/pills/trustLevels";
 
 // Product names for provider ids where the id isn't already how people
 // say it (goose, kiro-cli read fine as they are). codex is the OpenAI Codex
 // CLI, which signs in with a ChatGPT account: both names are on the label so
-// it is recognisable by either (providers/codexcli/README.md).
+// it is recognisable by either (providers/codexcli/README.md). antigravity
+// is Google's Antigravity CLI (agy), which runs Gemini models: the same
+// both-names shape (docs/ANTIGRAVITY-ADAPTER-DESIGN.md).
 const PROVIDER_LABELS: Record<string, string> = {
   "claude-code": "Claude Code",
   hermes: "Hermes",
   codex: "Codex (ChatGPT)",
+  antigravity: "Antigravity (Gemini)",
 };
 
 /** A provider's display name: its product name if it has one, else its id. */
@@ -97,6 +100,17 @@ const FULL_TRUST_ONLY_TAG: CapabilityTag = { behavior: "trust_limited", tone: "b
 export function fullTrustOnlyNote(provider: ProviderInfo): string | undefined {
   if (!fullAccessOnly(provider.matrix)) return undefined;
   return `${fullAccessReason(providerLabel(provider.name))}.`;
+}
+
+/**
+ * The Settings lines for the caveats `provider` carries on levels it does
+ * run (trustLevels' notes — antigravity's temp-dir writes at Read-only and
+ * its own reviewer at Auto-review), each led by the level, in picker order.
+ */
+export function trustCaveatNotes(provider: ProviderInfo): string[] {
+  return trustLevels(provider.matrix, providerLabel(provider.name), provider.name)
+    .filter((l) => l.note && !l.unavailable)
+    .map((l) => `${l.label}: ${l.note}`);
 }
 
 /**

@@ -114,7 +114,7 @@ func AutoPick(ctx context.Context, fm *fastmodel.Runner, req Request) (Result, e
 	if req.OpeningPrompt == "" || len(req.Candidates) == 0 {
 		return Result{PersonaID: req.FallbackPersona, Source: "fallback-workspace-default"}, nil
 	}
-	text, _, err := fm.DoText(ctx, fastmodel.Job{System: "You pick a persona. Reply with ONLY JSON of the form {\"persona\": id}.", Prompt: buildPrompt(req)})
+	text, _, err := fm.DoText(ctx, fastmodel.Job{System: "You pick a persona. Reply with ONLY JSON of the form {\"persona\": id}.", Prompt: buildPrompt(req), Kind: "personapick"})
 	if err != nil {
 		if fastmodel.IsSkippable(err) {
 			return Result{PersonaID: req.FallbackPersona, Source: "fallback-fastmodel-skippable"}, nil

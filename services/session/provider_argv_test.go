@@ -33,7 +33,7 @@ func TestNoProviderPutsATokenInArgv(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", probe, "./testdata/harnessprobe").CombinedOutput(); err != nil {
 		t.Fatalf("build the probe: %v\n%s", err, out)
 	}
-	binOf := map[string]string{"claude-code": "claude", "goose": "goose", "hermes": "hermes-acp", "codex": "codex"}
+	binOf := map[string]string{"claude-code": "claude", "goose": "goose", "hermes": "hermes-acp", "codex": "codex", "antigravity": "agy"}
 	for _, n := range binOf {
 		if err := os.Symlink(probe, filepath.Join(bin, n)); err != nil {
 			t.Fatal(err)
@@ -63,7 +63,7 @@ func TestNoProviderPutsATokenInArgv(t *testing.T) {
 		return out
 	}
 	covered := 0
-	for _, name := range []string{"claude-code", "goose", "hermes", "codex"} {
+	for _, name := range []string{"claude-code", "goose", "hermes", "codex", "antigravity"} {
 		p, err := reg.Get(name)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)

@@ -295,6 +295,10 @@ describe("harness actions in the activity log", () => {
       "mac updated Codex (ChatGPT) 0.172.0 → 0.173.0",
     );
     expect(text(env("harness.update_done", { harness: "goose", from_version: "1.45.0", to_version: "1.45.0" }, dev))).toBe("mac updated goose: still 1.45.0");
+    // The Antigravity CLI's catalog id is its binary, agy.
+    expect(text(env("harness.update_done", { harness: "agy", from_version: "1.6.3", to_version: "1.6.4" }, dev))).toBe(
+      "mac updated Antigravity (Gemini) 1.6.3 → 1.6.4",
+    );
     expect(text(env("harness.update_failed", { harness: "goose", error: "cancelled: This device's access here changed" }, dev))).toBe(
       "mac couldn't update goose: cancelled: This device's access here changed",
     );

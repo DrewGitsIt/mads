@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -22,9 +23,11 @@ import (
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/credstore"
 	"github.com/drewkidwell/mads/pkg/dataclient"
+	"github.com/drewkidwell/mads/pkg/fastmodelevent"
 	"github.com/drewkidwell/mads/pkg/localauth"
 	"github.com/drewkidwell/mads/pkg/localguard"
 	"github.com/drewkidwell/mads/pkg/vault"
+	"github.com/drewkidwell/mads/providers/agycli"
 	"github.com/drewkidwell/mads/providers/claudecode"
 	"github.com/drewkidwell/mads/providers/codexcli"
 	"github.com/drewkidwell/mads/providers/fake"
@@ -61,7 +64,7 @@ func defaultMadsHome() string {
 }
 
 // resolveAgentEnv turns this process's env_mode config into what the
-// claudecode/kirocli/goosecli/hermescli provider Configs need to hand agentenv.Build at every
+// claudecode/kirocli/goosecli/hermescli/codexcli/agycli provider Configs need to hand agentenv.Build at every
 // agent spawn: the mode itself, the passthrough name list, and — isolated
 // mode only — this process's own bound-credential values. Those values are
 // extracted from parentEnv (this process's already-populated os.Environ(),
@@ -140,6 +143,20 @@ func buildProviderRegistry(madsHome string, mode agentenv.Mode, passthrough, cre
 	})); err != nil {
 		return nil, fmt.Errorf("register codex provider: %w", err)
 	}
+	// agy has no home variable to pass through: it finds its login under
+	// the real HOME (an empty one is signed out — mac-auth-required.jsonl
+	// line 4), and on macOS in the user's Keychain, which HOME reaches.
+	// HOME is on agentenv's base allowlist, so isolated mode needs nothing
+	// extra; the profile's passthrough applies as given. Nothing points agy
+	// at another home (no --app-data-dir/--gemini-dir: Antigravity terms
+	// §6), and its own update and auto-compact settings are left alone.
+	if err := registry.Register(agycli.New(agycli.Config{
+		EnvMode:        mode,
+		EnvPassthrough: passthrough,
+		Env:            credEnv,
+	})); err != nil {
+		return nil, fmt.Errorf("register antigravity provider: %w", err)
+	}
 	// The Router's own fake serves background output and transcripts from
 	// the same dirs; the transcripts are also what a restarted or woken
 	// child resumes from.
@@ -161,6 +178,32 @@ func buildProviderRegistry(madsHome string, mode agentenv.Mode, passthrough, cre
 		return nil, fmt.Errorf("register fake provider: %w", err)
 	}
 	return registry, nil
+}
+
+// fastModelData is the slice of pkg/dataclient the session's Fast Model
+// needs: live Config for resolution, the event log for fastmodel.call.
+type fastModelData interface {
+	Config(ctx context.Context) (contracts.Config, error)
+	fastmodelevent.Appender
+}
+
+// newFastModel builds the session's Fast Model (in-session synthesis) on
+// the same resolution as the Router's jobs (fastmodel.Resolve): Config is
+// read on every call, so a Settings change applies to the next synthesis
+// pass; "use my provider" goes through the provider's hermetic Completer,
+// never its session-shaped OneShot; a provider without one, or mode off,
+// is unconfigured, which synthesis skips. Each call is recorded as a
+// fastmodel.call event on this session.
+func newFastModel(data fastModelData, flags fastmodel.FlagFallback, providers *provider.Registry, sessionID string) *fastmodel.Runner {
+	fm := fastmodel.NewDynamic(func(ctx context.Context) (fastmodel.DynamicConfig, error) {
+		cfg, err := data.Config(ctx)
+		if err != nil {
+			return fastmodel.DynamicConfig{}, err
+		}
+		return fastmodel.Resolve(cfg, flags, providers), nil
+	})
+	fm.SetObserver(fastmodelevent.Observer(data, "session", sessionID))
+	return fm
 }
 
 // resolveWorktreeRoot turns -worktree-root into Runner.WorktreeRoot. Empty
@@ -194,7 +237,11 @@ func main() {
 	cwd := flag.String("cwd", ".", "provider session working directory")
 	worktreeRoot := flag.String("worktree-root", "", `root dir for session worktrees (git repos only; empty: <mads-home>/session-worktrees; "off" disables isolation)`)
 	shadowRoot := flag.String("shadow-root", shadow.DefaultRoot(), "base dir for per-session shadow git stores (docs/SHADOW-GIT-DIFFS-ADR.md; empty disables shadowing)")
-	fastModelProvider := flag.String("fast-model", "fake", "registered provider to use for the Fast Model tier (synthesis, etc.)")
+	// The Router passes its own -fastmodel-* flags on, so in-session
+	// synthesis resolves its Fast Model exactly as the Router's jobs do.
+	fastmodelBaseURL := flag.String("fastmodel-base-url", "", "OpenAI-compatible Fast Model endpoint, used when Settings' Config doesn't set one (the Router passes its own)")
+	fastmodelAPIKeyEnv := flag.String("fastmodel-api-key-env", "", "env var holding the Fast Model API key")
+	fastmodelModel := flag.String("fastmodel-model", "", "Fast Model model name")
 	madsHome := flag.String("mads-home", defaultMadsHome(), "local state root for credentials + MCP server registry (env MADS_HOME)")
 	fakeScenario := flag.String("fake-scenario", "", "scenario YAML for the fake provider (tests; same format as `mads run -fake-scenario`)")
 	tokenFile := flag.String("token-file", "", "the install token's file, read (and re-read on change) for Data Service calls (default <mads-home>/local.token); the Router passes it")
@@ -225,11 +272,6 @@ func main() {
 		log.Fatalf("session: %v", err)
 	}
 
-	fmProvider, err := registry.Get(*fastModelProvider)
-	if err != nil {
-		log.Fatalf("session: fast model provider %q: %v", *fastModelProvider, err)
-	}
-
 	r := runner.New(*sessionID, data, registry)
 	r.Cwd = *cwd
 	r.WorktreeRoot = resolveWorktreeRoot(*worktreeRoot, *madsHome)
@@ -240,7 +282,16 @@ func main() {
 	// Empty means "resolve it yourself": setupOrchestrate falls back to
 	// pkg/madsbin ($MADS_BIN, then this binary's own directory, then $PATH).
 	r.MadsCmd = *madsCmd
-	r.FastModel = fastmodel.New(fmProvider, fastmodel.Config{})
+	// No Fast Model for the runner: its only consumer is the legacy
+	// in-session synthesis engine, which never produced output in
+	// production (its Fast Model used to be the fake provider). Task
+	// synthesis is the Router's SynthesisReactor, endpoint-only by decision
+	// (78cd4e59); giving this engine a working Fast Model would double it.
+	// newFastModel (the same resolution as the Router's) stays for when a
+	// session-side Fast Model consumer is wanted.
+	// The -fastmodel-* flags stay accepted: the Router passes them to every
+	// session child.
+	_, _, _, _ = newFastModel, fastmodelBaseURL, fastmodelAPIKeyEnv, fastmodelModel
 
 	// A credstore failure degrades to "no capabilities wired", not a fatal
 	// error — same best-effort philosophy as every other optional step here.
@@ -276,7 +327,8 @@ func main() {
 	}
 
 	if err := r.Start(ctx); err != nil {
-		log.Fatalf("session: start: %v", err)
+		log.Printf("session: start: %v", err)
+		os.Exit(startFailureStatus(err))
 	}
 
 	// "listening on <addr>" is the Supervisor's readiness signal (see
@@ -323,4 +375,15 @@ func main() {
 			log.Printf("session: http shutdown: %v", err)
 		}
 	}
+}
+
+// startFailureStatus is the exit status for a runner that failed to start:
+// childsock.ExitSignInRequired when the harness refused its signed-out login
+// (the runner has signed it out), which the Router reads as that refusal;
+// 1, as log.Fatal, for anything else.
+func startFailureStatus(err error) int {
+	if errors.Is(err, provider.ErrSignInRequired) {
+		return childsock.ExitSignInRequired
+	}
+	return 1
 }

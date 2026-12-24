@@ -57,6 +57,10 @@ type Config struct {
 	// EnvPassthrough is the list of parent env var NAMES let through in
 	// EnvMode isolated, on top of the base allowlist. Ignored otherwise.
 	EnvPassthrough []string
+	// StateDir is where the binding keeps its mads-side state — the Fast
+	// Model completion ledger (complete.go). Empty: $MADS_HOME/providers/
+	// kiro-cli. Tests point it at a temp dir.
+	StateDir string
 	// Models is a static fallback list. Currently unused: Models() always
 	// calls `--list-models` directly, because ModelDiscovery is declared
 	// Native — silently falling back here on a broken discovery call would
@@ -271,12 +275,19 @@ func (p *Provider) Start(ctx context.Context, opts provider.StartOptions) (provi
 //     an ACP Start naming a model fails wrapping provider.ErrUnsupported
 //     instead of riding the old non-spec modelId param on session/new.
 func (p *Provider) startACP(ctx context.Context, opts provider.StartOptions) (provider.Session, error) {
+	return p.engine().Start(ctx, opts)
+}
+
+// engine is kiro-cli's acprpc engine with the knob values above, plus
+// complete mode (complete.go).
+func (p *Provider) engine() *acprpc.Engine {
 	return acprpc.New(acprpc.Config{
 		Bin:          p.bin(),
 		SpawnArgs:    append([]string{"acp"}, p.cfg.ExtraArgs...),
 		BaseEnv:      p.env(nil),
 		ToolIdentity: acprpc.ToolIdentity{Mode: acprpc.ToolIdentityKindBased},
-	}).Start(ctx, opts)
+		Complete:     p.completeConfig(),
+	})
 }
 
 // OneShot runs a single non-interactive invocation. Unlike claude-code's

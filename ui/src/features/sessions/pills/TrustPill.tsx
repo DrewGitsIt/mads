@@ -47,7 +47,7 @@ export function TrustPill({
   const [open, setOpen] = useState(false);
   // The row under the pointer or keyboard focus — what the footer explains.
   const [hovered, setHovered] = useState<SessionTrust | undefined>();
-  const levels = trustLevels(matrix, provider ? providerLabel(provider) : undefined);
+  const levels = trustLevels(matrix, provider ? providerLabel(provider) : undefined, provider);
   // A provider that runs at full trust only has nothing else to offer, so
   // Full is what's shown (and what the create payload sends —
   // buildCreateSessionPayload's fullTrustOnly), whatever was staged or
@@ -136,6 +136,7 @@ export function TrustPill({
             <span>
               <strong>{detail.label}</strong>: {detail.summary}
             </span>
+            {detail.note && <span className={pillStyles.trustNote}>{detail.note}</span>}
             {detail.warning && (
               <span className={pillStyles.trustWarning}>
                 <WarnIcon small />

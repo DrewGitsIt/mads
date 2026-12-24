@@ -59,6 +59,9 @@ func TestCompleteArgsReachChild(t *testing.T) {
 	if !got.safeMode {
 		t.Error("--safe-mode not observed by child")
 	}
+	if !got.noPersist {
+		t.Error("--no-session-persistence not observed by child: a completion must leave no transcript")
+	}
 	if !got.settingSourcesSet || got.settingSources != "" {
 		t.Errorf("--setting-sources = (set=%v, %q), want (true, empty)", got.settingSourcesSet, got.settingSources)
 	}
@@ -81,7 +84,7 @@ func TestCompleteArgsReachChild(t *testing.T) {
 
 type completeEcho struct {
 	system, model               string
-	safeMode                    bool
+	safeMode, noPersist         bool
 	settingSources              string
 	settingSourcesSet, toolsSet bool
 	tools, mcpConfig, settings  string
@@ -93,7 +96,7 @@ type completeEcho struct {
 // contain spaces of their own — a plain Fields split is not enough.
 func parseCompleteEcho(t *testing.T, text string) completeEcho {
 	t.Helper()
-	order := []string{"system", "model", "safe_mode", "setting_sources", "setting_sources_set", "tools", "tools_set", "strict_mcp", "mcp_config", "settings"}
+	order := []string{"system", "model", "safe_mode", "no_persist", "setting_sources", "setting_sources_set", "tools", "tools_set", "strict_mcp", "mcp_config", "settings"}
 	values := map[string]string{}
 	rest := text
 	for i, key := range order {
@@ -115,6 +118,7 @@ func parseCompleteEcho(t *testing.T, text string) completeEcho {
 		values[key] = rest[:end]
 	}
 	safeMode, _ := strconv.ParseBool(values["safe_mode"])
+	noPersist, _ := strconv.ParseBool(values["no_persist"])
 	settingSourcesSet, _ := strconv.ParseBool(values["setting_sources_set"])
 	toolsSet, _ := strconv.ParseBool(values["tools_set"])
 	strictMCP, _ := strconv.ParseBool(values["strict_mcp"])
@@ -122,6 +126,7 @@ func parseCompleteEcho(t *testing.T, text string) completeEcho {
 		system:            values["system"],
 		model:             values["model"],
 		safeMode:          safeMode,
+		noPersist:         noPersist,
 		settingSources:    strings.Trim(values["setting_sources"], `"`),
 		settingSourcesSet: settingSourcesSet,
 		tools:             strings.Trim(values["tools"], `"`),
@@ -238,5 +243,26 @@ func TestRealClaudeCompleteHermeticity(t *testing.T) {
 	if overhead < 50 || overhead > 400 {
 		t.Errorf("input_tokens = %d (baseline %d, overhead %d), want overhead within [50,400] — outside this window suggests ambient context leaked in",
 			res.Usage.InputTokens, baseline, overhead)
+	}
+}
+
+// A completion runs with extended thinking off, overriding any inherited
+// setting: thinking is nearly all of a classifier call's cost.
+func TestCompleteEnvTurnsThinkingOff(t *testing.T) {
+	env := completeEnv([]string{"HOME=/h", "MAX_THINKING_TOKENS=8000", "PATH=/bin"})
+	n := 0
+	for _, e := range env {
+		if strings.HasPrefix(e, "MAX_THINKING_TOKENS=") {
+			n++
+			if e != "MAX_THINKING_TOKENS=0" {
+				t.Errorf("env has %q, want MAX_THINKING_TOKENS=0", e)
+			}
+		}
+	}
+	if n != 1 {
+		t.Errorf("MAX_THINKING_TOKENS set %d times, want once", n)
+	}
+	if len(env) != 3 {
+		t.Errorf("env = %v, want the other entries kept", env)
 	}
 }

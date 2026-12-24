@@ -256,7 +256,12 @@ func (c *checker) runKeyedTurn(sess provider.Session, t *keyedTurn) error {
 		if pos, ok := index[it.id()]; ok {
 			t.items[pos].text += it.text
 			if it.role == roleTool {
+				// A repeat tool_use is an update (docs/CHAT-STREAM-DESIGN.md
+				// §2): the call as it last showed is what the store keeps.
 				t.items[pos].kind, t.items[pos].title = it.kind, it.title
+				if it.tool != "" {
+					t.items[pos].tool = it.tool
+				}
 			}
 			return
 		}

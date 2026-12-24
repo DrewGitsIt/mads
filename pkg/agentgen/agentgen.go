@@ -226,7 +226,7 @@ func (g *Generator) generate(ctx context.Context, prompt string, fallbackQuadran
 
 	var out generatedAgent
 	fullPrompt := prompt + registrySection(caps)
-	if _, err := g.FastModel.Do(ctx, fastmodel.Job{System: generationSystem, Prompt: fullPrompt}, &out); err != nil {
+	if _, err := g.FastModel.Do(ctx, fastmodel.Job{System: generationSystem, Prompt: fullPrompt, Kind: "agentgen"}, &out); err != nil {
 		return contracts.Agent{}, nil, fmt.Errorf("agentgen: generate: %w", err)
 	}
 

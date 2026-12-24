@@ -101,7 +101,7 @@ func (inf *Inferrer) inferFromModel(ctx context.Context, text string, registry [
 
 	var out suggestion
 	prompt := text + registrySection(registry)
-	if _, err := inf.FastModel.Do(ctx, fastmodel.Job{System: system, Prompt: prompt}, &out); err != nil {
+	if _, err := inf.FastModel.Do(ctx, fastmodel.Job{System: system, Prompt: prompt, Kind: "capinfer"}, &out); err != nil {
 		if fastmodel.IsSkippable(err) {
 			return nil, nil
 		}

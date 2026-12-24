@@ -69,17 +69,70 @@ func TestDiscoverModelsDeletesItsThrowawaySession(t *testing.T) {
 	}
 }
 
-// An agent that never advertised sessionCapabilities.delete must not be
-// sent the call at all — the same capability gate session/close rides.
-func TestDiscoverModelsWithholdsDeleteWithoutCapability(t *testing.T) {
+// goose 1.45.0 serves session/delete without advertising it, so gating
+// the probe's delete on the advertisement skipped it there — 487 leaked
+// rows on pop-os. The delete is sent regardless.
+func TestDiscoverModelsDeletesWhenDeleteIsUnadvertised(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := testEngine(t, gooseConfig(), "goose-1.45", dir).DiscoverModels(context.Background()); err != nil {
+		t.Fatalf("DiscoverModels: %v", err)
+	}
+	if got := lines(filepath.Join(dir, "deleted")); len(got) != 1 || !strings.HasPrefix(got[0], "sess_") {
+		t.Fatalf("deleted %v: want the probe's session", got)
+	}
+}
+
+// An agent that really lacks session/delete answers -32601: discovery
+// still succeeds (the session stays; nothing else can remove it).
+func TestDiscoverModelsToleratesMethodNotFoundDelete(t *testing.T) {
 	dir := t.TempDir()
 	cfg := gooseConfig()
 	cfg.ModelConfigOptionID = ""
-	if _, err := testEngine(t, cfg, "selector", dir).DiscoverModels(context.Background()); err != nil {
-		t.Fatalf("DiscoverModels: %v", err)
+	models, err := testEngine(t, cfg, "selector", dir).DiscoverModels(context.Background())
+	if err != nil || len(models) == 0 {
+		t.Fatalf("DiscoverModels = %v, %v", models, err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "delete-called")); err == nil {
-		t.Error("sent session/delete to an agent that never advertised it")
+	if _, err := os.Stat(filepath.Join(dir, "delete-called")); err != nil {
+		t.Fatalf("session/delete not tried: %v", err)
+	}
+}
+
+// A session/new that persists the session and then never answers (goose
+// on an unreachable ollama) leaves no id; the probe's scratch dir is its
+// own, so the session listed there is deleted.
+func TestDiscoverModelsCleansUpAPersistedSessionAfterSessionNewTimesOut(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_, err := testEngine(t, gooseConfig(), "goose", dir, "MADS_FAKE_ACP_NEW_HANG=1").DiscoverModels(ctx)
+	if !errors.Is(err, provider.ErrDiscoveryUnavailable) {
+		t.Fatalf("err = %v", err)
+	}
+	listed := lines(filepath.Join(dir, "sessions"))
+	if len(listed) != 2 {
+		t.Fatalf("sessions %v: want the one the hung session/new persisted", listed)
+	}
+	if got := lines(filepath.Join(dir, "deleted")); len(got) != 1 || got[0] != listed[0] {
+		t.Fatalf("deleted %v: want %s", got, listed[0])
+	}
+}
+
+// discard runs on its own short context: a probe whose own context is
+// already done must still delete.
+func TestDiscardIgnoresTheCallContext(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	sess, err := testEngine(t, gooseConfig(), "goose", dir).Start(ctx, provider.StartOptions{Mode: provider.ModeACP, Cwd: t.TempDir(), Trust: provider.TrustFull})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sess.Close() }()
+	cancel()
+	if err := sess.(*streamSession).discard(); err != nil {
+		t.Fatalf("discard: %v", err)
+	}
+	if got := lines(filepath.Join(dir, "deleted")); len(got) != 1 {
+		t.Fatalf("deleted %v", got)
 	}
 }
 

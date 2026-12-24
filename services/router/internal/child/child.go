@@ -19,6 +19,9 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/drewkidwell/mads/pkg/childsock"
+	"github.com/drewkidwell/mads/providers/provider"
 )
 
 var listeningRe = regexp.MustCompile(`listening on (\S+)`)
@@ -138,6 +141,12 @@ func Spawn(ctx context.Context, id, socket string, argv []string, env []string, 
 		p.Addr = socket
 		return p, nil
 	case <-exitedCh:
+		var ee *exec.ExitError
+		if errors.As(p.exitErr, &ee) && ee.ExitCode() == childsock.ExitSignInRequired {
+			// A session child whose harness refused its signed-out login:
+			// the child's own error, carried across the exit status.
+			return nil, fmt.Errorf("child %s: exited before ready: %w", id, provider.ErrSignInRequired)
+		}
 		return nil, fmt.Errorf("child %s: exited before ready: %w", id, p.exitErr)
 	case <-time.After(readyTimeout):
 		p.expected.Store(true)

@@ -150,7 +150,8 @@ test("settings journey: installed agents card lists harnesses and rescans", asyn
 
   const card = page.locator("#harnesses-card");
   await expect(card).toBeVisible();
-  for (const id of ["claude-code", "codex", "goose", "hermes", "kiro-cli"]) {
+  // agy is the Antigravity CLI's catalog id (its adapter is "antigravity").
+  for (const id of ["agy", "claude-code", "codex", "goose", "hermes", "kiro-cli"]) {
     await expect(card.locator(`[data-harness="${id}"]`)).toContainText("not installed");
   }
   await Promise.all([

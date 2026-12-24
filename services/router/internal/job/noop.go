@@ -16,7 +16,7 @@ func Noop(ctx context.Context, deps Deps) error {
 	if _, err := deps.Data.Events(ctx, 0, "", nil); err != nil {
 		return fmt.Errorf("noop job: data service: %w", err)
 	}
-	if _, _, err := deps.FastModel.DoText(ctx, fastmodel.Job{Prompt: "ping"}); err != nil {
+	if _, _, err := deps.FastModel.DoText(ctx, fastmodel.Job{Prompt: "ping", Kind: "noop"}); err != nil {
 		return fmt.Errorf("noop job: fast model: %w", err)
 	}
 	return nil

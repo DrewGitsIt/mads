@@ -124,6 +124,33 @@ describe("TrustPill", () => {
     expect(trustFallback("auto_review", hermes)).toBeUndefined();
   });
 
+  it("adds Antigravity's caveats under Auto-review and Read-only, with no ⚠ since it runs both", () => {
+    render(
+      <TrustPill resolved={{ value: "limited", source: "config" }} matrix={NATIVE} provider="antigravity" onChange={() => {}} />,
+    );
+    fireEvent.click(screen.getByText(/Limited \(default\)/));
+    expect(screen.queryAllByRole("img", { name: "Not supported by this provider" })).toHaveLength(0);
+    const detail = screen.getByTestId("trust-detail");
+    // Limited and Full carry no caveat on agy.
+    expect(detail.textContent).toBe("Limited: The agent asks you before running commands or other risky actions.");
+    fireEvent.mouseEnter(screen.getByText("Read-only").closest("button")!);
+    expect(detail.textContent).toBe(
+      "Read-only: Blocks edits and commands entirely." +
+        "Antigravity (Gemini) blocks project edits and commands, but may still write to system temp directories without asking.",
+    );
+    fireEvent.mouseEnter(screen.getByText("Auto-review").closest("button")!);
+    expect(detail.textContent).toContain(
+      "Antigravity (Gemini) uses its own reviewer, which can approve routine commands — including re-running a sandbox-blocked command outside the sandbox — and asks you about the rest.",
+    );
+    fireEvent.mouseEnter(screen.getByText("Full access").closest("button")!);
+    expect(detail.textContent).toBe("Full access: The agent edits files and runs any command without asking.");
+  });
+
+  it("keys caveats by registry name: the display name alone carries none", () => {
+    expect(trustLevels(NATIVE, "Antigravity (Gemini)").every((l) => l.note === undefined)).toBe(true);
+    expect(trustLevels(NATIVE, "Codex (ChatGPT)", "codex").every((l) => l.note === undefined)).toBe(true);
+  });
+
   it("lists the levels in picker order, Auto-review second", () => {
     expect(trustLevels().map((l) => l.value)).toEqual(["full", "auto_review", "limited", "read_only"]);
   });

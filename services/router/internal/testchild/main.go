@@ -73,6 +73,9 @@ func main() {
 	_ = flag.String("template", "", "ignored — matches the real pipeline service's argv shape")
 	_ = flag.String("token-file", "", "ignored — matches the real services' argv shape")
 	_ = flag.String("exclude-task-ids", "", "ignored — matches the real pipeline service's argv shape")
+	_ = flag.String("fastmodel-base-url", "", "ignored — matches the real session service's argv shape")
+	_ = flag.String("fastmodel-api-key-env", "", "ignored — matches the real session service's argv shape")
+	_ = flag.String("fastmodel-model", "", "ignored — matches the real session service's argv shape")
 	flag.Parse()
 
 	// TESTCHILD_TERM_DELAY makes SIGTERM a graceful stop that takes that

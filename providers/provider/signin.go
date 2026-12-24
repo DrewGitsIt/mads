@@ -1,9 +1,44 @@
 package provider
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 )
+
+// ErrSignInRequired marks a Start or OneShot the harness refused before any
+// turn because its login is signed out — antigravity answers session/new
+// with ACP's -32000 when signed out, so no turn ever runs to carry an
+// ErrorKindAuth event. The session runner reads it as that event's
+// start-time twin: it signs the login out (docs/AUTH-SIGNIN-DESIGN.md) and
+// does not count the start against the harness version's learned
+// compatibility, since the binary ran and the login refused. Adapters
+// return a *SignInRequiredError, which matches it under errors.Is, so the
+// login can ride along; match with errors.Is, never by text.
+var ErrSignInRequired = errors.New("provider: sign-in required")
+
+// SignInRequiredError is ErrSignInRequired with the login it names and the
+// harness's own refusal.
+type SignInRequiredError struct {
+	// Account is the login the refused start ran on, the same key as
+	// AccountStatus.Account; empty when the adapter can't say, and the
+	// runner then falls back as for an auth event without one.
+	Account string
+	// Err is the harness's refusal (its text, its typed cause).
+	Err error
+}
+
+func (e *SignInRequiredError) Error() string {
+	if e.Err == nil {
+		return ErrSignInRequired.Error()
+	}
+	return ErrSignInRequired.Error() + ": " + e.Err.Error()
+}
+
+func (e *SignInRequiredError) Unwrap() error { return e.Err }
+
+// Is makes errors.Is(err, ErrSignInRequired) match.
+func (e *SignInRequiredError) Is(target error) bool { return target == ErrSignInRequired }
 
 // SignInFlow is a provider whose login a mads host can run headless and
 // finish in a browser on any device (docs/SIGNIN-ANYWHERE-DESIGN.md). A
