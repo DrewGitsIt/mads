@@ -237,9 +237,9 @@ func TestPresenceChangeDetection(t *testing.T) {
 func TestPresenceLatestWins(t *testing.T) {
 	pf := newPresenceFixture(t, true)
 	hold := make(chan struct{})
-	pf.fixture.mu.Lock()
+	pf.mu.Lock()
 	pf.presenceHold = hold
-	pf.fixture.mu.Unlock()
+	pf.mu.Unlock()
 
 	start := time.Now()
 	for _, focus := range []string{"ses_1", "ses_2", "ses_3", "ses_4", "ses_5"} {
@@ -267,9 +267,9 @@ func TestPresenceRouterDown(t *testing.T) {
 			pf := newPresenceFixture(t, true)
 			switch tc {
 			case "refusing":
-				pf.fixture.mu.Lock()
+				pf.mu.Lock()
 				pf.presenceStatus = http.StatusInternalServerError
-				pf.fixture.mu.Unlock()
+				pf.mu.Unlock()
 			case "erroring":
 				dead := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 				pf.srv.opts.RouterURL, _ = pf.srv.opts.RouterURL.Parse(dead.URL)
@@ -378,15 +378,15 @@ func BenchmarkHello(b *testing.B) {
 // held back until it changes or the refresh is due.
 func TestPresenceUndeliveredIsResent(t *testing.T) {
 	pf := newPresenceFixture(t, true)
-	pf.fixture.mu.Lock()
+	pf.mu.Lock()
 	pf.presenceStatus = http.StatusInternalServerError
-	pf.fixture.mu.Unlock()
+	pf.mu.Unlock()
 	pf.hello(t, "v1;kind=desktop;idle=1;focus=ses_a")
 	pf.waitReports(t, 1)
 	settle()
-	pf.fixture.mu.Lock()
+	pf.mu.Lock()
 	pf.presenceStatus = 0
-	pf.fixture.mu.Unlock()
+	pf.mu.Unlock()
 	pf.advance(time.Second)
 	pf.hello(t, "v1;kind=desktop;idle=2;focus=ses_a")
 	if got := pf.waitReports(t, 2); got[1].Focus != "ses_a" {
