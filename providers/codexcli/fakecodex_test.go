@@ -239,7 +239,8 @@ func (srv *fcServer) handle(line []byte) {
 		srv.result(m.ID, map[string]any{"userAgent": "mads/0.154.0", "codexHome": "/home/user/.codex", "platformFamily": "unix", "platformOs": "macos"})
 	case "model/list":
 		srv.result(m.ID, map[string]any{"data": []map[string]any{
-			{"id": "gpt-5.6-terra", "model": "gpt-5.6-terra", "displayName": "GPT-5.6-Terra", "hidden": false, "isDefault": true},
+			{"id": "gpt-5.6-terra", "model": "gpt-5.6-terra", "displayName": "GPT-5.6-Terra", "hidden": false, "isDefault": true,
+				"supportedReasoningEfforts": []map[string]any{{"reasoningEffort": "low", "description": "Fast"}, {"reasoningEffort": "high", "description": "Deep"}}, "defaultReasoningEffort": "low"},
 			{"id": "gpt-5.6-luna", "model": "gpt-5.6-luna", "displayName": "GPT-5.6-Luna", "hidden": false, "isDefault": false},
 			{"id": "internal-x", "model": "internal-x", "displayName": "Internal", "hidden": true, "isDefault": false},
 		}, "nextCursor": nil})

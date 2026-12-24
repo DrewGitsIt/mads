@@ -879,3 +879,85 @@ func TestInitializeSendsMadsVersion(t *testing.T) {
 		t.Errorf("clientInfo = %v; want name mads, version %q", info, buildinfo.Version())
 	}
 }
+
+// receivedAll is every params object the adapter sent for method, in order.
+func receivedAll(t *testing.T, path, method string) []map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []map[string]any
+	for _, line := range strings.Split(string(b), "\n") {
+		var m struct {
+			Method string         `json:"method"`
+			Params map[string]any `json:"params"`
+		}
+		if json.Unmarshal([]byte(line), &m) == nil && m.Method == method {
+			out = append(out, m.Params)
+		}
+	}
+	return out
+}
+
+func TestSetEffortAppliesToNextTurn(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "received.jsonl")
+	p := fakeProvider(t, "MADS_FAKE_CODEX_LOG="+logPath)
+	s := startSession(t, p, provider.StartOptions{Effort: "high"})
+	es, ok := any(s).(provider.EffortSetter)
+	if !ok {
+		t.Fatal("session is not a provider.EffortSetter")
+	}
+	sendTurn(t, s, "echo one")
+	if err := es.SetEffort(context.Background(), "low"); err != nil {
+		t.Fatal(err)
+	}
+	sendTurn(t, s, "echo two")
+	if err := es.SetEffort(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	sendTurn(t, s, "echo three")
+	turns := receivedAll(t, logPath, "turn/start")
+	if len(turns) != 3 {
+		t.Fatalf("turn/start count = %d", len(turns))
+	}
+	if turns[0]["effort"] != "high" || turns[1]["effort"] != "low" {
+		t.Errorf("efforts = %v, %v; want high, low", turns[0]["effort"], turns[1]["effort"])
+	}
+	if _, has := turns[2]["effort"]; has {
+		t.Errorf("empty effort must omit the field: %v", turns[2])
+	}
+}
+
+func TestModelsEfforts(t *testing.T) {
+	models, err := fakeProvider(t).Models(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := models[0]
+	if m.DefaultEffort != "low" || len(m.Efforts) != 2 || m.Efforts[0] != (provider.Effort{ID: "low", Description: "Fast"}) || m.Efforts[1].ID != "high" {
+		t.Errorf("terra efforts = %+v default %q", m.Efforts, m.DefaultEffort)
+	}
+	if len(models[1].Efforts) != 0 || models[1].DefaultEffort != "" {
+		t.Errorf("model with no levels got %+v", models[1])
+	}
+}
+
+// TestModelListCaptureDecodes feeds the real model/list capture through the
+// fake server's wire shape check: the field names must decode to levels.
+func TestModelListCaptureDecodes(t *testing.T) {
+	raw, err := os.ReadFile("testdata/captures/model-list.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	models, _, err := decodeModelPage(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) == 0 || len(models[0].Efforts) < 2 || models[0].DefaultEffort == "" {
+		t.Fatalf("capture decoded to %+v", models)
+	}
+	if models[0].Efforts[0].ID != "low" || models[0].Efforts[0].Description == "" {
+		t.Errorf("efforts = %+v", models[0].Efforts)
+	}
+}

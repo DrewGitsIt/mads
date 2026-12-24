@@ -142,7 +142,7 @@ func (p *Provider) Matrix() provider.Matrix {
 		// instructions.
 		provider.BehaviorCompaction:      provider.Native,
 		provider.BehaviorCompactionFocus: provider.Unsupported,
-		provider.BehaviorEffort:          provider.Unsupported, // effort increment flips this where the harness takes a level
+		provider.BehaviorEffort:          provider.Native, // turn/start effort, per model from model/list; live change
 		// codex's TUI could back a terminal transport; not built yet.
 		provider.BehaviorPTY: provider.Unsupported,
 		// turn/start takes a per-turn cwd, but mads has no reroot surface.
@@ -381,32 +381,15 @@ func (p *Provider) Models(ctx context.Context) ([]provider.Model, error) {
 			if err != nil {
 				return fmt.Errorf("model/list: %w", err)
 			}
-			var res struct {
-				Data []struct {
-					ID          string `json:"id"`
-					DisplayName string `json:"displayName"`
-					Hidden      bool   `json:"hidden"`
-					IsDefault   bool   `json:"isDefault"`
-				} `json:"data"`
-				NextCursor *string `json:"nextCursor"`
+			page, next, err := decodeModelPage(raw)
+			if err != nil {
+				return err
 			}
-			if err := json.Unmarshal(raw, &res); err != nil {
-				return fmt.Errorf("model/list: %w", err)
-			}
-			for _, m := range res.Data {
-				if m.Hidden || m.ID == "" {
-					continue
-				}
-				name := m.DisplayName
-				if name == "" {
-					name = m.ID
-				}
-				models = append(models, provider.Model{ID: m.ID, Name: name, Default: m.IsDefault})
-			}
-			if res.NextCursor == nil || *res.NextCursor == "" {
+			models = append(models, page...)
+			if next == "" {
 				return nil
 			}
-			cursor = *res.NextCursor
+			cursor = next
 		}
 		return nil
 	})
@@ -482,4 +465,48 @@ func accountKey(env []string) string {
 		dir = filepath.Join(home, ".codex")
 	}
 	return accountPrefix + filepath.Clean(dir)
+}
+
+// decodeModelPage reads one model/list result: its visible models and the
+// next cursor (empty on the last page).
+func decodeModelPage(raw json.RawMessage) ([]provider.Model, string, error) {
+	var models []provider.Model
+	var res struct {
+		Data []struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"displayName"`
+			Hidden      bool   `json:"hidden"`
+			IsDefault   bool   `json:"isDefault"`
+			Efforts     []struct {
+				Effort      string `json:"reasoningEffort"`
+				Description string `json:"description"`
+			} `json:"supportedReasoningEfforts"`
+			DefaultEffort string `json:"defaultReasoningEffort"`
+		} `json:"data"`
+		NextCursor *string `json:"nextCursor"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, "", fmt.Errorf("model/list: %w", err)
+	}
+	for _, m := range res.Data {
+		if m.Hidden || m.ID == "" {
+			continue
+		}
+		name := m.DisplayName
+		if name == "" {
+			name = m.ID
+		}
+		model := provider.Model{ID: m.ID, Name: name, Default: m.IsDefault, DefaultEffort: m.DefaultEffort}
+		for _, e := range m.Efforts {
+			if e.Effort != "" {
+				model.Efforts = append(model.Efforts, provider.Effort{ID: e.Effort, Description: e.Description})
+			}
+		}
+		models = append(models, model)
+	}
+	next := ""
+	if res.NextCursor != nil {
+		next = *res.NextCursor
+	}
+	return models, next, nil
 }

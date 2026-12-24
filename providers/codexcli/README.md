@@ -45,6 +45,7 @@ survey's captures and this increment's probes, trimmed and scrubbed under
 | RefAnnounce | **Native** | `thread/start` answers with the thread synchronously. |
 | Transcript | **Native** | `thread/items/list` — see "Transcript" below. |
 | ModelDiscovery | **Native** | `model/list`, right after `initialize`, no thread; hidden models left out. |
+| Effort | **Native** | `turn/start` takes `effort` per turn, so `SetEffort` (`provider.EffortSetter`) changes it live with no restart: the next turn uses it, a running turn finishes at the old level. Levels are per model from `model/list` (`supportedReasoningEfforts[].reasoningEffort` + `description`, `defaultReasoningEffort`; `testdata/captures/model-list.json`); ids pass through as codex names them. Empty omits `effort` (codex's own default). |
 | CostReporting | **Native** | Token counts per turn from `thread/tokenUsage/updated`. Tokens only: codex reports no money, so `CostUSD` stays 0. |
 | OneShot / OneShotStream / OneShotResume | **Emulated** | Ride an app-server thread like a session (full trust), not `codex exec` — see "One-shot". |
 | MCPServers | **Native** | `config.mcp_servers.<name>` on the thread — session-only, never written to the user's config (probed: codex started the named server). stdio and http; sse has no codex form and is dropped. |

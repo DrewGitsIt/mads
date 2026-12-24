@@ -196,6 +196,8 @@ type session struct {
 	events chan provider.Event
 	trust  provider.Trust
 	asker  provider.PermissionAsker
+	// effort is the level turn/start asks for, empty = codex's own default;
+	// SetEffort changes it live. Guarded by mu.
 	effort string
 	// settle: the session asked for EventSettle (StartOptions.Keyed).
 	settle bool
@@ -263,11 +265,30 @@ func newSession(p *Provider, c *conn, opts provider.StartOptions) *session {
 		closing: make(chan struct{}),
 		trust:   effectiveTrust(opts.Trust),
 		asker:   opts.Permissions,
-		effort:  p.cfg.Effort,
+		effort:  firstNonEmpty(opts.Effort, p.cfg.Effort),
 		settle:  opts.Keyed,
 		asks:    map[string]*pendingAsk{},
 	}
 }
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// SetEffort changes the reasoning effort for every later turn (a running
+// turn finishes at the old level): codex takes effort per turn/start, so no
+// restart. Empty returns to codex's own default. provider.EffortSetter.
+func (s *session) SetEffort(_ context.Context, effort string) error {
+	s.mu.Lock()
+	s.effort = effort
+	s.mu.Unlock()
+	return nil
+}
+
+var _ provider.EffortSetter = (*session)(nil)
 
 // effectiveTrust is the level this adapter runs a requested trust at.
 // auto_review is not declared (Matrix: codex's approvals reviewer is not
@@ -396,8 +417,11 @@ func (s *session) send(ctx context.Context, text, cid string) error {
 	s.interrupted = false
 	s.mu.Unlock()
 	params := map[string]any{"threadId": ref, "input": input, "clientUserMessageId": cid}
-	if s.effort != "" {
-		params["effort"] = s.effort
+	s.mu.Lock()
+	effort := s.effort
+	s.mu.Unlock()
+	if effort != "" {
+		params["effort"] = effort
 	}
 	if _, err := s.c.request(ctx, "turn/start", params); err != nil {
 		s.mu.Lock()
