@@ -46,6 +46,12 @@ describe("/effort", () => {
     });
   });
 
+  it("names the model by its display name when the catalog has one", () => {
+    expect(
+      availability(effortCommand, ctxOf({ effort: { supported: true, efforts: [], modelName: "Sonnet 5" } })),
+    ).toEqual({ ok: false, reason: "Sonnet 5 has no effort levels" });
+  });
+
   it("is unavailable without a provider", () => {
     expect(availability(effortCommand, ctxOf({ provider: undefined }))).toEqual({
       ok: false,

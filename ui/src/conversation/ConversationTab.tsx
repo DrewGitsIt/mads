@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useProviderModels } from "../router/useProviderModels";
 import { useHostClient, useHostScope, useIsRemoteHost } from "../router/hostScope";
 import { Button } from "../components/Button/Button";
 import { Card } from "../components/Card/Card";
@@ -692,16 +693,20 @@ export function ConversationTab({
   //
   // A model that doesn't take the session's effort level makes the Router
   // clear it (effort_cleared); the note says so in the confirmation.
+  const modelsByProvider = useProviderModels();
+  const providerModels = modelsByProvider[session?.provider ?? ""];
   const applyModel = useCallback(
     async (model: string): Promise<SessionUpdateOutcome> => {
       const { session: updated, queued, effort_cleared } = await routerClient.setSessionModel(sessionId, model);
       setSession((s) => (s ? { ...s, model: updated.model, effort: updated.effort } : s));
       return {
         queued,
-        note: effort_cleared ? `Effort reset to default — ${model} doesn't take ${effort_cleared}.` : undefined,
+        note: effort_cleared
+          ? `Effort reset to default — ${providerModels?.find((m) => m.id === model)?.name ?? model} doesn't take ${effort_cleared}.`
+          : undefined,
       };
     },
-    [routerClient, sessionId],
+    [routerClient, sessionId, providerModels],
   );
 
   // POST /sessions/{id}/effort: the harness's native level, "" back to its

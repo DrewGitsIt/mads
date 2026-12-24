@@ -55,7 +55,7 @@ export const effortCommand: CommandDescriptor = {
     if (!ctx.provider) return { ok: false, reason: "This session has no provider yet" };
     if (ctx.effort && !ctx.effort.supported) return { ok: false, reason: `${harness} doesn't support effort levels` };
     if (!ctx.effort || ctx.effort.efforts.length === 0) {
-      const model = ctx.session?.model;
+      const model = ctx.effort?.modelName || ctx.session?.model;
       return { ok: false, reason: `${model ? model : "This model"} has no effort levels` };
     }
     return { ok: true };

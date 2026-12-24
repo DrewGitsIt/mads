@@ -18,6 +18,8 @@ export interface EffortSupport {
   efforts: ModelEffort[];
   /** The level the harness uses with none set, when it reports one. */
   defaultEffort?: string;
+  /** The current model's display name, when the catalog lists it (callers fall back to the id). */
+  modelName?: string;
 }
 
 const works = (s: ProviderSupport | undefined) => s === "native" || s === "emulated";
@@ -38,7 +40,7 @@ export function effortSupport(
   const supported = Boolean(provider) && (matrix?.effort === undefined ? true : works(matrix.effort));
   if (!supported) return { supported: false, efforts: [] };
   const m = models.find((x) => x.id === model);
-  return { supported, efforts: m?.efforts ?? [], defaultEffort: m?.default_effort };
+  return { supported, efforts: m?.efforts ?? [], defaultEffort: m?.default_effort, modelName: m?.name };
 }
 
 /**

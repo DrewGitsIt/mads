@@ -1655,7 +1655,7 @@ describe("ConversationTab", () => {
 
       await waitFor(() =>
         expect(
-          screen.getByText("Model set to claude-opus-5. Effort reset to default — claude-opus-5 doesn't take xhigh."),
+          screen.getByText("Model set to claude-opus-5. Effort reset to default — Claude Opus 5 doesn't take xhigh."),
         ).toBeTruthy(),
       );
       expect((await client.getSession("session-active")).effort).toBeUndefined();
