@@ -53,7 +53,17 @@ type wireModel struct {
 	ResolvedModel string `json:"resolvedModel"`
 	DisplayName   string `json:"displayName"`
 	Description   string `json:"description"`
+	// SupportedEffortLevels is the harness's own list of the --effort levels
+	// this model takes (absent on models with no effort control, e.g. Haiku
+	// 4.5). Read from list_models, not pinned, so it follows the binary.
+	SupportedEffortLevels []string `json:"supportedEffortLevels"`
 }
+
+// defaultEffort is the level claude runs a model at when no --effort or
+// effortLevel is set. Observed on 2.1.332 by echoing $CLAUDE_EFFORT (the
+// harness's "active effort for the current turn") in haiku, sonnet, opus and
+// fable sessions with no override. list_models does not report it.
+const defaultEffort = "medium"
 
 // Models probes the live binary for its selectable model catalog via the
 // stream-json `list_models` control request: spawn, write the one request,
@@ -174,11 +184,18 @@ func toModels(wire []wireModel) []provider.Model {
 			name = m.Value
 		}
 		name = withResolvedVersion(name, m)
-		models = append(models, provider.Model{
+		model := provider.Model{
 			ID:      m.Value,
 			Name:    name,
 			Default: m.Value == "default",
-		})
+		}
+		for _, level := range m.SupportedEffortLevels {
+			model.Efforts = append(model.Efforts, provider.Effort{ID: level})
+		}
+		if len(model.Efforts) > 0 {
+			model.DefaultEffort = defaultEffort
+		}
+		models = append(models, model)
 	}
 	return models
 }

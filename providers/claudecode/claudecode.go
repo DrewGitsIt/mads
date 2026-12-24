@@ -164,7 +164,7 @@ func (p *Provider) Matrix() provider.Matrix {
 		// Compactor; there the user types /compact into claude directly.
 		provider.BehaviorCompaction:      provider.Native,
 		provider.BehaviorCompactionFocus: provider.Native,
-		provider.BehaviorEffort:          provider.Unsupported, // effort increment flips this where the harness takes a level
+		provider.BehaviorEffort:          provider.Native,
 		// Delegates (docs/DELEGATES-DESIGN.md): task_*/background_tasks_changed
 		// lines carry a subagent's lifecycle past its spawning call; its own
 		// transcript sits under <ref>/subagents/ (InspectDelegate). Steering is

@@ -35,6 +35,7 @@ func (p *Provider) startStream(_ context.Context, opts provider.StartOptions) (p
 	if opts.Model != "" {
 		args = append(args, "--model", opts.Model)
 	}
+	args = append(args, effortArgs(opts.Effort)...)
 	if opts.SystemPrompt != "" {
 		args = append(args, "--append-system-prompt", opts.SystemPrompt)
 	}
@@ -705,6 +706,38 @@ func (s *streamSession) Interrupt(_ context.Context) error {
 		return err
 	}
 	return s.write(append(line, '\n'))
+}
+
+// effortArgs is the --effort flag for a StartOptions.Effort, nothing when
+// empty (the harness keeps its own default). An id the harness doesn't know
+// is not filtered here: claude warns "Unknown --effort value" and uses its
+// default, which is the right outcome for a stale id.
+func effortArgs(effort string) []string {
+	if effort == "" {
+		return nil
+	}
+	return []string{"--effort", effort}
+}
+
+// SetEffort implements provider.EffortSetter over the stream-json
+// apply_flag_settings control request, which overlays flag-level settings on
+// the running process; effortLevel there outranks the launch --effort.
+// Verified against claude 2.1.332 with a haiku session launched --effort max
+// whose turns echoed $CLAUDE_EFFORT ("the active effort level for the
+// current turn"): max, then low after {"effortLevel":"low"} on the same
+// process, then medium (the model default) after {"effortLevel":null}. An
+// empty effort sends null, returning to the model's default. The change
+// applies from the next turn; a turn in flight is unaffected.
+func (s *streamSession) SetEffort(ctx context.Context, effort string) error {
+	var level any
+	if effort != "" {
+		level = effort
+	}
+	_, err := s.control(ctx, map[string]any{
+		"subtype":  "apply_flag_settings",
+		"settings": map[string]any{"effortLevel": level},
+	})
+	return err
 }
 
 // SetMCPServers implements provider.MCPHotSetter over the stream-json

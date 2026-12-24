@@ -22,6 +22,7 @@ func (p *Provider) startPTY(opts provider.StartOptions) (provider.Session, error
 	if opts.Model != "" {
 		args = append(args, "--model", opts.Model)
 	}
+	args = append(args, effortArgs(opts.Effort)...)
 	if opts.SystemPrompt != "" {
 		args = append(args, "--append-system-prompt", opts.SystemPrompt)
 	}

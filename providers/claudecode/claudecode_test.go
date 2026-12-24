@@ -1786,3 +1786,36 @@ func TestTranscriptMissingAndRetention(t *testing.T) {
 		t.Fatalf("TranscriptRetention = %+v, want %+v", got, want)
 	}
 }
+
+func TestToModelsEffortLevels(t *testing.T) {
+	got := toModels([]wireModel{
+		{Value: "opus", ResolvedModel: "claude-opus-5-5", DisplayName: "Opus 5.5", SupportedEffortLevels: []string{"low", "medium", "high", "xhigh", "max"}},
+		{Value: "claude-sonnet-4-6", ResolvedModel: "claude-sonnet-4-6", DisplayName: "Sonnet 4.6", SupportedEffortLevels: []string{"low", "medium", "high", "max"}},
+		{Value: "claude-haiku-4-5-20251001", ResolvedModel: "claude-haiku-4-5-20251001", DisplayName: "Haiku 4.5"},
+	})
+	ids := func(m provider.Model) []string {
+		var out []string
+		for _, e := range m.Efforts {
+			out = append(out, e.ID)
+		}
+		return out
+	}
+	if g := ids(got[0]); !slices.Equal(g, []string{"low", "medium", "high", "xhigh", "max"}) || got[0].DefaultEffort != "medium" {
+		t.Errorf("opus efforts = %v default %q", g, got[0].DefaultEffort)
+	}
+	if g := ids(got[1]); !slices.Equal(g, []string{"low", "medium", "high", "max"}) {
+		t.Errorf("sonnet 4.6 efforts = %v (no xhigh)", g)
+	}
+	if len(got[2].Efforts) != 0 || got[2].DefaultEffort != "" {
+		t.Errorf("haiku 4.5 takes no effort, got %+v", got[2])
+	}
+}
+
+func TestEffortArgs(t *testing.T) {
+	if got := effortArgs("high"); !slices.Equal(got, []string{"--effort", "high"}) {
+		t.Errorf("effortArgs(high) = %v", got)
+	}
+	if got := effortArgs(""); got != nil {
+		t.Errorf("effortArgs(\"\") = %v, want none", got)
+	}
+}
