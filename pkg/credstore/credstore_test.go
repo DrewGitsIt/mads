@@ -370,6 +370,12 @@ func TestResolveEnvKeyringUnavailableIsNotMissing(t *testing.T) {
 
 	buf := captureLog(t)
 	gokeyring.MockInitWithError(errors.New("dbus: org.freedesktop.secrets not provided (no session bus)"))
+	// Another process (a session child, the pipeline) opening the store
+	// with the keyring down: s itself would still decrypt from its cache.
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	env, missing := s.ResolveEnv([]string{"FOO_TOKEN", "NEVER_SET"})
 	if len(env) != 0 {

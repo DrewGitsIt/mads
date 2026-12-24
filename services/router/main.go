@@ -217,8 +217,10 @@ func (f frontDoor) door(classify func(r *http.Request) string) *localauth.Door {
 
 func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runner, providers *provider.Registry, creds *credstore.Store, pf preflight.Checker, vaultRefs *vault.RefStore, vaultSources []vault.Source, staticHandler http.Handler, registry *registryclient.Client, runsDir string, attachmentStore *attachments.Store, fastModelFlagBaseURL string, models *modelcatalog.Catalog, routerURL string, ident identity, guard *localguard.Guard, repoState *repostate.Service, gitState *gitstate.Service, auth frontDoor, meshMgr *mesh.Manager, signIns *signin.Runner, remoteUpdates *hostupdate.Runner, harnesses *harnessinv.Service, harnessActions *harnessaction.Actions, notifications http.Handler) http.Handler {
 	var devices http.Handler
+	deviceName := ""
 	if meshMgr != nil {
 		devices = meshMgr.Devices()
+		deviceName = meshMgr.SelfName()
 	}
 	return guard.Wrap(api.NewHandler(api.Options{
 		Devices:              devices,
@@ -242,6 +244,7 @@ func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runne
 		FastModelFlagBaseURL: fastModelFlagBaseURL,
 		Models:               models,
 		RouterURL:            routerURL,
+		DeviceName:           deviceName,
 		Root:                 ident.root,
 		UIDist:               ident.uiDist,
 		StartedAt:            ident.startedAt,

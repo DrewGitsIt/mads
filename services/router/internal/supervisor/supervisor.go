@@ -155,19 +155,19 @@ func (s *Supervisor) socketPath(id string) (string, error) {
 // rather than an unfiltered/permissive fallback, matching this package's
 // other best-effort call sites (e.g. grantImplicitHandRaiser) that skip
 // their feature on a Config-fetch error instead of defaulting open.
-func (s *Supervisor) credentialEnv(ctx context.Context) []string {
+func (s *Supervisor) credentialEnv(ctx context.Context) ([]string, error) {
 	if s.creds == nil {
-		return nil
+		return nil, nil
 	}
 	names, err := s.creds.Names()
 	if err != nil {
 		log.Printf("supervisor: credential injection: list stored credentials: %v", err)
-		return nil
+		return nil, nil
 	}
 	cfg, err := s.data.Config(ctx)
 	if err != nil {
 		log.Printf("supervisor: credential injection: load config: %v", err)
-		return nil
+		return nil, nil
 	}
 	if len(cfg.CredentialBindings) > 0 {
 		bound := make(map[string]bool, len(cfg.CredentialBindings))
@@ -182,8 +182,14 @@ func (s *Supervisor) credentialEnv(ctx context.Context) []string {
 		}
 		names = filtered
 	}
-	env, _ := s.creds.ResolveEnv(names)
-	return env
+	env, _, err := s.creds.Resolve(names)
+	if err != nil {
+		// The session would start without credentials it was given before,
+		// and fail later in some confusing way (a push refused halfway
+		// through a task). Say why now instead.
+		return nil, fmt.Errorf("session credentials: %w", err)
+	}
+	return env, nil
 }
 
 // SpawnSession starts a Session Service child for sessionID (the lease
@@ -194,7 +200,10 @@ func (s *Supervisor) SpawnSession(ctx context.Context, sessionID string) (string
 		return "", ErrShuttingDown
 	}
 	argv := append(append(append([]string{}, s.sessionArgv...), "-session-id", sessionID), s.tokenArgs()...)
-	env := s.credentialEnv(ctx)
+	env, err := s.credentialEnv(ctx)
+	if err != nil {
+		return "", err // a locked OS keyring: matches credstore.ErrKeyringUnavailable
+	}
 	var scopedTok string
 	if s.scoped != nil {
 		tok, err := s.scoped.Mint(sessionID)
@@ -262,7 +271,10 @@ func (s *Supervisor) SpawnPipeline(ctx context.Context, runID, sessionID, templa
 		argv = append(argv, "-exclude-task-ids", strings.Join(excludeTaskIDs, ","))
 	}
 	argv = append(argv, s.tokenArgs()...)
-	env := s.credentialEnv(ctx)
+	env, err := s.credentialEnv(ctx)
+	if err != nil {
+		return "", err // a locked OS keyring: matches credstore.ErrKeyringUnavailable
+	}
 	sock, err := s.socketPath(runID)
 	if err != nil {
 		return "", err

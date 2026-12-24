@@ -213,7 +213,14 @@ pattern lookup.
   uses) and then delivers, transparently — the UI never sees a bare 404
   "session not running" from the composer. Pre-checks the resolved
   provider before spawning (400 `{"code": "provider_missing"}` if it's
-  gone); a spawn failure itself is 502 `{"code": "spawn_failed"}`. A
+  gone); a spawn failure itself is 502 `{"code": "spawn_failed"}`, and a
+  device whose OS keyring is locked or not answering while it holds
+  stored credentials is 503 `{"code": "keyring_locked", "retryable":
+  true}` within about 5 s, naming the device ("pop-os's keyring is
+  locked…"). Create, resume, retro follow-ups and pipeline starts answer
+  a locked keyring the same way (pkg/credstore never waits on the
+  keyring longer than that, and caches the data key for reads once it
+  answers). A
   session that never had an interactive child (empty `ProviderRef`,
   e.g. a pipeline-grouping session) starts a fresh conversation on
   wake — expected, not an error. Once a child is tracked, this is a

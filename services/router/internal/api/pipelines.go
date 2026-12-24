@@ -111,7 +111,7 @@ func (s *server) handleStartPipeline(w http.ResponseWriter, r *http.Request) {
 	runID := supervisor.NewRunID()
 	addr, err := s.sup.SpawnPipeline(ctx, runID, body.SessionID, body.TemplateID, body.ExcludeTaskIDs)
 	if err != nil {
-		writeErrMsg(w, http.StatusBadGateway, "spawn pipeline: ", err)
+		s.writeSpawnError(w, "spawn pipeline: ", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]string{"run_id": runID, "addr": addr})

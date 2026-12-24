@@ -231,6 +231,31 @@ describe("ConversationTab", () => {
     expect(textarea.value).toBe("hello");
   });
 
+  it("says the host's keyring is locked instead of waking forever, and the next send goes once it's unlocked", async () => {
+    const client = new FakeRouterClient();
+    const locked =
+      "pop-os's keyring is locked or not answering, so mads can't use your stored credentials. Unlock it on pop-os, then try again";
+    const send = vi
+      .spyOn(client, "sendMessage")
+      .mockRejectedValueOnce(new SessionWakeError(locked, "keyring_locked", true))
+      .mockResolvedValueOnce({ status: "accepted" });
+    render(<ConversationTab sessionId="session-inactive" routerClient={client} />);
+
+    await waitFor(() => expect(screen.getByPlaceholderText(/message the agent/i)).toBeTruthy());
+    const textarea = screen.getByPlaceholderText(/message the agent/i) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() => expect(screen.getByText(locked)).toBeTruthy());
+    expect(screen.queryByText("Waking the agent…")).toBeNull();
+    expect(textarea.value).toBe("hello");
+
+    // Unlocked on pop-os: sending again goes through.
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText("Waking the agent…")).toBeNull());
+  });
+
   it("shows a busy failure with an interrupt-and-switch escape hatch", async () => {
     const client = new FakeRouterClient();
     vi.spyOn(client, "switchTransport")

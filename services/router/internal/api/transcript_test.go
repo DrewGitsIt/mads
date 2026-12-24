@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/drewkidwell/mads/pkg/contracts"
+	"github.com/drewkidwell/mads/pkg/credstore"
 	"github.com/drewkidwell/mads/pkg/dataclient"
 	"github.com/drewkidwell/mads/providers/fake"
 	"github.com/drewkidwell/mads/providers/provider"
@@ -336,6 +338,79 @@ func TestMessagesWakeSpawnFailureReturnsStructuredError(t *testing.T) {
 	body := decodeJSON[map[string]any](t, resp)
 	if body["code"] != "spawn_failed" {
 		t.Fatalf("code = %v, want spawn_failed: %+v", body["code"], body)
+	}
+}
+
+// newTestServerWithLockedKeyring wires a Supervisor holding one stored
+// credential behind an OS keyring that never answers — a locked keyring
+// whose unlock prompt waits on a screen nobody is at — with callers waiting
+// at most 200ms. The device is called "pop-os".
+func newTestServerWithLockedKeyring(t *testing.T) (*httptest.Server, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "credentials.json")
+	seed, err := credstore.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Set("GITHUB_WRITE_KEY", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	never := make(chan struct{})
+	restore := credstore.SetKeyringForTesting(
+		func(service, user string) (string, error) { <-never; return "", errors.New("never answered") },
+		func(service, user, password string) error { <-never; return errors.New("never answered") },
+		200*time.Millisecond,
+	)
+	t.Cleanup(func() { close(never); restore() })
+	creds, err := credstore.Open(path) // opened after the swap: uses the locked keyring
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	base := datatest.Start(t)
+	data := dataclient.New(base, "router")
+	sup := supervisor.New(data, []string{testChildBin}, []string{testChildBin}, nil)
+	sup.SetCreds(creds)
+	t.Cleanup(func() { sup.Shutdown(context.Background()) })
+	opts := testOptions(t, data, sup)
+	opts.DeviceName = "pop-os"
+	srv := httptest.NewServer(api.New(opts))
+	t.Cleanup(srv.Close)
+	return srv, base
+}
+
+// A send to a sleeping session on a device whose keyring is locked fails
+// quickly, says so, names the device, and doesn't hold the session's wake
+// lock: the next send fails just as quickly rather than queueing behind it.
+func TestMessagesWakeLockedKeyringFailsFastWithReason(t *testing.T) {
+	srv, base := newTestServerWithLockedKeyring(t)
+	id := createSessionDirect(t, base, contracts.Session{Name: "wake-locked-keyring", Provider: "fake"})
+
+	for i := range 2 {
+		start := time.Now()
+		resp := postJSON(t, srv.URL+"/sessions/"+id+"/messages", map[string]string{"text": "hi"})
+		if took := time.Since(start); took > 3*time.Second {
+			t.Fatalf("send %d took %s on a locked keyring, want about 200ms", i+1, took)
+		}
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("send %d: status = %d, want 503", i+1, resp.StatusCode)
+		}
+		body := decodeJSON[map[string]any](t, resp)
+		if body["code"] != "keyring_locked" || body["retryable"] != true {
+			t.Fatalf("send %d: body = %+v, want code keyring_locked, retryable", i+1, body)
+		}
+		if msg, _ := body["error"].(string); !strings.Contains(msg, "pop-os's keyring is locked") || !strings.Contains(msg, "Unlock it on pop-os") {
+			t.Errorf("send %d: error = %q, want it to name pop-os and say to unlock it there", i+1, msg)
+		}
+	}
+
+	// Resume answers the same way, not a bare 502.
+	resp := postJSON(t, srv.URL+"/sessions/"+id+"/resume", map[string]string{})
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("resume: status = %d, want 503", resp.StatusCode)
+	}
+	if body := decodeJSON[map[string]any](t, resp); body["code"] != "keyring_locked" {
+		t.Errorf("resume: body = %+v, want code keyring_locked", body)
 	}
 }
 

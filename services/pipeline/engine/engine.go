@@ -1856,7 +1856,14 @@ func (e *engine) mountCapabilities(ctx context.Context, task contracts.Task, sta
 			}
 			var env []string
 			if e.credStore != nil {
-				env, _ = e.credStore.ResolveEnv(c.CredentialEnvVars)
+				env, _, err = e.credStore.Resolve(c.CredentialEnvVars)
+				if err != nil {
+					// Not without the credentials it was given: it would
+					// fail later, less clearly. Like any other mount
+					// failure, the stage goes on without it.
+					log.Printf("pipeline: start mcp %q: not started: %v", name, err)
+					continue
+				}
 			}
 			if _, err := e.mcpRegistry.EnsureStarted(ctx, c, env); err != nil {
 				log.Printf("pipeline: start mcp %q: %v", name, err)

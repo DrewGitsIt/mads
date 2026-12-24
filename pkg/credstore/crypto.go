@@ -31,27 +31,43 @@ const (
 	encPrefix = "enc:v1:"
 )
 
-// dataKey fetches the store's AES-256 data key from the OS login keyring
+// dataKey returns the store's AES-256 data key from the OS login keyring
 // (Linux: Secret Service via D-Bus — gnome-keyring on the owner's
 // COSMIC/Pop!_OS setup; macOS: the login Keychain, via go-keyring's
-// /usr/bin/security backend). createIfAbsent must be true only when the caller has already
-// established that no existing ciphertext in the store could depend on a
-// key it hasn't seen: minting a fresh key when ciphertext already exists
-// would silently orphan it (a deleted-from-keyring data key must surface as
-// an actionable error, never as "start over with a new key").
+// /usr/bin/security backend), through s.keys: never waiting on the keyring
+// for longer than keyringWait (keysource.go).
+//
+// fresh is false for reads (decrypting), which may use the key cached from
+// an earlier answer; writes pass true and read the keyring itself, so they
+// never encrypt under a key that has since been deleted or replaced there.
+//
+// createIfAbsent must be true only when the caller has already established
+// that no existing ciphertext in the store could depend on a key it hasn't
+// seen: minting a fresh key when ciphertext already exists would silently
+// orphan it (a deleted-from-keyring data key must surface as an actionable
+// error, never as "start over with a new key").
 //
 // A keyring access failure that is not "item not found" (locked keyring or
 // Keychain, no D-Bus session — headless boot, SSH with no graphical
-// session) returns a wrapped, actionable error naming the cause and the
-// fix, never a bare dbus/keychain error string.
-func (s *Store) dataKey(createIfAbsent bool) ([]byte, error) {
-	b64, err := gokeyring.Get(keyringService, keyringUser)
-	if err == nil {
-		key, decErr := base64.StdEncoding.DecodeString(b64)
-		if decErr != nil || len(key) != dataKeyLen {
-			return nil, fmt.Errorf("credstore: data key stored in OS keyring is corrupt (got %d bytes, want %d): %w", len(key), dataKeyLen, decErr)
+// session — or no answer in time) returns a wrapped, actionable error
+// matching ErrKeyringUnavailable, never a bare dbus/keychain error string.
+func (s *Store) dataKey(createIfAbsent, fresh bool) ([]byte, error) {
+	if !fresh {
+		if key := s.keys.read(); key != nil {
+			return key, nil
 		}
+	}
+	b64, err := s.keys.fetch()
+	if err == nil {
+		key, decErr := decodeKey(b64)
+		if decErr != nil {
+			return nil, decErr
+		}
+		s.keys.store(key)
 		return key, nil
+	}
+	if errors.Is(err, ErrKeyringUnavailable) {
+		return nil, err // fetch's own timeout, already worded
 	}
 	if !errors.Is(err, gokeyring.ErrNotFound) {
 		return nil, keyringUnavailableErr(runtime.GOOS, err)
@@ -63,8 +79,18 @@ func (s *Store) dataKey(createIfAbsent bool) ([]byte, error) {
 	if _, rErr := rand.Read(key); rErr != nil {
 		return nil, fmt.Errorf("credstore: generate data key: %w", rErr)
 	}
-	if sErr := gokeyring.Set(keyringService, keyringUser, base64.StdEncoding.EncodeToString(key)); sErr != nil {
+	if sErr := s.keys.setBounded(base64.StdEncoding.EncodeToString(key)); sErr != nil {
 		return nil, keyringUnavailableErr(runtime.GOOS, sErr)
+	}
+	s.keys.store(key)
+	return key, nil
+}
+
+// decodeKey checks and decodes the keyring's base64 data key.
+func decodeKey(b64 string) ([]byte, error) {
+	key, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil || len(key) != dataKeyLen {
+		return nil, fmt.Errorf("credstore: data key stored in OS keyring is corrupt (got %d bytes, want %d): %w", len(key), dataKeyLen, err)
 	}
 	return key, nil
 }
@@ -77,9 +103,9 @@ func (s *Store) dataKey(createIfAbsent bool) ([]byte, error) {
 // login Keychain, or an SSH session where the Keychain can't prompt.
 func keyringUnavailableErr(goos string, err error) error {
 	if goos == "darwin" {
-		return fmt.Errorf("credstore: OS login keyring unavailable (macOS login Keychain): %w — unlock your login Keychain (open Keychain Access, or run `security unlock-keychain` over SSH) and allow access to the item service %q, account %q; credentials cannot be encrypted or decrypted until it is reachable", err, keyringService, keyringUser)
+		return &unavailableError{cause: err, msg: fmt.Sprintf("credstore: OS login keyring unavailable (macOS login Keychain): %v — unlock your login Keychain (open Keychain Access, or run `security unlock-keychain` over SSH) and allow access to the item service %q, account %q; credentials cannot be encrypted or decrypted until it is reachable", err, keyringService, keyringUser)}
 	}
-	return fmt.Errorf("credstore: OS login keyring unavailable (Secret Service via D-Bus): %w — unlock your keyring (e.g. open Seahorse) or, over SSH/headless, run within a graphical session with a keyring daemon (gnome-keyring) running; credentials cannot be encrypted or decrypted until it is reachable", err)
+	return &unavailableError{cause: err, msg: fmt.Sprintf("credstore: OS login keyring unavailable (Secret Service via D-Bus): %v — unlock your keyring (e.g. open Seahorse) or, over SSH/headless, run within a graphical session with a keyring daemon (gnome-keyring) running; credentials cannot be encrypted or decrypted until it is reachable", err)}
 }
 
 // keyMissingErr is the error for a data key absent from the keyring while

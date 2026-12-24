@@ -9,6 +9,7 @@ package credstore
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -28,10 +29,19 @@ const (
 // OS-level file lock (see flock_unix.go).
 type Store struct {
 	path string
-	mu   sync.Mutex
+	// mu guards the file. It is never held while waiting on the OS keyring:
+	// a keyring that hangs must not stop Names, Delete, or a read whose key
+	// is cached.
+	mu sync.Mutex
+	// writeMu serializes Set, so a write's "is there ciphertext yet?" check
+	// still holds when it comes to write (the keyring call between them is
+	// made outside mu).
+	writeMu sync.Mutex
+	keys    keySource
 
-	// warnKeyringOnce logs the "keyring unavailable" ResolveEnv warning at
-	// most once per Store (per process), rather than once per call.
+	// warnKeyringOnce logs ResolveEnv's "data key missing" warning at most
+	// once per Store (per process), rather than once per call. The keyring
+	// not answering is logged by keys, once per outage.
 	warnKeyringOnce sync.Once
 }
 
@@ -47,7 +57,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("credstore: create dir: %w", err)
 	}
 
-	s := &Store{path: path}
+	s := &Store{path: path, keys: keySource{kb: keyring}}
 
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		if err := os.WriteFile(path, []byte("{}"), filePerm); err != nil {
@@ -87,13 +97,7 @@ func (s *Store) migrate() error {
 		return nil
 	}
 
-	hasCiphertext := false
-	for _, v := range raw {
-		if strings.HasPrefix(v, encPrefix) {
-			hasCiphertext = true
-			break
-		}
-	}
+	existing := hasCiphertext(raw)
 
 	var key []byte
 	dirty := false
@@ -102,7 +106,7 @@ func (s *Store) migrate() error {
 			continue
 		}
 		if key == nil {
-			key, err = s.dataKey(!hasCiphertext)
+			key, err = s.dataKey(!existing, true)
 			if err != nil {
 				return err
 			}
@@ -159,8 +163,8 @@ func (s *Store) writeRaw(m map[string]string) error {
 // failure is never indistinguishable from "not configured".
 func (s *Store) Get(name string) (value string, ok bool, err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	raw, err := s.readRaw()
+	s.mu.Unlock()
 	if err != nil {
 		return "", false, err
 	}
@@ -168,7 +172,7 @@ func (s *Store) Get(name string) (value string, ok bool, err error) {
 	if !present {
 		return "", false, nil
 	}
-	key, err := s.dataKey(false)
+	key, err := s.dataKey(false, false)
 	if err != nil {
 		return "", false, err
 	}
@@ -182,20 +186,17 @@ func (s *Store) Get(name string) (value string, ok bool, err error) {
 // Set stores value under name, creating or overwriting the entry. The value
 // is encrypted before it ever reaches disk.
 func (s *Store) Set(name, value string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	raw, err := s.readRaw()
+	s.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	hasCiphertext := false
-	for _, v := range raw {
-		if strings.HasPrefix(v, encPrefix) {
-			hasCiphertext = true
-			break
-		}
-	}
-	key, err := s.dataKey(!hasCiphertext)
+	// Fresh from the keyring, never the read cache: a key deleted or
+	// replaced there since must not encrypt anything new.
+	key, err := s.dataKey(!hasCiphertext(raw), true)
 	if err != nil {
 		return err
 	}
@@ -203,8 +204,25 @@ func (s *Store) Set(name, value string) error {
 	if err != nil {
 		return fmt.Errorf("credstore: encrypt %s: %w", name, err)
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Re-read: a Delete may have landed while the keyring answered.
+	raw, err = s.readRaw()
+	if err != nil {
+		return err
+	}
 	raw[name] = enc
 	return s.writeRaw(raw)
+}
+
+// hasCiphertext reports whether any value in raw is already encrypted.
+func hasCiphertext(raw map[string]string) bool {
+	for _, v := range raw {
+		if strings.HasPrefix(v, encPrefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // Delete removes name from the store, if present. Never touches the OS
@@ -254,11 +272,26 @@ func (s *Store) Names() ([]string, error) {
 // the condition is visible to whoever runs the process, without lying to
 // per-capability health.
 func (s *Store) ResolveEnv(names []string) (env []string, missing []string) {
+	env, missing, err := s.Resolve(names)
+	if err != nil && !errors.Is(err, ErrKeyringUnavailable) {
+		s.warnKeyringOnce.Do(func() {
+			log.Printf("credstore: stored credential(s) present but undecryptable right now (%v) — NOT reporting them as missing/not-configured", err)
+		})
+	}
+	return env, missing
+}
+
+// Resolve is ResolveEnv for callers that must not carry on without the
+// credentials they asked for: it also returns why present credentials
+// couldn't be decrypted — an error matching ErrKeyringUnavailable when the
+// OS keyring is locked or not answering. It never waits on the keyring for
+// longer than keyringWait, and not at all once a key is cached.
+func (s *Store) Resolve(names []string) (env []string, missing []string, err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	raw, err := s.readRaw()
+	s.mu.Unlock()
 	if err != nil {
-		return nil, names
+		return nil, names, nil
 	}
 
 	var present []string
@@ -270,15 +303,12 @@ func (s *Store) ResolveEnv(names []string) (env []string, missing []string) {
 		}
 	}
 	if len(present) == 0 {
-		return nil, missing
+		return nil, missing, nil
 	}
 
-	key, err := s.dataKey(false)
+	key, err := s.dataKey(false, false)
 	if err != nil {
-		s.warnKeyringOnce.Do(func() {
-			log.Printf("credstore: %d stored credential(s) present but undecryptable right now (%v) — NOT reporting them as missing/not-configured; unlock your OS keyring and retry", len(present), err)
-		})
-		return nil, missing
+		return nil, missing, err
 	}
 	for _, name := range present {
 		v, err := decryptValue(key, raw[name])
@@ -288,5 +318,5 @@ func (s *Store) ResolveEnv(names []string) (env []string, missing []string) {
 		}
 		env = append(env, name+"="+v)
 	}
-	return env, missing
+	return env, missing, nil
 }

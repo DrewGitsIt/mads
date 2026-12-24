@@ -57,6 +57,7 @@ type server struct {
 	fastModelFlagBaseURL string
 	models               *modelcatalog.Catalog
 	routerURL            string
+	deviceName           string
 	root                 string
 	uiDist               string
 	startedAt            time.Time
@@ -139,6 +140,9 @@ type Options struct {
 	// endpoint falls back to calling the provider's discovery inline, the
 	// pre-cache behavior.
 	Models *modelcatalog.Catalog
+	// DeviceName is how messages name this device ("pop-os's keyring is
+	// locked"): its mesh name. Empty says "this device".
+	DeviceName string
 	// RouterURL is this Router's own base URL, printed into the shell
 	// commands a new leader is given while its orchestrate tools are
 	// pending. Empty leaves -router off those commands (the CLI's default).
@@ -231,7 +235,7 @@ func NewMux(opts Options) *http.ServeMux {
 	if opts.StaticHandler == nil {
 		opts.StaticHandler = http.NotFoundHandler()
 	}
-	s := &server{data: opts.Data, sup: opts.Sup, jobs: opts.Jobs, providers: opts.Providers, creds: opts.Creds, preflight: opts.Preflight, harnesses: opts.Harnesses, harnessActions: opts.HarnessActions, installed: opts.Installed, vaultRefs: opts.VaultRefs, vaultSources: opts.VaultSources, version: opts.Version, registry: opts.Registry, runsDir: opts.RunsDir, attachments: opts.Attachments, fastModelFlagBaseURL: opts.FastModelFlagBaseURL, models: opts.Models, routerURL: opts.RouterURL, root: opts.Root, uiDist: opts.UIDist, startedAt: opts.StartedAt, repoState: opts.RepoState, gitState: opts.GitState, home: opts.Home, tokens: opts.Tokens, scoped: opts.Scoped, dirs: opts.Dirs, signIns: opts.SignIns, remoteUpdates: opts.RemoteUpdates, self: opts.self, updateURL: opts.UpdateURL}
+	s := &server{data: opts.Data, sup: opts.Sup, jobs: opts.Jobs, providers: opts.Providers, creds: opts.Creds, preflight: opts.Preflight, harnesses: opts.Harnesses, harnessActions: opts.HarnessActions, installed: opts.Installed, vaultRefs: opts.VaultRefs, vaultSources: opts.VaultSources, version: opts.Version, registry: opts.Registry, runsDir: opts.RunsDir, attachments: opts.Attachments, fastModelFlagBaseURL: opts.FastModelFlagBaseURL, models: opts.Models, routerURL: opts.RouterURL, deviceName: opts.DeviceName, root: opts.Root, uiDist: opts.UIDist, startedAt: opts.StartedAt, repoState: opts.RepoState, gitState: opts.GitState, home: opts.Home, tokens: opts.Tokens, scoped: opts.Scoped, dirs: opts.Dirs, signIns: opts.SignIns, remoteUpdates: opts.RemoteUpdates, self: opts.self, updateURL: opts.UpdateURL}
 	if s.dirs == nil {
 		s.dirs = &dircomplete.Completer{}
 	}

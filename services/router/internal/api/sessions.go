@@ -14,6 +14,7 @@ import (
 
 	"github.com/drewkidwell/mads/pkg/childsock"
 	"github.com/drewkidwell/mads/pkg/contracts"
+	"github.com/drewkidwell/mads/pkg/credstore"
 	"github.com/drewkidwell/mads/pkg/sessionwt"
 )
 
@@ -125,7 +126,7 @@ func (s *server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		// a background context: the records still need cleaning up even if
 		// the request that asked for them is gone.
 		s.rollbackStagedCreate(links, sess.ID)
-		writeErrMsg(w, http.StatusBadGateway, "spawn session: ", err)
+		s.writeSpawnError(w, "spawn session: ", err)
 		return
 	}
 	s.adoptDraftAttachments(req.AttachmentDraft, sess.ID)
@@ -460,7 +461,7 @@ func (s *server) handleResumeSession(w http.ResponseWriter, r *http.Request) {
 	}
 	addr, err := s.sup.SpawnSession(r.Context(), id)
 	if err != nil {
-		writeErrMsg(w, http.StatusBadGateway, "resume session: ", err)
+		s.writeSpawnError(w, "resume session: ", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"addr": addr})
@@ -503,10 +504,37 @@ func (s *server) wakeSession(ctx context.Context, id string) (string, error) {
 		return "", &wakeError{code: "spawn_failed", err: fmt.Errorf("wake session: reconcile: %w", err)}
 	}
 	addr, err := s.sup.SpawnSession(ctx, id)
+	if errors.Is(err, credstore.ErrKeyringUnavailable) {
+		return "", &wakeError{code: "keyring_locked", err: s.keyringLocked(err)}
+	}
 	if err != nil {
 		return "", &wakeError{code: "spawn_failed", err: fmt.Errorf("wake session: %w", err)}
 	}
 	return addr, nil
+}
+
+// keyringLocked is the message for a session or run that can't start
+// because this device's OS keyring is locked or not answering, so its
+// stored credentials can't be decrypted. It names the device, since the
+// reader may be on another one. The keyring's own details go to the log.
+func (s *server) keyringLocked(err error) error {
+	log.Printf("router: can't start: %v", err)
+	name := s.deviceName
+	if name == "" {
+		name = "this device"
+	}
+	return fmt.Errorf("%s's keyring is locked or not answering, so mads can't use your stored credentials. Unlock it on %s, then try again", name, name)
+}
+
+// writeSpawnError answers a failed SpawnSession or SpawnPipeline: a locked
+// keyring as 503 keyring_locked (retryable, the same shape as a failed
+// wake), anything else as 502 with prefix, as before.
+func (s *server) writeSpawnError(w http.ResponseWriter, prefix string, err error) {
+	if errors.Is(err, credstore.ErrKeyringUnavailable) {
+		writeWakeError(w, &wakeError{code: "keyring_locked", err: s.keyringLocked(err)})
+		return
+	}
+	writeErrMsg(w, http.StatusBadGateway, prefix, err)
 }
 
 // ensureSession returns id's live child address, waking the session first if
@@ -546,6 +574,8 @@ func writeWakeError(w http.ResponseWriter, err error) {
 	switch we.code {
 	case "provider_missing":
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": we.err.Error(), "code": we.code, "retryable": false})
+	case "keyring_locked":
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": we.err.Error(), "code": we.code, "retryable": true})
 	default: // spawn_failed
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": we.err.Error(), "code": we.code, "retryable": true})
 	}

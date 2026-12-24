@@ -1098,3 +1098,7 @@ func firstNonEmpty(ss ...string) string {
 	}
 	return ""
 }
+
+// SelfName is this device's name on the mesh ("pop-os"): how its own
+// sessions are labelled, and how messages about it name it.
+func (m *Manager) SelfName() string { return m.opts.SelfName }

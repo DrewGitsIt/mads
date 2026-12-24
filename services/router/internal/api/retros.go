@@ -99,7 +99,7 @@ func (s *server) handleRetroFollowUpSession(w http.ResponseWriter, r *http.Reque
 	addr, err := s.sup.SpawnSession(r.Context(), sess.ID)
 	if err != nil {
 		_ = s.data.DeleteSession(context.Background(), sess.ID)
-		writeErrMsg(w, http.StatusBadGateway, "spawn session: ", err)
+		s.writeSpawnError(w, "spawn session: ", err)
 		return
 	}
 
