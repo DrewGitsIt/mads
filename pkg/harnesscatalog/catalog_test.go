@@ -160,6 +160,8 @@ func TestValidation(t *testing.T) {
 		"update with two actions":       {"demo.yaml", valid + "updates: {channels: {\"*\": {run: [update], manual: x}}}\n", "exactly one of"},
 		"two latest sources":            {"demo.yaml", valid + "updates: {latest: {npm: a, github: b/c}}\n", "one source"},
 		"bad github repo":               {"demo.yaml", valid + "updates: {latest: {github: nope}}\n", "owner/repo"},
+		"unknown track":                 {"demo.yaml", valid + "updates: {channels: {\"*\": {run: [update], track: nope}}}\n", "no track"},
+		"two track sources":             {"demo.yaml", valid + "updates: {tracks: {brew: {cask: a, formula: b}}}\n", "one source"},
 		"command path":                  {"demo.yaml", valid + "updates: {channels: {\"*\": {command: [/usr/bin/brew, upgrade]}}}\n", "bare program name"},
 	}
 	for name, c := range cases {

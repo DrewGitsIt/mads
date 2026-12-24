@@ -62,7 +62,7 @@ func harnessServer(t *testing.T) (srv *httptest.Server, onPath, installer string
 	}))
 	t.Cleanup(registry.Close)
 	opts.Harnesses = harnessinv.NewService(madsHome, harnessinv.Options{
-		Latest: harnessinv.LatestOptions{NPMBase: registry.URL, GitHubBase: registry.URL},
+		Latest: harnessinv.LatestOptions{NPMBase: registry.URL, GitHubBase: registry.URL, BrewBase: registry.URL},
 	})
 	opts.HarnessActions = harnessaction.New(opts.Harnesses, hostaction.AppendTo(data))
 	lastData = data

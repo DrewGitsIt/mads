@@ -28,6 +28,12 @@ import (
 type UpdatePlan struct {
 	Argv   []string `json:"argv,omitempty"`
 	Manual string   `json:"manual,omitempty"`
+	// Track is which of the harness's Latest.Tracks this copy follows: the
+	// newest version its update can install. "" is the newest release.
+	Track string `json:"track,omitempty"`
+	// RemovesOld: the update deletes the version it replaces, so a session
+	// still running it can lose tools until it restarts.
+	RemovesOld bool `json:"removes_old,omitempty"`
 }
 
 // unknownChannelNote is the plan for a copy whose install channel the
@@ -43,6 +49,42 @@ func planFor(entry harnesscatalog.Harness, c Copy) *UpdatePlan {
 	if !ok {
 		return &UpdatePlan{Manual: unknownChannelNote}
 	}
+	plan := actionPlan(a, c)
+	if plan != nil {
+		plan.Track = entry.Updates.TrackFor(a, func(file, key string) string {
+			return stringSetting(filepath.Join(entry.ConfigHome(nil), file), key)
+		})
+		plan.RemovesOld = a.RemovesOld
+	}
+	return plan
+}
+
+// stringSetting reads a top-level string from a JSON settings file, ""
+// when the file or key isn't there or isn't one.
+func stringSetting(path, key string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var m map[string]any
+	if json.Unmarshal(data, &m) != nil {
+		return ""
+	}
+	s, _ := m[key].(string)
+	return s
+}
+
+// findProgram resolves a command's program: the one beside the copy it
+// updates (Homebrew links brew and what it installs into one bin, and a
+// Mac can have two Homebrews), else PATH.
+func findProgram(name string, c Copy) (string, error) {
+	if p := filepath.Join(filepath.Dir(c.Path), name); isExecutable(p) {
+		return p, nil
+	}
+	return exec.LookPath(name)
+}
+
+func actionPlan(a harnesscatalog.UpdateAction, c Copy) *UpdatePlan {
 	switch {
 	case a.Manual != "":
 		return &UpdatePlan{Manual: a.Manual}
@@ -53,7 +95,7 @@ func planFor(entry harnesscatalog.Harness, c Copy) *UpdatePlan {
 		}
 		return &UpdatePlan{Argv: append([]string{bin}, a.Run...)}
 	case len(a.Command) > 0:
-		prog, err := exec.LookPath(a.Command[0])
+		prog, err := findProgram(a.Command[0], c)
 		if err != nil {
 			return &UpdatePlan{Manual: fmt.Sprintf("Run `%s` (mads couldn't find %s on PATH).", strings.Join(a.Command, " "), a.Command[0])}
 		}
@@ -71,6 +113,9 @@ type Latest struct {
 	Error     string    `json:"error,omitempty"`
 	// Source names where it was read, e.g. "npm @openai/codex".
 	Source string `json:"source,omitempty"`
+	// Tracks are the newest versions on the harness's other tracks, which
+	// a copy whose UpdatePlan names one is judged against.
+	Tracks map[string]Latest `json:"tracks,omitempty"`
 }
 
 // LatestOptions configures a LatestChecker. Zero values are production.
@@ -78,6 +123,7 @@ type LatestOptions struct {
 	HTTP       *http.Client
 	NPMBase    string // default https://registry.npmjs.org
 	GitHubBase string // default https://api.github.com
+	BrewBase   string // default https://formulae.brew.sh/api
 	TTL        time.Duration
 	Now        func() time.Time
 	// stub: the bases came from EnvLatestURL, so hermetic runs may check.
@@ -108,6 +154,9 @@ func NewLatestChecker(opts LatestOptions) *LatestChecker {
 		if opts.GitHubBase == "" {
 			opts.GitHubBase = u
 		}
+		if opts.BrewBase == "" {
+			opts.BrewBase = u
+		}
 		opts.stub = true
 	}
 	if opts.HTTP == nil {
@@ -119,6 +168,9 @@ func NewLatestChecker(opts LatestOptions) *LatestChecker {
 	if opts.GitHubBase == "" {
 		opts.GitHubBase = "https://api.github.com"
 	}
+	if opts.BrewBase == "" {
+		opts.BrewBase = "https://formulae.brew.sh/api"
+	}
 	if opts.TTL == 0 {
 		opts.TTL = time.Hour
 	}
@@ -129,51 +181,66 @@ func NewLatestChecker(opts LatestOptions) *LatestChecker {
 }
 
 // Check returns the latest version of every catalog entry with a source,
-// fetching (in parallel) those not cached within TTL, or all when force.
+// and of each of its tracks, fetching (in parallel) those not cached
+// within TTL, or all when force.
 func (l *LatestChecker) Check(ctx context.Context, entries []harnesscatalog.Harness, force bool) map[string]Latest {
 	out := map[string]Latest{}
-	hermetic := os.Getenv(binlocate.EnvAgentBinDir) != "" && !l.opts.stub
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	for _, e := range entries {
-		src := e.Updates.Latest
-		if src.NPM == "" && src.GitHub == "" {
-			continue
-		}
-		l.mu.Lock()
-		cached, ok := l.cache[e.ID]
-		l.mu.Unlock()
-		if ok && !force && l.opts.Now().Sub(cached.CheckedAt) < l.opts.TTL {
-			out[e.ID] = cached
-			continue
-		}
-		if hermetic {
-			out[e.ID] = Latest{Error: "update checks are off in hermetic runs"}
-			continue
-		}
+	check := func(id, track string, src harnesscatalog.Latest) {
 		wg.Add(1)
-		go func(e harnesscatalog.Harness) {
+		go func() {
 			defer wg.Done()
-			r := l.fetch(ctx, e.Updates.Latest)
-			r.CheckedAt = l.opts.Now()
-			l.mu.Lock()
-			if r.Error == "" || l.cache[e.ID].Version == "" {
-				l.cache[e.ID] = r
-			} else {
-				// Keep the last good answer; note the failed refresh.
-				prev := l.cache[e.ID]
-				prev.Error, prev.CheckedAt = r.Error, r.CheckedAt
-				l.cache[e.ID] = prev
-				r = prev
-			}
-			l.mu.Unlock()
+			r := l.one(ctx, id+"/"+track, src, force)
 			mu.Lock()
-			out[e.ID] = r
-			mu.Unlock()
-		}(e)
+			defer mu.Unlock()
+			e := out[id]
+			if track == "" {
+				r.Tracks = e.Tracks
+				e = r
+			} else {
+				if e.Tracks == nil {
+					e.Tracks = map[string]Latest{}
+				}
+				e.Tracks[track] = r
+			}
+			out[id] = e
+		}()
+	}
+	for _, e := range entries {
+		if !e.Updates.Latest.Empty() {
+			check(e.ID, "", e.Updates.Latest)
+		}
+		for track, src := range e.Updates.Tracks {
+			check(e.ID, track, src)
+		}
 	}
 	wg.Wait()
 	return out
+}
+
+// one answers a single source from the cache or the network.
+func (l *LatestChecker) one(ctx context.Context, key string, src harnesscatalog.Latest, force bool) Latest {
+	l.mu.Lock()
+	cached, ok := l.cache[key]
+	l.mu.Unlock()
+	if ok && !force && l.opts.Now().Sub(cached.CheckedAt) < l.opts.TTL {
+		return cached
+	}
+	if os.Getenv(binlocate.EnvAgentBinDir) != "" && !l.opts.stub {
+		return Latest{Error: "update checks are off in hermetic runs"}
+	}
+	r := l.fetch(ctx, src)
+	r.CheckedAt = l.opts.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if prev := l.cache[key]; r.Error != "" && prev.Version != "" {
+		// Keep the last good answer; note the failed refresh.
+		prev.Error, prev.CheckedAt = r.Error, r.CheckedAt
+		r = prev
+	}
+	l.cache[key] = r
+	return r
 }
 
 func (l *LatestChecker) fetch(ctx context.Context, src harnesscatalog.Latest) Latest {
@@ -182,7 +249,13 @@ func (l *LatestChecker) fetch(ctx context.Context, src harnesscatalog.Latest) La
 		var body struct {
 			Version string `json:"version"`
 		}
-		if err := l.getJSON(ctx, l.opts.NPMBase+"/"+npmPath(src.NPM)+"/latest", &body); err != nil {
+		tag := src.NPMTag
+		if tag == "" {
+			tag = "latest"
+		} else {
+			r.Source += "@" + tag
+		}
+		if err := l.getJSON(ctx, l.opts.NPMBase+"/"+npmPath(src.NPM)+"/"+tag, &body); err != nil {
 			r.Error = err.Error()
 		} else if body.Version == "" {
 			r.Error = "no version in the registry's answer"
@@ -190,6 +263,9 @@ func (l *LatestChecker) fetch(ctx context.Context, src harnesscatalog.Latest) La
 			r.Version = body.Version
 		}
 		return r
+	}
+	if src.Cask != "" || src.Formula != "" {
+		return l.fetchBrew(ctx, src)
 	}
 	r := Latest{Source: "GitHub " + src.GitHub}
 	var releases []struct {
@@ -215,6 +291,34 @@ func (l *LatestChecker) fetch(ctx context.Context, src harnesscatalog.Latest) La
 	}
 	if r.Version == "" {
 		r.Error = "no vN.N.N release found"
+	}
+	return r
+}
+
+// fetchBrew reads the version Homebrew would install now.
+func (l *LatestChecker) fetchBrew(ctx context.Context, src harnesscatalog.Latest) Latest {
+	kind, name := "cask", src.Cask
+	if name == "" {
+		kind, name = "formula", src.Formula
+	}
+	r := Latest{Source: "Homebrew " + name}
+	var body struct {
+		Version  string `json:"version"` // a cask's
+		Versions struct {
+			Stable string `json:"stable"`
+		} `json:"versions"` // a formula's
+	}
+	if err := l.getJSON(ctx, l.opts.BrewBase+"/"+kind+"/"+url.PathEscape(name)+".json", &body); err != nil {
+		r.Error = err.Error()
+		return r
+	}
+	// A cask version can carry a build after a comma ("1.2.3,456").
+	r.Version, _, _ = strings.Cut(body.Version, ",")
+	if kind == "formula" {
+		r.Version = body.Versions.Stable
+	}
+	if r.Version == "" {
+		r.Error = "no version in Homebrew's answer"
 	}
 	return r
 }

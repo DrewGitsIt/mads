@@ -5,6 +5,7 @@ import { router } from "../../../../router/client";
 import {
   cellOf,
   gridAgents,
+  REMOVES_OLD_NOTE,
   planKey,
   runSummary,
   SELF,
@@ -22,6 +23,17 @@ function levelLabel(d: GridDevice, di?: DeviceInventory): string {
   if (!d.online) return "offline";
   if (d.level === "self") return "this device";
   return d.level === "admin" ? "administer" : "control: view only";
+}
+
+/** What an update command said, when it didn't update anything. */
+function Output({ text }: { text?: string }) {
+  if (!text) return null;
+  return (
+    <details className={styles.output}>
+      <summary>Output</summary>
+      <pre>{text}</pre>
+    </details>
+  );
 }
 
 export interface AllDevicesGridProps {
@@ -83,12 +95,18 @@ export function AllDevicesGrid({ all, onOpenDevice }: AllDevicesGridProps) {
     return `${n} running ${n === 1 ? "session uses" : "sessions use"} these agents (${where}): they keep their version until their agent restarts.`;
   };
 
+  // A ticked update that deletes its old version, on a device with sessions it reaches.
+  const reachesRemoved = (a: NonNullable<typeof asking>) =>
+    a.plan.some(
+      (p) => p.removesOld && a.ticked.has(planKey(p.device.key, p.harness)) && (a.sessions?.get(p.device.name) ?? 0) > 0,
+    );
+
   return (
     <div className={styles.root} data-testid="harness-grid">
       <div className={styles.head}>
         {hasRun ? (
           <span
-            className={styles[summary.failed ? "bad" : summary.running ? "info" : "ok"]}
+            className={styles[summary.failed ? "bad" : summary.running ? "info" : summary.same ? "warn" : "ok"]}
             data-testid="grid-summary"
             role="status"
           >
@@ -96,7 +114,7 @@ export function AllDevicesGrid({ all, onOpenDevice }: AllDevicesGridProps) {
               ? `Updating ${summary.running} of ${summary.running + summary.updated + summary.failed + summary.same}…`
               : [
                   summary.updated && `${summary.updated} updated`,
-                  summary.same && `${summary.same} unchanged`,
+                  summary.same && `${summary.same} not updated`,
                   summary.failed && `${summary.failed} failed`,
                 ]
                   .filter(Boolean)
@@ -154,9 +172,10 @@ export function AllDevicesGrid({ all, onOpenDevice }: AllDevicesGridProps) {
                           <span
                             className={`${styles.cell} ${styles.bad}`}
                           >{`${run.job?.from_version ?? c.version ?? ""} ✗`}</span>
-                          <span className={styles.note} title={run.job?.output || run.error}>
+                          <span className={styles.note}>
                             {run.error ?? `update failed: ${run.job?.error ?? ""}`}
                           </span>
+                          <Output text={run.job?.output} />
                         </>
                       );
                     } else if (run && (!run.job || run.job.state === "running")) {
@@ -164,7 +183,7 @@ export function AllDevicesGrid({ all, onOpenDevice }: AllDevicesGridProps) {
                         <>
                           <span
                             className={`${styles.cell} ${styles.info}`}
-                          >{`${run.job?.from_version ?? c.version ?? ""} → ${latest[a.id]?.version ?? ""}…`}</span>
+                          >{`${run.job?.from_version ?? c.version ?? ""} → ${c.to ?? ""}…`}</span>
                           <span className={styles.note}>
                             running {run.job?.argv?.map((x, i) => (i === 0 ? x.split("/").pop() : x)).join(" ")}
                           </span>
@@ -175,11 +194,12 @@ export function AllDevicesGrid({ all, onOpenDevice }: AllDevicesGridProps) {
                       body = (
                         <>
                           <span
-                            className={`${styles.cell} ${changed ? styles.ok : styles.muted}`}
+                            className={`${styles.cell} ${changed ? styles.ok : styles.warn}`}
                           >{`${run.job.to_version ?? ""} ${changed ? "✓" : ""}`}</span>
                           <span className={styles.note}>
-                            {changed ? "updated just now" : "the update ran; no new version"}
+                            {changed ? "updated just now" : "the update command ran but installed nothing"}
                           </span>
+                          {!changed && <Output text={run.job.output} />}
                         </>
                       );
                     } else if (c.kind === "none") {
@@ -216,7 +236,7 @@ export function AllDevicesGrid({ all, onOpenDevice }: AllDevicesGridProps) {
         </table>
       </div>
       <div className={styles.foot}>
-        Counts include only agents this device may update: behind the newest release, on a device that lets it
+        Counts include only agents this device may update: behind the newest version its install can get, on a device that lets it
         administer mads there, with an update command for how that copy was installed.
       </div>
       <ConfirmDialog
@@ -259,7 +279,12 @@ export function AllDevicesGrid({ all, onOpenDevice }: AllDevicesGridProps) {
                   );
                 })}
               </ul>
-              {sessionsLine(asking.sessions) && <span className={styles.dlgLine}>{sessionsLine(asking.sessions)}</span>}
+              {sessionsLine(asking.sessions) && (
+                <span className={styles.dlgLine}>
+                  {sessionsLine(asking.sessions)}
+                  {reachesRemoved(asking) && ` ${REMOVES_OLD_NOTE}`}
+                </span>
+              )}
               <span className={styles.dlgLine}>
                 Each other device's activity log records the update as asked by this device.
               </span>

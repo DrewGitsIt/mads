@@ -92,6 +92,23 @@
   color: var(--text3);
 }
 
+.output {
+  font: var(--fs-chip) var(--sans);
+  color: var(--text3);
+}
+
+.output pre {
+  max-width: 24rem;
+  max-height: 12rem;
+  overflow: auto;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2);
+  background: var(--bg1);
+  border-radius: var(--r-sm);
+  font: var(--fs-chip) var(--mono);
+  white-space: pre-wrap;
+}
+
 .ok {
   color: var(--ok-fg);
 }

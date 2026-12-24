@@ -81,16 +81,39 @@ type Harness struct {
 // Updates is a harness's update knowledge.
 type Updates struct {
 	Latest Latest `yaml:"latest,omitempty"`
+	// Tracks are other places a newest version is read, by name: a package
+	// manager or release channel that runs behind Latest. A copy that
+	// follows one is judged against it, never against a release its own
+	// update command wouldn't install.
+	Tracks map[string]Latest `yaml:"tracks,omitempty"`
+	// Setting names the harness's own setting that puts a copy on a track.
+	Setting *TrackSetting `yaml:"setting,omitempty"`
 	// Channels maps an install channel (a Channels[].Channel value) to how
 	// a copy installed that way is updated. "*" covers a copy whose channel
 	// mads didn't recognise; without it such a copy gets a generic note.
 	Channels map[string]UpdateAction `yaml:"channels,omitempty"`
 }
 
+// TrackSetting is a string setting in a JSON file under the config home
+// whose value chooses a track (Claude Code's autoUpdatesChannel). It
+// applies to channels whose action names no track of its own.
+type TrackSetting struct {
+	File string `yaml:"file"`
+	Key  string `yaml:"key"`
+	// Tracks maps a value of the setting to a track; any other value, or
+	// none, is Latest.
+	Tracks map[string]string `yaml:"tracks"`
+}
+
 // Latest is where the newest released version is read. At most one source.
 type Latest struct {
-	// NPM is a package name: the registry's dist-tags.latest.
-	NPM string `yaml:"npm,omitempty"`
+	// NPM is a package name: the registry's dist-tags.latest, or the
+	// dist-tag NPMTag names.
+	NPM    string `yaml:"npm,omitempty"`
+	NPMTag string `yaml:"npm_tag,omitempty"`
+	// Cask and Formula are Homebrew names (formulae.brew.sh).
+	Cask    string `yaml:"cask,omitempty"`
+	Formula string `yaml:"formula,omitempty"`
 	// GitHub is "owner/repo": the highest non-prerelease vN.N.N release tag.
 	GitHub string `yaml:"github,omitempty"`
 }
@@ -104,6 +127,35 @@ type UpdateAction struct {
 	Bin     string   `yaml:"bin,omitempty"`
 	Command []string `yaml:"command,omitempty"`
 	Manual  string   `yaml:"manual,omitempty"`
+	// Track names the Updates.Tracks entry a copy on this channel follows.
+	Track string `yaml:"track,omitempty"`
+	// RemovesOld marks an update that deletes the version it replaces, even
+	// while sessions run it (Homebrew does; the vendors' installers keep it).
+	RemovesOld bool `yaml:"removes_old,omitempty"`
+}
+
+// sources counts the sources l names.
+func (l Latest) sources() int {
+	n := 0
+	for _, s := range []string{l.NPM, l.GitHub, l.Cask, l.Formula} {
+		if s != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// Empty reports whether l names no source.
+func (l Latest) Empty() bool { return l.sources() == 0 }
+
+// TrackFor names the track a copy on channel follows ("" is Latest): the
+// channel action's own, else the one the harness's setting chooses.
+// readSetting returns the setting's value, "" when unset.
+func (u Updates) TrackFor(a UpdateAction, readSetting func(file, key string) string) string {
+	if a.Track != "" || u.Setting == nil {
+		return a.Track
+	}
+	return u.Setting.Tracks[readSetting(u.Setting.File, u.Setting.Key)]
 }
 
 // Copy is a reported, never-chosen install.
@@ -287,6 +339,7 @@ var (
 	binRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	parseSet = map[string]bool{"semverish": true, "raw": true}
 
+	brewNameRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9._@+-]*$`)
 	githubRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 )
 
@@ -361,11 +414,41 @@ func (h Harness) validate() error {
 			bad("channel needs match and channel")
 		}
 	}
-	if h.Updates.Latest.NPM != "" && h.Updates.Latest.GitHub != "" {
-		bad("updates.latest: one source, not both")
+	checkLatest := func(at string, l Latest) {
+		if l.sources() > 1 {
+			bad("%s: one source, not several", at)
+		}
+		if l.GitHub != "" && !githubRepoRe.MatchString(l.GitHub) {
+			bad("%s.github %q must be owner/repo", at, l.GitHub)
+		}
+		for _, name := range []string{l.Cask, l.Formula} {
+			if name != "" && !brewNameRe.MatchString(name) {
+				bad("%s: %q is not a Homebrew name", at, name)
+			}
+		}
+		if l.NPMTag != "" && (l.NPM == "" || !idRe.MatchString(l.NPMTag)) {
+			bad("%s: npm_tag is a dist-tag, with npm", at)
+		}
 	}
-	if r := h.Updates.Latest.GitHub; r != "" && !githubRepoRe.MatchString(r) {
-		bad("updates.latest.github %q must be owner/repo", r)
+	checkLatest("updates.latest", h.Updates.Latest)
+	for name, l := range h.Updates.Tracks {
+		if l.Empty() {
+			bad("updates.tracks.%s: needs a source", name)
+		}
+		checkLatest("updates.tracks."+name, l)
+	}
+	knownTrack := func(at, name string) {
+		if _, ok := h.Updates.Tracks[name]; !ok {
+			bad("%s: no track %q", at, name)
+		}
+	}
+	if s := h.Updates.Setting; s != nil {
+		if s.File == "" || s.Key == "" || len(s.Tracks) == 0 || h.Config.Home == "" {
+			bad("updates.setting: needs file, key, tracks and a config.home")
+		}
+		for _, name := range s.Tracks {
+			knownTrack("updates.setting", name)
+		}
 	}
 	known := map[string]bool{"*": true}
 	for _, c := range h.Channels {
@@ -374,6 +457,9 @@ func (h Harness) validate() error {
 	for ch, a := range h.Updates.Channels {
 		if !known[ch] {
 			bad("updates.channels: %q is not one of this harness's channels", ch)
+		}
+		if a.Track != "" {
+			knownTrack("updates.channels."+ch, a.Track)
 		}
 		n := 0
 		for _, set := range []bool{len(a.Run) > 0, len(a.Command) > 0, a.Manual != ""} {

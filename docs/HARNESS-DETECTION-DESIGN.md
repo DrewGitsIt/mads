@@ -488,8 +488,9 @@ nothing here makes a network call, so it isn't an update check (spec §14.3).
 - **Per install channel** (catalog `updates.channels`): either the copy's
   own update command, another command, or a manual note. Never per
   harness:
-  - claude, every channel: `claude update`. It routes package-manager
-    installs through the package manager itself.
+  - claude: `claude update` on native and npm installs. On Homebrew,
+    `brew upgrade --cask claude-code` (or `claude-code@latest`): there
+    `claude update` only prints that command and exits 0 (increment 6).
   - codex: `codex update`, which detects its own install method. The
     ChatGPT app's copy is manual: the app updates it.
   - goose:
@@ -626,3 +627,27 @@ of my machines when I want them to be."
     `harness.update_requested` / `_done` under `device:laptop`.
   - The mesh-network tests allow the 404 their stand-in devices give for
     `/harnesses`.
+
+## Increment 6: Homebrew copies and slower channels (2026-12-24)
+
+Drew's MacBook: Update ran `claude update` on a Homebrew Claude Code,
+which installed nothing, exited 0, and read as "no new version". The
+increment 3 claim that it routes through the package manager was wrong.
+
+- **Tracks.** The catalog's `updates.tracks` name other places a newest
+  version is read: a Homebrew cask or formula (formulae.brew.sh), or an npm
+  dist-tag. A copy follows the track its install channel names, else the
+  one the harness's own setting chooses (Claude Code's
+  `autoUpdatesChannel: stable`; managed settings aren't read). The
+  inventory's `update.track` says which. `GET /harnesses/updates` answers
+  every track, so one device's check still judges all of them. A track
+  that couldn't be read leaves the version unjudged.
+- **brew** is the one beside the copy, else PATH's.
+- **Nothing installed** while a newer version is known reads "The update
+  command ran but didn't install vX", with the command's output.
+- **Running sessions.** Tested with a real Homebrew (on Linux, 2.1.322 to
+  2.1.352, a `claude mcp serve` running): the process survives, but brew
+  deletes the version it runs. Claude Code's shell wrappers call that
+  binary: `grep` and `find` fall back to the system's, `rg` fails unless
+  installed separately. The confirm step says so (`removes_old`). The
+  native installer keeps old versions, so its sessions are unaffected.

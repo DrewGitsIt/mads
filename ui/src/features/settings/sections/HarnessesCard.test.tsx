@@ -17,12 +17,16 @@ let calls: Call[];
 let pins: Map<string, string>;
 let inventory: HarnessInventory;
 let updateJob: Record<string, unknown> | undefined;
+let jobEnd: Record<string, unknown>;
+let latest: typeof fixtureHarnessLatest;
 
 beforeEach(() => {
   calls = [];
   pins = new Map();
   inventory = fixtureHarnessInventory;
   updateJob = undefined;
+  jobEnd = { to_version: "1.61.1" };
+  latest = fixtureHarnessLatest;
   vi.stubGlobal(
     "fetch",
     vi.fn().mockImplementation((input: URL, init?: RequestInit) => {
@@ -34,7 +38,7 @@ beforeEach(() => {
       const pinMatch = url.pathname.match(/^\/harnesses\/([^/]+)\/pin$/);
       if (pinMatch && method === "PUT") pins.set(pinMatch[1], body.path);
       if (pinMatch && method === "DELETE") pins.delete(pinMatch[1]);
-      if (url.pathname === "/harnesses/updates") return json(fixtureHarnessLatest);
+      if (url.pathname === "/harnesses/updates") return json(latest);
       const upd = url.pathname.match(/^\/harnesses\/([^/]+)\/update$/);
       if (upd && method === "POST") {
         updateJob = { harness: upd[1], argv: ["/home/u/.local/bin/goose", "update"], state: "running", started_at: "x", from_version: "1.45.0" };
@@ -42,7 +46,7 @@ beforeEach(() => {
       }
       if (upd) {
         expect(url.searchParams.get("action")).toBe("act1");
-        return json({ id: "act1", version: 2, ended: true, job: { ...updateJob, state: "succeeded", to_version: "1.61.1" } });
+        return json({ id: "act1", version: 2, ended: true, job: { ...updateJob, state: "succeeded", ...jobEnd } });
       }
       if (url.pathname === "/sessions") {
         return json([
@@ -164,6 +168,30 @@ describe("HarnessesCard updates", () => {
     await waitFor(() => expect(screen.getByTestId("harness-update-result-goose").textContent).toBe("Updated to v1.61.1"), {
       timeout: 4000,
     });
+  });
+
+  it("offers a Homebrew copy Homebrew's version, warns its sessions, and shows output when nothing installed", async () => {
+    latest = {
+      ...fixtureHarnessLatest,
+      goose: { ...fixtureHarnessLatest.goose, tracks: { homebrew: { version: "1.60.0" } } },
+    };
+    inventory = {
+      ...fixtureHarnessInventory,
+      harnesses: fixtureHarnessInventory.harnesses.map((h) =>
+        h.id === "goose"
+          ? { ...h, update: { argv: ["/opt/homebrew/bin/brew", "upgrade", "x"], track: "homebrew", removes_old: true } }
+          : h,
+      ),
+    };
+    jobEnd = { to_version: "1.45.0", output: "To update, run: brew upgrade x" };
+    render(<HarnessesCard />);
+    fireEvent.click(await waitFor(() => within(row("goose")).getByRole("button", { name: "Update to v1.60.0" })));
+    const dialog = await screen.findByRole("alertdialog");
+    await waitFor(() => expect(dialog.textContent).toContain("Homebrew deletes the old version"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Update" }));
+    const result = await screen.findByTestId("harness-update-result-goose");
+    expect(result.textContent).toContain("didn’t install v1.60.0: still v1.45.0");
+    expect(result.textContent).toContain("To update, run: brew upgrade x");
   });
 
   it("shows the note instead of a button when the copy updates itself", async () => {
