@@ -99,6 +99,11 @@ func (s *server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		writeErrMsg(w, http.StatusBadRequest, "create session: ", err)
 		return
 	}
+	sess.Effort = strings.TrimSpace(sess.Effort)
+	if err := s.checkEffort(r.Context(), sess.Provider, sess.Model, sess.Effort); err != nil {
+		writeErrMsg(w, http.StatusBadRequest, "create session: ", err)
+		return
+	}
 	if err := s.validateStagedLinks(r.Context(), sess, req.Links); err != nil {
 		writeError(w, err)
 		return

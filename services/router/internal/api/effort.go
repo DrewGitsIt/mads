@@ -37,21 +37,9 @@ func (s *server) handleSetSessionEffort(w http.ResponseWriter, r *http.Request) 
 		writeError(w, err)
 		return
 	}
-	if effort != "" {
-		if !s.providerSupportsEffort(sess.Provider) {
-			name := sess.Provider
-			if name == "" {
-				name = "this session's provider"
-			}
-			writeErrMsg(w, http.StatusBadRequest, "set session effort: ",
-				fmt.Errorf("%s doesn't support effort levels", name))
-			return
-		}
-		if levels, known := s.modelEfforts(r.Context(), sess.Provider, sess.Model); known && !effortListed(levels, effort) {
-			writeErrMsg(w, http.StatusBadRequest, "set session effort: ",
-				fmt.Errorf("%s doesn't accept effort %q (levels: %s)", modelLabel(sess.Model), effort, effortIDs(levels)))
-			return
-		}
+	if err := s.checkEffort(r.Context(), sess.Provider, sess.Model, effort); err != nil {
+		writeErrMsg(w, http.StatusBadRequest, "set session effort: ", err)
+		return
 	}
 	sess.Effort = effort
 	if err := s.data.UpdateSession(r.Context(), &sess); err != nil {
@@ -70,6 +58,26 @@ func (s *server) handleSetSessionEffort(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, contracts.SetSessionEffortResponse{Session: sess, Queued: queued})
+}
+
+// checkEffort is the one rule for whether a (trimmed) effort level may be
+// set on a session with this provider and model: shared by the /effort
+// endpoint and session create (and its dry run). Empty is always fine.
+func (s *server) checkEffort(ctx context.Context, providerName, model, effort string) error {
+	if effort == "" {
+		return nil
+	}
+	if !s.providerSupportsEffort(providerName) {
+		name := providerName
+		if name == "" {
+			name = "this session's provider"
+		}
+		return fmt.Errorf("%s doesn't support effort levels", name)
+	}
+	if levels, known := s.modelEfforts(ctx, providerName, model); known && !effortListed(levels, effort) {
+		return fmt.Errorf("%s doesn't accept effort %q (levels: %s)", modelLabel(model), effort, effortIDs(levels))
+	}
+	return nil
 }
 
 // providerSupportsEffort reports whether the named provider declares

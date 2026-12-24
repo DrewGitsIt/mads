@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/drewkidwell/mads/pkg/contracts"
 )
@@ -66,6 +67,15 @@ func (s *server) handleValidateSession(w http.ResponseWriter, r *http.Request) {
 	if sess.Agent != "auto" {
 		if _, err := s.providers.Get(sess.Provider); err != nil {
 			v.Add("provider", err.Error())
+		}
+	}
+	// Same rule as the /effort endpoint, against the resolved provider and
+	// model. Skipped while the agent is still "auto" (the provider may
+	// change).
+	sess.Effort = strings.TrimSpace(sess.Effort)
+	if sess.Agent != "auto" {
+		if err := s.checkEffort(ctx, sess.Provider, sess.Model, sess.Effort); err != nil {
+			v.Add("effort", err.Error())
 		}
 	}
 	out := contracts.SessionValidation{}

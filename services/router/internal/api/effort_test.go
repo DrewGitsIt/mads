@@ -226,3 +226,76 @@ func TestListProviderModelsCarriesEfforts(t *testing.T) {
 	}
 	t.Fatalf("fake-smart missing from %+v", out.Models)
 }
+
+// TestCreateSessionEffort: a listed level is trimmed and persisted on the
+// record at create (the runner reads it into StartOptions.Effort on start);
+// an unlisted one is refused before anything is created; an unknown model
+// list accepts; a provider without effort refuses; empty is fine.
+func TestCreateSessionEffort(t *testing.T) {
+	srv := newTestServer(t)
+	created := createFakeSession(t, srv.URL, map[string]string{"name": "e", "provider": "fake", "model": "fake-smart", "effort": " max "})
+	if created.Session.Effort != "max" {
+		t.Fatalf("create effort = %q, want max", created.Session.Effort)
+	}
+	getResp, err := http.Get(srv.URL + "/sessions/" + created.Session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := decodeJSON[contracts.Session](t, getResp); got.Effort != "max" {
+		t.Fatalf("stored effort = %q, want max", got.Effort)
+	}
+
+	// fake-fast lists low/medium/high, not max.
+	resp := postJSON(t, srv.URL+"/sessions", map[string]string{"name": "e", "provider": "fake", "model": "fake-fast", "effort": "max"})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unlisted status = %d, want 400", resp.StatusCode)
+	}
+	if msg := errorBody(t, resp); !strings.Contains(msg, `fake-fast doesn't accept effort "max"`) || !strings.Contains(msg, "low, medium, high") {
+		t.Fatalf("error = %q", msg)
+	}
+	// Defaults resolve first: no model means the catalog default (fake-fast).
+	resp = postJSON(t, srv.URL+"/sessions", map[string]string{"name": "e", "provider": "fake", "effort": "max"})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("default-model unlisted status = %d, want 400", resp.StatusCode)
+	}
+
+	if s := createFakeSession(t, srv.URL, map[string]string{"name": "e", "provider": "fake", "model": "not-in-catalog", "effort": "whatever"}); s.Session.Effort != "whatever" {
+		t.Fatalf("unknown-model effort = %q, want accepted", s.Session.Effort)
+	}
+	if s := createFakeSession(t, srv.URL, map[string]string{"name": "e", "provider": "fake"}); s.Session.Effort != "" {
+		t.Fatalf("empty effort = %q", s.Session.Effort)
+	}
+
+	nsrv := newTestServerWithProvider(t, noEffortFake{fake.New()})
+	resp = postJSON(t, nsrv.URL+"/sessions", map[string]string{"name": "e", "provider": "noeffort", "effort": "high"})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unsupported provider status = %d, want 400", resp.StatusCode)
+	}
+	if msg := errorBody(t, resp); !strings.Contains(msg, "noeffort doesn't support effort levels") {
+		t.Fatalf("error = %q", msg)
+	}
+}
+
+// TestValidateSessionEffort: the dry run reports the same refusals as a
+// field error named "effort".
+func TestValidateSessionEffort(t *testing.T) {
+	srv := newTestServer(t)
+	got := validateSession(t, srv.URL, map[string]any{"name": "e", "provider": "fake", "model": "fake-fast", "effort": "max"})
+	if !hasErrorContaining(got, "effort", `fake-fast doesn't accept effort "max"`) {
+		t.Fatalf("errors = %+v, want an effort error", got.Errors)
+	}
+	for _, body := range []map[string]any{
+		{"name": "e", "provider": "fake", "model": "fake-smart", "effort": "max"},
+		{"name": "e", "provider": "fake", "model": "not-in-catalog", "effort": "x"},
+		{"name": "e", "provider": "fake"},
+	} {
+		if got := validateSession(t, srv.URL, body); hasErrorContaining(got, "effort", "") {
+			t.Fatalf("%v: unexpected effort error %+v", body, got.Errors)
+		}
+	}
+	nsrv := newTestServerWithProvider(t, noEffortFake{fake.New()})
+	got = validateSession(t, nsrv.URL, map[string]any{"name": "e", "provider": "noeffort", "effort": "high"})
+	if !hasErrorContaining(got, "effort", "noeffort doesn't support effort levels") {
+		t.Fatalf("errors = %+v", got.Errors)
+	}
+}
