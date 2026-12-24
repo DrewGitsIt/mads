@@ -976,3 +976,30 @@ func TestModelListCaptureDecodes(t *testing.T) {
 		t.Errorf("efforts = %+v", models[0].Efforts)
 	}
 }
+
+func TestResumedThreadClearsStaleEffort(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "received.jsonl")
+	p := fakeProvider(t, "MADS_FAKE_CODEX_LOG="+logPath)
+	first := startSession(t, p, provider.StartOptions{Effort: "high"})
+	sendTurn(t, first, "echo one")
+	ref := first.Ref()
+	_ = first.Close()
+
+	// Resumed with no effort: the thread may hold the old override, so the
+	// first send names the model default; later sends reuse it (no new
+	// model/list per turn).
+	s := startSession(t, p, provider.StartOptions{Resume: ref})
+	sendTurn(t, s, "echo two")
+	sendTurn(t, s, "echo three")
+	turns := receivedAll(t, logPath, "turn/start")
+	if len(turns) != 3 || turns[1]["effort"] != "low" || turns[2]["effort"] != "low" {
+		t.Errorf("turns = %v, want resumed turns at the default (low)", turns)
+	}
+
+	// Resumed with an explicit effort: that wins, nothing resolved.
+	s2 := startSession(t, p, provider.StartOptions{Resume: ref, Effort: "high"})
+	sendTurn(t, s2, "echo four")
+	if turns := receivedAll(t, logPath, "turn/start"); turns[3]["effort"] != "high" {
+		t.Errorf("explicit resume effort = %v", turns[3]["effort"])
+	}
+}

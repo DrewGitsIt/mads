@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -204,6 +205,10 @@ type session struct {
 	// "this turn and subsequent turns"), so omitting it later would not
 	// return to the default.
 	effortSent bool
+	// effortClearPending: a resumed thread with no requested effort may carry
+	// a stale override from before the restart; the first send resolves the
+	// model default once (one model/list) instead of omitting.
+	effortClearPending bool
 	// settle: the session asked for EventSettle (StartOptions.Keyed).
 	settle bool
 	// account is the login this app-server runs on (accountKey of its
@@ -264,15 +269,17 @@ type session struct {
 
 func newSession(p *Provider, c *conn, opts provider.StartOptions) *session {
 	return &session{
-		p:       p,
-		c:       c,
-		events:  make(chan provider.Event, 256),
-		closing: make(chan struct{}),
-		trust:   effectiveTrust(opts.Trust),
-		asker:   opts.Permissions,
-		effort:  firstNonEmpty(opts.Effort, p.cfg.Effort),
-		settle:  opts.Keyed,
-		asks:    map[string]*pendingAsk{},
+		p:                  p,
+		c:                  c,
+		events:             make(chan provider.Event, 256),
+		closing:            make(chan struct{}),
+		trust:              effectiveTrust(opts.Trust),
+		asker:              opts.Permissions,
+		effort:             firstNonEmpty(opts.Effort, p.cfg.Effort),
+		effortSent:         opts.Resume != "",
+		effortClearPending: opts.Resume != "" && firstNonEmpty(opts.Effort, p.cfg.Effort) == "",
+		settle:             opts.Keyed,
+		asks:               map[string]*pendingAsk{},
 	}
 }
 
@@ -304,6 +311,7 @@ func (s *session) SetEffort(ctx context.Context, effort string) error {
 	}
 	s.mu.Lock()
 	s.effort = effort
+	s.effortClearPending = false
 	s.mu.Unlock()
 	return nil
 }
@@ -437,6 +445,21 @@ func (s *session) send(ctx context.Context, text, cid string) error {
 	s.interrupted = false
 	s.mu.Unlock()
 	params := map[string]any{"threadId": ref, "input": input, "clientUserMessageId": cid}
+	s.mu.Lock()
+	pending, model := s.effortClearPending, s.model
+	s.effortClearPending = false
+	s.mu.Unlock()
+	if pending {
+		if def, err := s.p.defaultEffort(ctx, model); err != nil {
+			slog.Warn("codex: resolving the default effort for a resumed thread failed; omitting effort", "err", err)
+		} else if def != "" {
+			s.mu.Lock()
+			if s.effort == "" { // a SetEffort may have landed meanwhile
+				s.effort = def
+			}
+			s.mu.Unlock()
+		}
+	}
 	s.mu.Lock()
 	effort := s.effort
 	if effort != "" {
