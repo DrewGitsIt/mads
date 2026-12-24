@@ -46,6 +46,7 @@ func New(r *runner.Runner) http.Handler {
 	mux.HandleFunc("POST /land", s.handleLand)
 	mux.HandleFunc("GET /output", s.handleStream)
 	mux.HandleFunc("POST /model", s.handleSetModel)
+	mux.HandleFunc("POST /effort", s.handleSetEffort)
 	mux.HandleFunc("POST /transport", s.handleTransport)
 	mux.HandleFunc("GET /transport", s.handleTransportStatus)
 	mux.HandleFunc("POST /input", s.handleTerminalInput)
@@ -415,9 +416,15 @@ func (s *server) handleStreamV2(w http.ResponseWriter, r *http.Request) {
 // ends, which is the deliberate contract: a model change never interrupts an
 // agent mid-turn. The Router passes that flag straight through so the UI can
 // say so rather than claiming the model already changed.
+//
+// Effort, when present, is the effort level to run the new model at — the
+// Router sends "" when the new model doesn't accept the session's level, so
+// the clear lands in the same process cycle as the model rather than a
+// second one. Absent leaves the live effort alone.
 func (s *server) handleSetModel(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Model string `json:"model"`
+		Model  string  `json:"model"`
+		Effort *string `json:"effort"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -426,12 +433,38 @@ func (s *server) handleSetModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "model must not be empty"})
 		return
 	}
-	queued, err := s.runner.SetModel(r.Context(), body.Model)
+	var queued bool
+	var err error
+	if body.Effort != nil {
+		queued, err = s.runner.SetModelAndEffort(r.Context(), body.Model, strings.TrimSpace(*body.Effort))
+	} else {
+		queued, err = s.runner.SetModel(r.Context(), body.Model)
+	}
 	if err != nil {
 		writeSwitchError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"model": body.Model, "queued": queued})
+}
+
+// handleSetEffort changes the reasoning-effort level the live provider
+// session runs at ("" = the harness default). Like handleSetModel, the
+// Router has already persisted it; queued=true means a turn was in flight
+// and it applies when that turn ends (runner.SetEffort).
+func (s *server) handleSetEffort(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Effort string `json:"effort"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	effort := strings.TrimSpace(body.Effort)
+	queued, err := s.runner.SetEffort(r.Context(), effort)
+	if err != nil {
+		writeSwitchError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"effort": effort, "queued": queued})
 }
 
 // handleTransport switches the session's single transport between chat

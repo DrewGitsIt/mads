@@ -153,6 +153,7 @@ var Routes = map[string]Class{
 	"POST /sessions/{id}/rename":               Control,
 	"POST /sessions/{id}/aside":                Control,
 	"POST /sessions/{id}/model":                Control,
+	"POST /sessions/{id}/effort":               Control,
 	"POST /sessions/{id}/rail-rank":            Control,
 	"POST /sessions/{id}/resume":               Control,
 	"POST /sessions/{id}/terminate":            Control,

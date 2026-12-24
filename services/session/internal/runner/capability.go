@@ -304,8 +304,9 @@ func (r *Runner) RefreshOrchestrate(ctx context.Context) error {
 		}
 		return nil
 	}
-	_, model := r.currentSwapBasis()
-	if _, err := r.swapTransport(ctx, mode, mcp, model, true); err != nil {
+	b := r.currentSwapBasis()
+	b.mode, b.mcp = mode, mcp
+	if _, err := r.swapTransport(ctx, b, true); err != nil {
 		if errors.Is(err, ErrNoResumeRef) || errors.Is(err, ErrSwitchBusy) {
 			// Leave whatever status the store already holds (pending_restart,
 			// the store default, is still an honest, non-blank answer) and

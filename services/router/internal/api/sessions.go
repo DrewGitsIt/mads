@@ -353,6 +353,16 @@ func (s *server) handleSetSessionModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sess.Model = model
+	// An effort level the new model doesn't list would be refused (or
+	// silently ignored) by the harness, so it goes back to the harness
+	// default and the response names what was dropped. Only judged against a
+	// list the catalog actually has (modelEfforts): an unknown one keeps it.
+	var effortCleared string
+	if sess.Effort != "" {
+		if levels, known := s.modelEfforts(r.Context(), sess.Provider, model); known && !effortListed(levels, sess.Effort) {
+			effortCleared, sess.Effort = sess.Effort, ""
+		}
+	}
 	if err := s.data.UpdateSession(r.Context(), &sess); err != nil {
 		writeError(w, err)
 		return
@@ -362,28 +372,34 @@ func (s *server) handleSetSessionModel(w http.ResponseWriter, r *http.Request) {
 	if !running {
 		// Nothing live to reconfigure; the updated record is what the next
 		// spawn reads. Not queued — there is no turn to queue behind.
-		writeJSON(w, http.StatusOK, contracts.SetSessionModelResponse{Session: sess})
+		writeJSON(w, http.StatusOK, contracts.SetSessionModelResponse{Session: sess, EffortCleared: effortCleared})
 		return
 	}
-	queued, err := s.setChildModel(r.Context(), addr, model)
+	// A cleared effort rides along with the model so the child cycles its
+	// process once, onto both, rather than once per change.
+	childBody := map[string]any{"model": model}
+	if effortCleared != "" {
+		childBody["effort"] = ""
+	}
+	queued, err := s.postChildSetting(r.Context(), addr, "/model", childBody)
 	if err != nil {
 		writeErrMsg(w, http.StatusBadGateway, "set session model: saved, but applying it to the running agent failed: ", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, contracts.SetSessionModelResponse{Session: sess, Queued: queued})
+	writeJSON(w, http.StatusOK, contracts.SetSessionModelResponse{Session: sess, Queued: queued, EffortCleared: effortCleared})
 }
 
-// setChildModel forwards the new model to a running session child's own
-// POST /model and reports back whether the child queued the switch behind an
-// in-flight turn. Not proxyTo: the Router has to merge the child's answer
-// with the session record it just updated, which a byte-transparent proxy
-// can't do.
-func (s *server) setChildModel(ctx context.Context, addr, model string) (queued bool, err error) {
-	raw, err := json.Marshal(map[string]string{"model": model})
+// postChildSetting forwards a per-session setting change (POST /model,
+// POST /effort) to a running session child and reports back whether the
+// child queued it behind an in-flight turn. Not proxyTo: the Router has to
+// merge the child's answer with the session record it just updated, which a
+// byte-transparent proxy can't do.
+func (s *server) postChildSetting(ctx context.Context, addr, path string, body any) (queued bool, err error) {
+	raw, err := json.Marshal(body)
 	if err != nil {
 		return false, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, childsock.URL(addr, "/model"), bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, childsock.URL(addr, path), bytes.NewReader(raw))
 	if err != nil {
 		return false, err
 	}
@@ -394,13 +410,13 @@ func (s *server) setChildModel(ctx context.Context, addr, model string) (queued 
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("child set model: status %d", resp.StatusCode)
+		return false, fmt.Errorf("child %s: status %d", path, resp.StatusCode)
 	}
 	var out struct {
 		Queued bool `json:"queued"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return false, fmt.Errorf("child set model: decode response: %w", err)
+		return false, fmt.Errorf("child %s: decode response: %w", path, err)
 	}
 	return out.Queued, nil
 }

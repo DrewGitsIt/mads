@@ -57,9 +57,14 @@ import (
 
 // DefaultModels is the discovery list when the scenario doesn't override it.
 var DefaultModels = []provider.Model{
-	{ID: "fake-fast", Name: "Fake Fast", Default: true},
-	{ID: "fake-smart", Name: "Fake Smart"},
+	{ID: "fake-fast", Name: "Fake Fast", Default: true, Efforts: fakeEfforts[:3], DefaultEffort: "medium"},
+	{ID: "fake-smart", Name: "Fake Smart", Efforts: fakeEfforts, DefaultEffort: "medium"},
 }
+
+// fakeEfforts are the fake's reasoning-effort levels: fake-fast takes the
+// first three, fake-smart all four — so "max" is the level a switch to
+// fake-fast drops.
+var fakeEfforts = []provider.Effort{{ID: "low"}, {ID: "medium"}, {ID: "high"}, {ID: "max"}}
 
 type Fake struct {
 	scenario Scenario
@@ -104,6 +109,10 @@ type Fake struct {
 	// and hotSets counts SetMCPServers calls.
 	mcpHotSet bool
 	hotSets   int
+	// effortSetter (WithEffortSetter) makes Start's sessions
+	// provider.EffortSetter; effortSets records each SetEffort's level.
+	effortSetter bool
+	effortSets   []string
 	// signInCLI (WithSignInCLI) backs SignIn.
 	signInCLI string
 	// oneShotResumes records every OneShot's Resume ref, in order
@@ -141,6 +150,49 @@ func WithTranscriptDir(dir string) Option {
 // was started with.
 func WithMCPHotSet() Option {
 	return func(f *Fake) { f.mcpHotSet = true }
+}
+
+// WithEffortSetter makes the fake's sessions implement provider.EffortSetter,
+// the way codex applies effort per turn: SetEffort records the level
+// (EffortSetCalls) with no restart and no Start call. Like the ACP engine
+// (which has no "unset"), a clear — SetEffort("") — answers
+// provider.ErrUnsupported and is not recorded, so the caller restarts
+// instead. Without it, a new level reaches the fake only through
+// StartOptions.Effort (StartCalls).
+func WithEffortSetter() Option {
+	return func(f *Fake) { f.effortSetter = true }
+}
+
+// EffortSetCalls returns every live SetEffort's level, in order
+// (WithEffortSetter).
+func (f *Fake) EffortSetCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string{}, f.effortSets...)
+}
+
+// effortSession and hotSetEffortSession add provider.EffortSetter to the
+// two session shapes Start can hand back.
+type effortSession struct{ *fakeSession }
+
+type hotSetEffortSession struct{ *hotSetSession }
+
+func (s *effortSession) SetEffort(_ context.Context, effort string) error {
+	return s.f.setEffortLive(effort)
+}
+
+func (s *hotSetEffortSession) SetEffort(_ context.Context, effort string) error {
+	return s.f.setEffortLive(effort)
+}
+
+func (f *Fake) setEffortLive(effort string) error {
+	if effort == "" {
+		return fmt.Errorf("fake: no live unset: %w", provider.ErrUnsupported)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.effortSets = append(f.effortSets, effort)
+	return nil
 }
 
 // HotSetCalls counts SetMCPServers calls (WithMCPHotSet).
@@ -250,7 +302,9 @@ func (f *Fake) Matrix() provider.Matrix {
 		// records the instructions it was given.
 		provider.BehaviorCompaction:      provider.Native,
 		provider.BehaviorCompactionFocus: provider.Native,
-		provider.BehaviorEffort:          provider.Unsupported, // effort increment flips this where the harness takes a level
+		// Start records StartOptions.Effort (StartCalls); WithEffortSetter
+		// adds the live setter. Levels per model on DefaultModels.
+		provider.BehaviorEffort: provider.Native,
 		// Delegates (docs/DELEGATES-DESIGN.md): no subagent surface reaches
 		// this adapter's wire.
 		provider.BehaviorDelegateLifecycle:  provider.Unsupported,
@@ -352,8 +406,16 @@ func (f *Fake) Start(_ context.Context, opts provider.StartOptions) (provider.Se
 	if opts.Mode == provider.ModePTY {
 		s.ptyR, s.ptyW = io.Pipe()
 	}
+	live := f.effortSetter && opts.Mode == provider.ModeACP
 	if f.mcpHotSet && opts.Mode == provider.ModeACP {
-		return &hotSetSession{fakeSession: s, launch: opts.MCPServers}, nil
+		hs := &hotSetSession{fakeSession: s, launch: opts.MCPServers}
+		if live {
+			return &hotSetEffortSession{hs}, nil
+		}
+		return hs, nil
+	}
+	if live {
+		return &effortSession{s}, nil
 	}
 	return s, nil
 }

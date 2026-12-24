@@ -276,6 +276,7 @@ func NewMux(opts Options) *http.ServeMux {
 	mux.HandleFunc("POST /sessions/{id}/rail-rank", s.handleSetSessionRailRank)
 	mux.HandleFunc("POST /sessions/{id}/trust", s.handleSetSessionTrust)
 	mux.HandleFunc("POST /sessions/{id}/model", s.handleSetSessionModel)
+	mux.HandleFunc("POST /sessions/{id}/effort", s.handleSetSessionEffort)
 	mux.HandleFunc("DELETE /sessions/{id}", s.handleDeleteSession)
 	mux.HandleFunc("POST /sessions/{id}/messages", s.handleSessionMessages)
 	mux.HandleFunc("GET /sessions/{id}/held-updates", s.handleHeldUpdates)

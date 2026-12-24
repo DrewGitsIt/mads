@@ -34,6 +34,7 @@ var routeManifest = []struct {
 	{"POST", "/sessions/abc/bounce", "POST /sessions/{id}/bounce"},
 	{"POST", "/sessions/abc/trust", "POST /sessions/{id}/trust"},
 	{"POST", "/sessions/abc/model", "POST /sessions/{id}/model"},
+	{"POST", "/sessions/abc/effort", "POST /sessions/{id}/effort"},
 	{"GET", "/capabilities", "GET /capabilities"},
 	{"GET", "/delegates", "GET /delegates"},
 	{"GET", "/sessions/abc/delegates", "GET /sessions/{id}/delegates"},

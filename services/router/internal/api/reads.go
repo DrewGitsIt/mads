@@ -212,7 +212,10 @@ func writeCatalogEntry(w http.ResponseWriter, e modelcatalog.Entry) {
 func toContractModels(models []provider.Model) []contracts.Model {
 	out := make([]contracts.Model, len(models))
 	for i, m := range models {
-		out[i] = contracts.Model{ID: m.ID, Name: m.Name, Default: m.Default}
+		out[i] = contracts.Model{ID: m.ID, Name: m.Name, Default: m.Default, DefaultEffort: m.DefaultEffort}
+		for _, e := range m.Efforts {
+			out[i].Efforts = append(out[i].Efforts, contracts.ModelEffort{ID: e.ID, Description: e.Description})
+		}
 	}
 	return out
 }

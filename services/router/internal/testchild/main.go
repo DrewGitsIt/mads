@@ -40,6 +40,12 @@ var (
 	// not just the session record.
 	modelMu   sync.Mutex
 	lastModel string
+	// lastEffort/effortSet back GET /effort the same way, under modelMu.
+	// Written by POST /effort and by a POST /model that carries an effort
+	// (the Router clearing a level the new model doesn't take); effortSet
+	// tells "never sent" from a sent "".
+	lastEffort string
+	effortSet  bool
 
 	// permModeMu/permMode steer GET /permission-requests for the Router's
 	// window-wide aggregation tests: "" answers two canned pending
@@ -181,7 +187,8 @@ func main() {
 	// (queued: true), "not_ready" the child's failure response.
 	mux.HandleFunc("POST /model", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Model string `json:"model"`
+			Model  string  `json:"model"`
+			Effort *string `json:"effort"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -195,10 +202,43 @@ func main() {
 		default:
 			modelMu.Lock()
 			lastModel = req.Model
+			if req.Effort != nil {
+				lastEffort, effortSet = *req.Effort, true
+			}
 			modelMu.Unlock()
 			w.WriteHeader(http.StatusOK)
 			_, _ = fmt.Fprintf(w, `{"model":%q,"queued":%t}`, req.Model, req.Model == "queued")
 		}
+	})
+	// Mirrors the real Session Service's POST /effort, with POST /model's
+	// cues: "queued" answers queued: true, "not_ready" the child's failure.
+	mux.HandleFunc("POST /effort", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Effort string `json:"effort"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if req.Effort == "not_ready" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = fmt.Fprint(w, `{"error":"session not ready","code":"not_ready","retryable":true}`)
+			return
+		}
+		modelMu.Lock()
+		lastEffort, effortSet = req.Effort, true
+		modelMu.Unlock()
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprintf(w, `{"effort":%q,"queued":%t}`, req.Effort, req.Effort == "queued")
+	})
+	mux.HandleFunc("GET /effort", func(w http.ResponseWriter, r *http.Request) {
+		modelMu.Lock()
+		effort, set := lastEffort, effortSet
+		modelMu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprintf(w, `{"effort":%q,"set":%t}`, effort, set)
 	})
 	// Test-only read-back, same rationale as GET /injections.
 	mux.HandleFunc("GET /model", func(w http.ResponseWriter, r *http.Request) {

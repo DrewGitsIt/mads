@@ -307,6 +307,13 @@ type Runner struct {
 	// a second request while one is already queued replaces it, since only
 	// the last model asked for is the one the user wants. Guarded by mu.
 	pendingModel string
+	// pendingEffort is pendingModel's twin for the reasoning-effort level
+	// (SetEffort). pendingEffortSet distinguishes "nothing queued" from a
+	// queued clear back to the harness default (pendingEffort ""). onTurnEnd
+	// applies both together, so a model and an effort change queued behind
+	// the same turn cost one process cycle. Guarded by mu.
+	pendingEffort    string
+	pendingEffortSet bool
 
 	// inbound resolves inbound messages' senders (inbound.go), built on
 	// first use once providerName is known. peerAddr is the last
@@ -524,6 +531,7 @@ func (r *Runner) Start(ctx context.Context) error {
 	opts := provider.StartOptions{
 		Mode:         provider.ModeACP,
 		Model:        sess.Model,
+		Effort:       sess.Effort,
 		Cwd:          cwd,
 		SystemPrompt: effectivePersonaPrompt(agent, agentOK), // "" when no persona — no mads preamble, ever
 		Resume:       sess.ProviderRef,
@@ -1318,15 +1326,18 @@ func (r *Runner) endTurn(ev *provider.Event) {
 	refreshPending := r.orchestrateRefreshPending
 	r.orchestrateRefreshPending = false
 	pendingModel := r.pendingModel
+	pendingEffort, pendingEffortSet := r.pendingEffort, r.pendingEffortSet
 	r.pendingModel = ""
+	r.pendingEffort, r.pendingEffortSet = "", false
 	closing := r.closing
 	r.mu.Unlock()
 
 	// Both deferred actions cycle the provider process, so they run in one
 	// goroutine sequentially rather than two racing ones: opMu would
 	// serialize them anyway, but ordering them here means the refresh cycles
-	// with the model the switch just installed instead of the stale one it
-	// would have captured before the switch landed.
+	// with the model (and effort) the switch just installed instead of the
+	// stale ones it would have captured before the switch landed. A queued
+	// model and a queued effort apply in one setModelEffort call: one cycle.
 	//
 	// This quiet boundary (turn over, nothing queued) is also where a
 	// pending orchestrate grant activates even if no refresh was requested:
@@ -1337,9 +1348,16 @@ func (r *Runner) endTurn(ev *provider.Event) {
 	if !closing {
 		go func() {
 			ctx := context.Background()
-			if pendingModel != "" {
-				if _, err := r.SetModel(ctx, pendingModel); err != nil {
-					log.Printf("runner: deferred model switch: %v", err)
+			if pendingModel != "" || pendingEffortSet {
+				var model, effort *string
+				if pendingModel != "" {
+					model = &pendingModel
+				}
+				if pendingEffortSet {
+					effort = &pendingEffort
+				}
+				if _, err := r.setModelEffort(ctx, model, effort); err != nil {
+					log.Printf("runner: deferred model/effort switch: %v", err)
 				}
 			}
 			if refreshPending || r.orchestrateGrantPending(ctx) {
@@ -1413,8 +1431,8 @@ func (r *Runner) deliverNextLocked() {
 	} else if !note.empty() {
 		r.noteDelivered(context.Background(), note)
 	}
-	// orchestrateRefreshPending and pendingModel, if set, are left
-	// untouched here — both are only drained once the queue is truly
+	// orchestrateRefreshPending and pendingModel/pendingEffort, if set, are
+	// left untouched here — all are only drained once the queue is truly
 	// empty (onTurnEnd), so a refresh or model switch requested
 	// mid-queue-drain retries at the next real turn boundary instead of
 	// cycling the provider process out from under this queued
@@ -1559,19 +1577,31 @@ func (r *Runner) Interrupt(ctx context.Context) error {
 // swapTransport, carrying forward the MCP server set already in effect so a
 // plain transport switch never perturbs it.
 func (r *Runner) SwitchTransport(ctx context.Context, mode provider.Mode) (string, error) {
-	mcp, model := r.currentSwapBasis()
-	return r.swapTransport(ctx, mode, mcp, model, false)
+	b := r.currentSwapBasis()
+	b.mode = mode
+	return r.swapTransport(ctx, b, false)
 }
 
-// currentSwapBasis reads the MCP server set and model the currently-running
-// provider process was last started (or cycled) with — the "leave this
-// alone" arguments for a swapTransport call that only means to change one
-// of the other dimensions. Read under a single lock hold so a concurrent
-// SetModel can't tear the pair apart.
-func (r *Runner) currentSwapBasis() ([]provider.MCPServerRef, string) {
+// swapBasis is everything a provider process is (re)started with that a
+// mid-session change can vary: the transport mode, the MCP server set it
+// advertises, the model and the reasoning-effort level. swapTransport
+// cycles the process onto a basis, and is a no-op when the live process
+// already runs it.
+type swapBasis struct {
+	mode   provider.Mode
+	mcp    []provider.MCPServerRef
+	model  string
+	effort string
+}
+
+// currentSwapBasis reads the basis the currently-running provider process
+// was last started (or cycled) with — the "leave this alone" values for a
+// swapTransport call that only means to change one dimension. Read under a
+// single lock hold so a concurrent SetModel/SetEffort can't tear it apart.
+func (r *Runner) currentSwapBasis() swapBasis {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.baseOpts.MCPServers, r.baseOpts.Model
+	return swapBasis{mode: r.mode, mcp: r.baseOpts.MCPServers, model: r.baseOpts.Model, effort: r.baseOpts.Effort}
 }
 
 // SetModel changes the model this session's provider process runs. --model
@@ -1586,34 +1616,127 @@ func (r *Runner) currentSwapBasis() ([]provider.MCPServerRef, string) {
 // queued=true tells the caller to say "applies when this turn finishes"
 // instead of claiming the switch already happened.
 func (r *Runner) SetModel(ctx context.Context, model string) (queued bool, err error) {
+	return r.setModelEffort(ctx, &model, nil)
+}
+
+// SetEffort changes the reasoning-effort level ("" = the harness default)
+// the session runs at, with SetModel's contract: the caller has already
+// persisted it, a busy session parks it (pendingEffort) for the turn's end,
+// and asking for the level already live is a no-op that also drops a queued
+// change. An idle session whose live provider session implements
+// provider.EffortSetter takes it in place, no restart; any other is cycled
+// by ref like a model switch.
+func (r *Runner) SetEffort(ctx context.Context, effort string) (queued bool, err error) {
+	return r.setModelEffort(ctx, nil, &effort)
+}
+
+// SetModelAndEffort is SetModel and SetEffort at once, in a single process
+// cycle — the Router's model switch when the new model doesn't accept the
+// session's effort level, so the level is cleared in the same restart.
+func (r *Runner) SetModelAndEffort(ctx context.Context, model, effort string) (queued bool, err error) {
+	return r.setModelEffort(ctx, &model, &effort)
+}
+
+// setModelEffort moves the live process to the requested model and/or
+// effort (nil = leave that dimension alone) in at most one cycle.
+func (r *Runner) setModelEffort(ctx context.Context, model, effort *string) (queued bool, err error) {
 	r.mu.Lock()
 	if r.prov == nil {
 		r.mu.Unlock()
 		return false, ErrNotReady
 	}
-	if r.baseOpts.Model == model {
-		// Already live. Clear any queued change too: switching A→B and back
-		// to A mid-turn is a no-op overall, and leaving pendingModel set
-		// would otherwise fire a pointless cycle to B at turn end.
+	// A dimension already live is dropped, and so is any change to it still
+	// queued: switching A→B and back to A mid-turn is a no-op overall, and
+	// leaving the queued B set would fire a pointless cycle at turn end.
+	if model != nil && *model == r.baseOpts.Model {
 		r.pendingModel = ""
+		model = nil
+	}
+	if effort != nil && *effort == r.baseOpts.Effort {
+		r.pendingEffort, r.pendingEffortSet = "", false
+		effort = nil
+	}
+	if effort != nil && model == nil && !r.prov.Matrix()[provider.BehaviorEffort].Works() {
+		// A harness without an effort setting ignores StartOptions.Effort, so
+		// a change (only ever a clear: the Router refuses levels there) is
+		// bookkeeping, never worth a restart.
+		r.baseOpts.Effort = *effort
+		r.pendingEffort, r.pendingEffortSet = "", false
+		effort = nil
+	}
+	if model == nil && effort == nil {
 		r.mu.Unlock()
 		return false, nil
 	}
 	if r.busy {
-		r.pendingModel = model
+		if model != nil {
+			r.pendingModel = *model
+		}
+		if effort != nil {
+			r.pendingEffort, r.pendingEffortSet = *effort, true
+		}
 		r.mu.Unlock()
 		return true, nil
 	}
-	mode, mcp := r.mode, r.baseOpts.MCPServers
+	b := swapBasis{mode: r.mode, mcp: r.baseOpts.MCPServers, model: r.baseOpts.Model, effort: r.baseOpts.Effort}
 	r.mu.Unlock()
 
+	if model != nil {
+		b.model = *model
+	}
+	if effort != nil {
+		b.effort = *effort
+		// Effort alone: a session that takes it live needs no restart. A
+		// model change cycles anyway, and the new process starts at b.effort.
+		if model == nil {
+			if applied, err := r.liveSetEffort(ctx, *effort); applied || err != nil {
+				return false, err
+			}
+		}
+	}
 	// requireResumable: cycling without a ref would start an unrelated fresh
 	// provider session and silently drop the conversation — far worse than
-	// reporting that the model lands on the next start.
-	if _, err := r.swapTransport(ctx, mode, mcp, model, true); err != nil {
+	// reporting that the change lands on the next start.
+	if _, err := r.swapTransport(ctx, b, true); err != nil {
 		return false, err
 	}
 	return false, nil
+}
+
+// liveSetEffort applies effort to the running provider session in place
+// when it implements provider.EffortSetter and the runner is idle, holding
+// opMu like swapTransport and hotSetMCP so none of them overlap. applied is
+// false (with a nil error) when the session can't take it live, and the
+// caller cycles instead: no setter, a provider whose matrix doesn't declare
+// BehaviorEffort working (a session type can satisfy EffortSetter without
+// the harness having the setting — goose's ACP session), or a setter that
+// answers provider.ErrUnsupported (ACP has no "unset", so a clear needs the
+// restart). Any other refusal is an error, not a fallback: a cycle would
+// only start the harness at the level it just refused.
+func (r *Runner) liveSetEffort(ctx context.Context, effort string) (applied bool, err error) {
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+	r.mu.Lock()
+	sess, busy, current, prov := r.sess, r.busy, r.baseOpts.Effort, r.prov
+	r.mu.Unlock()
+	es, ok := sess.(provider.EffortSetter)
+	if !ok || busy || prov == nil || !prov.Matrix()[provider.BehaviorEffort].Works() {
+		return false, nil
+	}
+	if current == effort {
+		return true, nil
+	}
+	if err := es.SetEffort(ctx, effort); err != nil {
+		if errors.Is(err, provider.ErrUnsupported) {
+			return false, nil
+		}
+		return false, fmt.Errorf("runner: set effort live: %w", err)
+	}
+	r.mu.Lock()
+	// Later cycles (a model or transport switch) relaunch at this level.
+	r.baseOpts.Effort = effort
+	r.mu.Unlock()
+	return true, nil
 }
 
 // mcpServersEqual reports whether a and b describe the same MCP server set,
@@ -1644,10 +1767,11 @@ func mcpServersEqual(a, b []provider.MCPServerRef) bool {
 // start a new one" cycle behind SwitchTransport (mode changes),
 // RefreshOrchestrate (materializing/tearing down the orchestrate MCP server
 // on a running session without a user-visible restart, capability.go) and
-// SetModel (mid-conversation model switches) — same primitive, parameterized
-// by mode, the MCP server set the new process should advertise, and the
-// model it should run. Callers changing one of those pass the live values
-// for the other two (currentSwapBasis).
+// SetModel/SetEffort (mid-conversation model and effort switches) — same
+// primitive, parameterized by a swapBasis: mode, the MCP server set the new
+// process should advertise, the model it should run and its effort level.
+// Callers changing one of those start from the live basis
+// (currentSwapBasis).
 //
 // Refused with ErrSwitchBusy while a turn is in flight. When
 // requireResumable is set (RefreshOrchestrate only — SwitchTransport passes
@@ -1657,10 +1781,10 @@ func mcpServersEqual(a, b []provider.MCPServerRef) bool {
 // cycling here would silently start an unrelated fresh provider session
 // instead of resuming, discarding conversation history; RefreshOrchestrate
 // treats that as "leave pending_restart, retry later" rather than a hard
-// failure. Idempotent: mode, mcp and model all already matching what's live
-// is a no-op that returns the current ref without touching the provider
-// process.
-func (r *Runner) swapTransport(ctx context.Context, mode provider.Mode, mcp []provider.MCPServerRef, model string, requireResumable bool) (string, error) {
+// failure. Idempotent: a basis already matching what's live in every
+// dimension is a no-op that returns the current ref without touching the
+// provider process.
+func (r *Runner) swapTransport(ctx context.Context, b swapBasis, requireResumable bool) (string, error) {
 	r.opMu.Lock()
 	defer r.opMu.Unlock()
 
@@ -1673,7 +1797,8 @@ func (r *Runner) swapTransport(ctx context.Context, mode provider.Mode, mcp []pr
 		r.mu.Unlock()
 		return "", ErrSwitchBusy
 	}
-	if r.sess != nil && r.sess.Mode() == mode && mcpServersEqual(r.baseOpts.MCPServers, mcp) && r.baseOpts.Model == model {
+	if r.sess != nil && r.sess.Mode() == b.mode && mcpServersEqual(r.baseOpts.MCPServers, b.mcp) &&
+		r.baseOpts.Model == b.model && r.baseOpts.Effort == b.effort {
 		ref := r.sess.Ref()
 		r.mu.Unlock()
 		return ref, nil
@@ -1713,26 +1838,28 @@ func (r *Runner) swapTransport(ctx context.Context, mode provider.Mode, mcp []pr
 	r.endDelegatesForProcessExit()
 	r.clearBackground()
 
-	opts.Mode = mode
+	opts.Mode = b.mode
 	opts.Resume = resumeRef
 	opts.Fork = fork
-	opts.MCPServers = mcp
-	opts.Model = model
+	opts.MCPServers = b.mcp
+	opts.Model = b.model
+	opts.Effort = b.effort
 
 	newSess, err := prov.Start(ctx, opts)
 	if err != nil {
 		// Leave r.sess == nil: the session has no live transport until the
 		// caller retries the switch or reopens the mode it just left. Never
 		// fall back silently — a wrong-mode transport is worse than none.
-		return "", fmt.Errorf("runner: switch transport to %s: %w", mode, err)
+		return "", fmt.Errorf("runner: switch transport to %s: %w", b.mode, err)
 	}
 
 	r.mu.Lock()
 	r.sess = newSess
-	r.mode = mode
+	r.mode = b.mode
 	r.lastRef = newSess.Ref()
-	r.baseOpts.MCPServers = mcp
-	r.baseOpts.Model = model
+	r.baseOpts.MCPServers = b.mcp
+	r.baseOpts.Model = b.model
+	r.baseOpts.Effort = b.effort
 	r.mu.Unlock()
 
 	r.watchRefAnnounce(ctx, newSess)
@@ -1742,7 +1869,7 @@ func (r *Runner) swapTransport(ctx context.Context, mode provider.Mode, mcp []pr
 	// Resize methods present) even when it was started in ACP mode and has
 	// no live terminal behind those methods (providers/fake does this — one
 	// struct backs both modes).
-	if pty, ok := newSess.(provider.PTYSession); ok && mode == provider.ModePTY {
+	if pty, ok := newSess.(provider.PTYSession); ok && b.mode == provider.ModePTY {
 		go r.pumpPTY(pty)
 	} else {
 		go r.pump(newSess)

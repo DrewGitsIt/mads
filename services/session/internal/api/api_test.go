@@ -560,3 +560,65 @@ func TestQueueRoundTrip(t *testing.T) {
 		t.Fatalf("second DELETE = %d, want 404", got)
 	}
 }
+
+func TestSetEffortBeforeReadyReturns503(t *testing.T) {
+	r := runner.New("unstarted", nil, nil)
+	srv := httptest.NewServer(New(r))
+	defer srv.Close()
+
+	resp, err := srv.Client().Post(srv.URL+"/effort", "application/json", strings.NewReader(`{"effort":"high"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", resp.StatusCode)
+	}
+}
+
+// TestSetEffortAppliesLive: POST /effort reaches the runner, and a provider
+// session that takes effort live (fake.WithEffortSetter) gets it in place —
+// no turn needed first, since nothing is resumed.
+func TestSetEffortAppliesLive(t *testing.T) {
+	ctx := context.Background()
+	dataBase := datatest.Start(t)
+	bootstrap := dataclient.New(dataBase, "test-bootstrap")
+	sess := contracts.Session{Name: "test", Provider: "fake", Model: "fake-smart"}
+	if err := bootstrap.CreateSession(ctx, &sess); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	reg := provider.NewRegistry()
+	fp := fake.New(fake.WithEffortSetter())
+	if err := reg.Register(fp); err != nil {
+		t.Fatalf("register fake: %v", err)
+	}
+	r := runner.New(sess.ID, dataclient.New(dataBase, sess.ID), reg)
+	if err := r.Start(ctx); err != nil {
+		t.Fatalf("start runner: %v", err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(ctx) })
+	srv := httptest.NewServer(New(r))
+	t.Cleanup(srv.Close)
+
+	resp, err := srv.Client().Post(srv.URL+"/effort", "application/json", strings.NewReader(`{"effort":" high "}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var out struct {
+		Effort string `json:"effort"`
+		Queued bool   `json:"queued"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || out.Effort != "high" || out.Queued {
+		t.Fatalf("POST /effort = %d %+v, want 200 {high false}", resp.StatusCode, out)
+	}
+	if got := fp.EffortSetCalls(); len(got) != 1 || got[0] != "high" {
+		t.Fatalf("live SetEffort calls = %v, want [high]", got)
+	}
+	if n := len(fp.StartCalls()); n != 1 {
+		t.Fatalf("provider starts = %d, want 1 — a live setter must not cycle", n)
+	}
+}

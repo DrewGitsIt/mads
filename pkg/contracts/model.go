@@ -8,6 +8,18 @@ type Model struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Default bool   `json:"default,omitempty"`
+	// Efforts and DefaultEffort mirror provider.Model's: the reasoning-effort
+	// levels this model accepts (native names, lowest first) and the one the
+	// harness uses with none set. Empty when the provider has no effort
+	// support or the model takes none.
+	Efforts       []ModelEffort `json:"efforts,omitempty"`
+	DefaultEffort string        `json:"default_effort,omitempty"`
+}
+
+// ModelEffort mirrors provider.Effort — one reasoning-effort level.
+type ModelEffort struct {
+	ID          string `json:"id"`
+	Description string `json:"description,omitempty"`
 }
 
 // ModelsResponse is GET /providers/{name}/models' wire shape. Models is
