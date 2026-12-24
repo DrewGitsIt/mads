@@ -8,7 +8,7 @@ import { SettingRow, SettingTag, type SettingTagTone } from "../SettingRow";
 import { SettingsCard } from "../SettingsCard";
 import { StatusLine } from "../StatusLine";
 import { useHarnesses } from "../state/useHarnesses";
-import { compareVersions, SELF, updatePlan } from "./harnesses/allDevices";
+import { compareVersions, newestFor, REMOVES_OLD_NOTE, SELF, updatePlan } from "./harnesses/allDevices";
 import { AllDevicesGrid } from "./harnesses/AllDevicesGrid";
 import { remoteUpdates } from "./harnesses/remoteUpdatedBy";
 import { apiFor, useAllDevices } from "./harnesses/useAllDevices";
@@ -48,11 +48,14 @@ function copyOrigin(c: HarnessCopy): string {
 /** The All devices chip's key. */
 const ALL = "all";
 
-/** What a finished update job reads as. */
-function jobResult(job: HarnessUpdateJob): { tone: "ok" | "bad" | "muted"; text: string } {
+/** What a finished update job reads as; newest is what this copy's update should have installed. */
+function jobResult(job: HarnessUpdateJob, newest?: string): { tone: "ok" | "bad" | "warn" | "muted"; text: string } {
   if (job.state === "failed") return { tone: "bad", text: `Update failed${job.error ? `: ${job.error}` : ""}` };
   if (job.to_version && job.to_version !== job.from_version)
     return { tone: "ok", text: `Updated to v${job.to_version}` };
+  const at = job.to_version ?? job.from_version;
+  if (at && newest && compareVersions(newest, at) > 0)
+    return { tone: "warn", text: `The update command ran but didn’t install v${newest}: still v${at}` };
   return { tone: "muted", text: `The update ran; still v${job.to_version ?? job.from_version ?? "?"}` };
 }
 
@@ -158,10 +161,10 @@ export function DeviceHarnesses({ device = SELF, readOnly = false }: DeviceHarne
         const open = expanded === h.id;
         const job = updates[h.id];
         const running = job?.state === "running";
-        const newest = latest[h.id]?.version;
+        const newest = newestFor(h, latest);
         const behind = !!newest && !!chosen?.version && compareVersions(newest, chosen.version) > 0;
         const canUpdate = !readOnly && behind && !!h.update?.argv?.length && !running;
-        const result = job && !running ? jobResult(job) : undefined;
+        const result = job && !running ? jobResult(job, newest) : undefined;
         return (
           <div key={h.id} className={styles.harness} data-harness={h.id}>
             {/* Stacked: the row rarely has a control ("Use default" only when
@@ -203,7 +206,7 @@ export function DeviceHarnesses({ device = SELF, readOnly = false }: DeviceHarne
                   {job && result && (
                     <span className={styles[`job_${result.tone}`]} data-testid={`harness-update-result-${h.id}`}>
                       {result.text}
-                      {job.state === "failed" && job.output && (
+                      {result.tone !== "ok" && job.output && (
                         <details className={styles.output}>
                           <summary>Output</summary>
                           <pre>{job.output}</pre>
@@ -303,6 +306,7 @@ export function DeviceHarnesses({ device = SELF, readOnly = false }: DeviceHarne
                 <span className={styles.confirmLine}>
                   {confirming.sessions === 1 ? "1 running session uses" : `${confirming.sessions} running sessions use`}{" "}
                   {confirming.h.display_name}: they keep the version they started with until their agent restarts.
+                  {confirming.h.update?.removes_old && ` ${REMOVES_OLD_NOTE}`}
                 </span>
               )}
             </>

@@ -2396,7 +2396,14 @@ export interface Harness {
   auth?: HarnessAuthMarker[];
   notices?: HarnessNotice[];
   /** How the chosen copy is updated: a command (an explicit Update), or a note. */
-  update?: { argv?: string[]; manual?: string };
+  update?: {
+    argv?: string[];
+    manual?: string;
+    /** Which of HarnessLatest.tracks this copy follows; absent for the newest release. */
+    track?: string;
+    /** The update deletes the version it replaces, even while sessions run it (Homebrew). */
+    removes_old?: boolean;
+  };
 }
 
 /** GET /harnesses/updates: the newest released version per harness id. */
@@ -2405,6 +2412,8 @@ export interface HarnessLatest {
   checked_at?: string;
   error?: string;
   source?: string;
+  /** Newest versions on tracks behind the newest release: Homebrew, a stable channel. */
+  tracks?: Record<string, HarnessLatest>;
 }
 
 /**

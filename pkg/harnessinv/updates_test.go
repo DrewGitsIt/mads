@@ -80,6 +80,16 @@ func latestServer(t *testing.T, hits *atomic.Int32, npmVersion string, fail *ato
 				{"tag_name":"v1.61.1","prerelease":false},{"tag_name":"v1.9.9","prerelease":false},{"tag_name":"v1.70.0","draft":true}]`)
 		case r.URL.Path == "/repos/NousResearch/hermes-agent/releases":
 			_, _ = fmt.Fprint(w, `[{"tag_name":"canary.20261201-v0.23.5","prerelease":true},{"tag_name":"v0.23.6","prerelease":false}]`)
+		case r.URL.Path == "/cask/kiro-cli.json":
+			_, _ = fmt.Fprint(w, `{"token":"kiro-cli","version":"3.14.0,77"}`)
+		case r.URL.Path == "/formula/block-goose-cli.json":
+			_, _ = fmt.Fprint(w, `{"name":"block-goose-cli","versions":{"stable":"1.60.0","head":"HEAD"}}`)
+		case r.URL.EscapedPath() == "/@anthropic-ai%2Fclaude-code/latest":
+			_, _ = fmt.Fprint(w, `{"version":"2.1.357"}`)
+		case r.URL.EscapedPath() == "/@anthropic-ai%2Fclaude-code/stable", r.URL.Path == "/cask/claude-code.json":
+			_, _ = fmt.Fprint(w, `{"version":"2.1.352"}`)
+		case r.URL.Path == "/cask/claude-code@latest.json":
+			_, _ = fmt.Fprint(w, `{"version":"2.1.356"}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -94,7 +104,7 @@ func TestLatestFromNPMAndGitHub(t *testing.T) {
 	var fail atomic.Bool
 	srv := latestServer(t, &hits, "0.173.0", &fail)
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-	l := NewLatestChecker(LatestOptions{NPMBase: srv.URL, GitHubBase: srv.URL, Now: func() time.Time { return now }})
+	l := NewLatestChecker(LatestOptions{NPMBase: srv.URL, GitHubBase: srv.URL, BrewBase: srv.URL, Now: func() time.Time { return now }})
 	var entries []harnesscatalog.Harness
 	for _, id := range []string{"codex", "goose", "hermes", "kiro-cli"} {
 		e, _ := harnesscatalog.ByID(id)
@@ -104,8 +114,11 @@ func TestLatestFromNPMAndGitHub(t *testing.T) {
 	if got["codex"].Version != "0.173.0" || got["goose"].Version != "1.61.1" || got["hermes"].Version != "0.23.6" {
 		t.Fatalf("latest = %+v", got)
 	}
-	if _, ok := got["kiro-cli"]; ok {
-		t.Error("kiro has no source but got an answer")
+	if k := got["kiro-cli"]; k.Version != "" || k.Tracks["homebrew"].Version != "3.14.0" {
+		t.Errorf("kiro = %+v; want only Homebrew's version", k)
+	}
+	if v := got["goose"].Tracks["homebrew"].Version; v != "1.60.0" {
+		t.Errorf("goose in Homebrew = %q", v)
 	}
 
 	first := hits.Load()
@@ -132,7 +145,7 @@ func TestLatestIsOffInHermeticRuns(t *testing.T) {
 	srv := latestServer(t, &hits, "0.173.0", nil)
 	t.Setenv(binlocate.EnvAgentBinDir, t.TempDir())
 	e, _ := harnesscatalog.ByID("codex")
-	got := NewLatestChecker(LatestOptions{NPMBase: srv.URL, GitHubBase: srv.URL}).Check(context.Background(), []harnesscatalog.Harness{e}, true)
+	got := NewLatestChecker(LatestOptions{NPMBase: srv.URL, GitHubBase: srv.URL, BrewBase: srv.URL}).Check(context.Background(), []harnesscatalog.Harness{e}, true)
 	if hits.Load() != 0 || got["codex"].Version != "" {
 		t.Errorf("hermetic run reached the network (%d hits): %+v", hits.Load(), got)
 	}
@@ -279,5 +292,97 @@ func TestLatestURLOverrideWorksInHermeticRuns(t *testing.T) {
 	got := NewLatestChecker(LatestOptions{}).Check(context.Background(), []harnesscatalog.Harness{e}, true)
 	if got["codex"].Version != "0.173.0" {
 		t.Errorf("with %s set: %+v", EnvLatestURL, got)
+	}
+}
+
+// brewDevice is a Homebrew prefix holding cask's claude at 2.1.322, linked
+// from bin as brew links it, and a brew that upgrades it the way the real
+// one does: relink to the new version, delete the old.
+func brewDevice(t *testing.T, cask string) (d *device, claude, brew string) {
+	t.Helper()
+	d = newDevice(t)
+	prefix := filepath.Join(d.home, "homebrew")
+	room := filepath.Join(prefix, "Caskroom", cask)
+	old := d.install(filepath.Join(room, "2.1.322", "claude"))
+	// `claude update` on a Homebrew copy: advice, exit 0, nothing installed.
+	if err := os.WriteFile(old, []byte("#!/bin/sh\n[ \"$1\" = update ] && { echo 'Claude is managed by Homebrew.'; exit 0; }\necho '2.1.322 (Claude Code)'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	claude = filepath.Join(prefix, "bin", "claude")
+	brew = d.install(filepath.Join(prefix, "bin", "brew"))
+	if err := os.Symlink(old, claude); err != nil {
+		t.Fatal(err)
+	}
+	script := fmt.Sprintf(`#!/bin/sh
+[ "$*" = "upgrade --cask %[2]s" ] || { echo "unexpected: $*" >&2; exit 1; }
+/bin/mkdir -p %[1]s/2.1.352
+printf '#!/bin/sh\necho "2.1.352 (Claude Code)"\n' > %[1]s/2.1.352/claude
+/bin/chmod +x %[1]s/2.1.352/claude
+/bin/ln -sfn %[1]s/2.1.352/claude %[3]s
+/bin/rm -r %[1]s/2.1.322
+`, room, cask, claude)
+	if err := os.WriteFile(brew, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(claude))
+	return d, claude, brew
+}
+
+func TestHomebrewClaudeUpdatesThroughBrew(t *testing.T) {
+	for cask, track := range map[string]string{"claude-code": "homebrew", "claude-code@latest": "homebrew-latest"} {
+		t.Run(cask, func(t *testing.T) {
+			d, _, brew := brewDevice(t, cask)
+			// The cask decides the channel; the setting is for other installs.
+			writeClaudeSettings(t, d, `{"autoUpdatesChannel":"stable"}`)
+			svc := NewService(d.madsHome, Options{})
+			ctx := context.Background()
+			u := find(t, svc.Inventory(ctx), "claude-code").Update
+			if u == nil || strings.Join(u.Argv, " ") != brew+" upgrade --cask "+cask || u.Track != track || !u.RemovesOld {
+				t.Fatalf("plan = %+v", u)
+			}
+			if _, err := svc.StartUpdate(ctx, "claude-code"); err != nil {
+				t.Fatal(err)
+			}
+			if j := waitJob(t, svc, "claude-code"); j.State != UpdateSucceeded || j.FromVersion != "2.1.322" || j.ToVersion != "2.1.352" {
+				t.Errorf("job = %+v", j)
+			}
+		})
+	}
+}
+
+func writeClaudeSettings(t *testing.T, d *device, body string) {
+	t.Helper()
+	dir := filepath.Join(d.home, ".claude")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClaudeFollowsItsReleaseChannelSetting(t *testing.T) {
+	d := newDevice(t)
+	claude := d.install(".local/bin/claude")
+	for body, want := range map[string]string{
+		`{"autoUpdatesChannel":"stable"}`: "stable", `{"autoUpdatesChannel":"latest"}`: "",
+		`{"autoUpdatesChannel":7}`: "", `not json`: "", `{}`: "",
+	} {
+		writeClaudeSettings(t, d, body)
+		u := find(t, NewScanner(Options{Probe: newProbe(nil).probe}).Scan(context.Background()), "claude-code").Update
+		if u == nil || u.Track != want || u.RemovesOld || strings.Join(u.Argv, " ") != claude+" update" {
+			t.Errorf("settings %s: plan = %+v; want track %q", body, u, want)
+		}
+	}
+}
+
+func TestLatestPerTrack(t *testing.T) {
+	t.Setenv(binlocate.EnvAgentBinDir, "")
+	var hits atomic.Int32
+	srv := latestServer(t, &hits, "0", nil)
+	e, _ := harnesscatalog.ByID("claude-code")
+	got := NewLatestChecker(LatestOptions{NPMBase: srv.URL, GitHubBase: srv.URL, BrewBase: srv.URL}).Check(context.Background(), []harnesscatalog.Harness{e}, false)["claude-code"]
+	if got.Version != "2.1.357" || got.Tracks["stable"].Version != "2.1.352" || got.Tracks["homebrew"].Version != "2.1.352" || got.Tracks["homebrew-latest"].Version != "2.1.356" {
+		t.Errorf("latest = %+v", got)
 	}
 }

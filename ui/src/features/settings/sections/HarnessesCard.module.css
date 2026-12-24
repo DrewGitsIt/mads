@@ -114,6 +114,11 @@
   color: var(--bad-fg);
 }
 
+.job_warn {
+  display: block;
+  color: var(--warn-fg);
+}
+
 .job_muted {
   display: block;
   color: var(--text3);

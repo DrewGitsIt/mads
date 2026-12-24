@@ -311,7 +311,7 @@ func TestAgyInstallerCopyAndSignInMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	if f, err := os.Open(token); err == nil {
-		f.Close()
+		_ = f.Close()
 		t.Skip("running with privileges that can read a 0000 file")
 	}
 	h = scan()

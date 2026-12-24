@@ -62,6 +62,26 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
+/**
+ * The newest version h's own update can install: its track's (Homebrew, a
+ * stable channel) when it follows one, else the newest release. Undefined
+ * when that wasn't read, never another track's.
+ */
+export function newestFor(h: Harness, latest: Record<string, HarnessLatest>): string | undefined {
+  const l = latest[h.id];
+  return h.update?.track ? l?.tracks?.[h.update.track]?.version : l?.version;
+}
+
+const TRACK_NOTES: Record<string, string> = {
+  homebrew: "newest in Homebrew",
+  "homebrew-latest": "newest in Homebrew",
+  stable: "newest on the stable channel",
+};
+
+/** What removes_old means for the sessions an update reaches. */
+export const REMOVES_OLD_NOTE =
+  "Homebrew deletes the old version, so some of their tools (such as rg search) can fail until then.";
+
 export type CellKind = "none" | "current" | "behind" | "unknown";
 
 /** One agent on one device. */
@@ -72,8 +92,10 @@ export interface Cell {
   note?: string;
   /** This device may update it with a click. */
   updatable: boolean;
-  /** The command that click runs there. */
+  /** The command that click runs there, the version it should install, and whether it deletes the old one. */
   argv?: string[];
+  to?: string;
+  removesOld?: boolean;
 }
 
 function chosen(h: Harness) {
@@ -88,17 +110,25 @@ export function cellOf(
 ): Cell {
   const h = di?.inv?.harnesses?.find((x) => x.id === harness);
   const c = h && chosen(h);
-  if (!c) return { kind: "none", updatable: false };
-  const newest = latest[harness]?.version;
+  if (!h || !c) return { kind: "none", updatable: false };
+  const newest = newestFor(h, latest);
   if (!c.version || !newest) return { kind: "unknown", version: c.version, updatable: false };
-  if (compareVersions(c.version, newest) >= 0) return { kind: "current", version: c.version, updatable: false };
+  if (compareVersions(c.version, newest) >= 0) {
+    // Say why a copy older than the row's newest release isn't behind.
+    const release = latest[harness]?.version;
+    const track = h.update?.track;
+    const older = !!track && !!release && compareVersions(c.version, release) < 0;
+    return { kind: "current", version: c.version, updatable: false, note: older ? TRACK_NOTES[track] : undefined };
+  }
   const cell: Cell = { kind: "behind", version: c.version, updatable: false };
   if (!device.online) cell.note = "last known";
   else if (device.level === "control") cell.note = "view only";
-  else if (h?.update?.manual) cell.note = h.update.manual;
-  else if (h?.update?.argv?.length) {
+  else if (h.update?.manual) cell.note = h.update.manual;
+  else if (h.update?.argv?.length) {
     cell.updatable = true;
     cell.argv = h.update.argv;
+    cell.to = newest;
+    cell.removesOld = h.update.removes_old;
   } else cell.note = "no update command";
   return cell;
 }
@@ -126,6 +156,7 @@ export interface PlanItem {
   from: string;
   to: string;
   argv: string[];
+  removesOld?: boolean;
 }
 
 /** Every update this device may run, for one agent (harness set) or the whole grid. */
@@ -146,8 +177,9 @@ export function updatePlan(
           harness: a.id,
           name: a.name,
           from: c.version,
-          to: latest[a.id]?.version ?? "",
+          to: c.to ?? "",
           argv: c.argv,
+          removesOld: c.removesOld,
         });
       }
     }

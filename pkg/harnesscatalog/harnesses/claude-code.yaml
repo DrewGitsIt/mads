@@ -34,14 +34,26 @@ channels:
   - { match: /.local/share/claude/versions/, channel: claude-native }
   - { match: /.claude/local/, channel: claude-local-legacy }
   - { match: /node_modules/@anthropic-ai/claude-code, channel: npm }
-  - { match: /Caskroom/claude-code, channel: homebrew-cask }
+  - { match: /Caskroom/claude-code/, channel: homebrew-cask }
+  - { match: /Caskroom/claude-code@latest/, channel: homebrew-cask-latest }
 install:
   url: https://code.claude.com/docs/en/setup
   command: curl -fsSL https://claude.ai/install.sh | bash
   hint: install Claude Code and ensure `claude` is on PATH
 updates:
   latest: { npm: "@anthropic-ai/claude-code" }   # verified 2026-12-02
-  # `claude update` routes package-manager installs through the package
-  # manager itself (its --help), so one action covers every channel.
+  # The two casks follow Claude Code's two release channels; the
+  # claude-code cask is stable, about a week behind latest (setup docs).
+  tracks:
+    stable: { npm: "@anthropic-ai/claude-code", npm_tag: stable }
+    homebrew: { cask: claude-code }
+    homebrew-latest: { cask: claude-code@latest }
+  # What `claude update` follows on native and npm installs (setup docs,
+  # "Configure release channel"). Managed settings aren't read.
+  setting: { file: settings.json, key: autoUpdatesChannel, tracks: { stable: stable } }
+  # On a Homebrew copy `claude update` only prints the brew command and
+  # exits 0, installing nothing (observed 2026-12-24, 2.1.322).
   channels:
+    homebrew-cask: { command: [brew, upgrade, --cask, claude-code], track: homebrew, removes_old: true }
+    homebrew-cask-latest: { command: [brew, upgrade, --cask, claude-code@latest], track: homebrew-latest, removes_old: true }
     "*": { run: [update] }

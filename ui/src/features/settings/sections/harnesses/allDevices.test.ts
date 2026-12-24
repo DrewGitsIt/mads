@@ -97,6 +97,19 @@ describe("All devices model", () => {
     expect(c).toMatchObject({ kind: "behind", updatable: false, note: "Goose Desktop updates its own CLI" });
   });
 
+  it("judges a copy against the newest version its own update can install", () => {
+    const [self] = gridDevices([], "me");
+    const brew = { argv: ["/opt/homebrew/bin/brew", "upgrade"], track: "homebrew", removes_old: true };
+    const latest = { goose: { version: "1.61.1", tracks: { homebrew: { version: "1.60.0" } } } };
+    const at = (v: string, l: typeof latest | typeof LATEST = latest) =>
+      cellOf("goose", self, inv(harness("goose", v, brew)), l);
+    expect(at("1.45.0")).toMatchObject({ kind: "behind", updatable: true, to: "1.60.0", removesOld: true });
+    expect(at("1.60.0")).toMatchObject({ kind: "current", updatable: false, note: "newest in Homebrew" });
+    // Homebrew's version wasn't read: unknown, not judged against another source.
+    expect(at("1.45.0", LATEST)).toMatchObject({ kind: "unknown", updatable: false });
+    expect(updatePlan([self], { [SELF]: inv(harness("goose", "1.45.0", brew)) }, latest)[0].to).toBe("1.60.0");
+  });
+
   it("summarises a run", () => {
     expect(
       runSummary({
