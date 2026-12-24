@@ -287,7 +287,8 @@ type Model struct {
 	// doesn't support effort (BehaviorEffort) or this model takes none.
 	Efforts []Effort `json:"efforts,omitempty"`
 	// DefaultEffort is the level the harness uses when none is set, when the
-	// harness reports it (codex model/list default_reasoning_level).
+	// harness reports it (codex model/list default_reasoning_level), or as
+	// filled in later by an EffortDefaulter (claude-code).
 	DefaultEffort string `json:"default_effort,omitempty"`
 }
 
@@ -402,6 +403,28 @@ func TypedMessage(text string) []byte {
 // ModelDiscoverer is the optional strategy for BehaviorModelDiscovery.
 type ModelDiscoverer interface {
 	Models(ctx context.Context) ([]Model, error)
+}
+
+// EffortDefaulter is an optional second phase of model discovery, for a
+// harness whose catalog call (Models) does not say which effort level each
+// model runs at by default and which can only answer that per model, at a
+// cost too high for the catalog call itself (claude-code: one short-lived
+// process per model, as its default is chosen server-side and varies by
+// model).
+//
+// EffortDefaults is given the models a Models call just returned and
+// answers model ID → default effort level for those it could determine.
+// A model it could not ask, or that has no default, is simply absent: one
+// failed probe is not an error. It returns an error only when it learned
+// nothing at all where it should have (every probe failed), so the caller
+// can back off instead of treating an empty answer as fresh.
+//
+// Callers (the Router's model catalog) run it in the background after
+// Models has been served and merge the answer into Model.DefaultEffort; a
+// provider whose Models already fills DefaultEffort (codex, ACP agents)
+// does not implement it.
+type EffortDefaulter interface {
+	EffortDefaults(ctx context.Context, models []Model) (map[string]string, error)
 }
 
 // TranscriptReader is the optional strategy for BehaviorTranscript: session

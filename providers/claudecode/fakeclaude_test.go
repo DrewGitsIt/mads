@@ -471,6 +471,49 @@ func fcEmitListModels(requestID string) {
 	})
 }
 
+// fcEmitSettings answers get_settings with the applied effort for the
+// --model this process was launched with, per MADS_FAKE_CLAUDE_EFFORTS
+// ("id=level,id=null,id=!fail"; a model not listed answers medium). "!fail"
+// exits without answering, as a binary that cannot start would. With
+// MADS_FAKE_CLAUDE_PROBE_DIR set, each probe records how many probes were
+// alive at once (files named live-*) in max-<pid>, holding its slot a
+// moment so overlaps are observable.
+func fcEmitSettings(a fcArgs, requestID string) {
+	level := "medium"
+	for _, kv := range strings.Split(os.Getenv("MADS_FAKE_CLAUDE_EFFORTS"), ",") {
+		if id, v, ok := strings.Cut(kv, "="); ok && id == a.model {
+			level = v
+		}
+	}
+	if dir := os.Getenv("MADS_FAKE_CLAUDE_PROBE_DIR"); dir != "" {
+		live := filepath.Join(dir, fmt.Sprintf("live-%d", os.Getpid()))
+		_ = os.WriteFile(live, nil, 0o644)
+		time.Sleep(150 * time.Millisecond)
+		matches, _ := filepath.Glob(filepath.Join(dir, "live-*"))
+		_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("max-%d", os.Getpid())), []byte(fmt.Sprint(len(matches))), 0o644)
+		time.Sleep(50 * time.Millisecond)
+		_ = os.Remove(live)
+	}
+	if level == "!fail" {
+		fmt.Fprintln(os.Stderr, "fake: cannot start "+a.model)
+		os.Exit(1)
+	}
+	var effort any = level
+	if level == "null" {
+		effort = nil
+	}
+	fcEmit(map[string]any{
+		"type": "control_response",
+		"response": map[string]any{
+			"subtype":    "success",
+			"request_id": requestID,
+			"response": map[string]any{
+				"applied": map[string]any{"model": a.model, "effort": effort},
+			},
+		},
+	})
+}
+
 // fcStream mimics the persistent stream-json session: init line, then one
 // turn per user message, closed by a result line. A control_request
 // interrupt lands mid-"slow"-turn. Its stdout and JSONL take the shapes
@@ -518,6 +561,10 @@ func fcStream(a fcArgs) {
 	for l := range lines {
 		if l.Type == "control_request" && l.Request.Subtype == "list_models" {
 			fcEmitListModels(l.RequestID)
+			continue
+		}
+		if l.Type == "control_request" && l.Request.Subtype == "get_settings" {
+			fcEmitSettings(a, l.RequestID)
 			continue
 		}
 		if l.Type == "control_request" && l.Request.Subtype == "mcp_set_servers" {

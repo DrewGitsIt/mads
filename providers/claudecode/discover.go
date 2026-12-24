@@ -28,16 +28,14 @@ const discoverRequestID = "mads-models"
 // controlResponseLine is the stream-json envelope for a control_response.
 // The doubly-nested Response is the wire shape, not a modelling choice: the
 // outer layer carries the envelope (subtype/request_id/error) and the inner
-// one the subtype's own payload.
+// one the subtype's own payload, left raw for the caller to decode.
 type controlResponseLine struct {
 	Type     string `json:"type"`
 	Response struct {
-		Subtype   string `json:"subtype"`
-		RequestID string `json:"request_id"`
-		Error     string `json:"error"`
-		Response  struct {
-			Models []wireModel `json:"models"`
-		} `json:"response"`
+		Subtype   string          `json:"subtype"`
+		RequestID string          `json:"request_id"`
+		Error     string          `json:"error"`
+		Response  json.RawMessage `json:"response"`
 	} `json:"response"`
 }
 
@@ -59,12 +57,6 @@ type wireModel struct {
 	SupportedEffortLevels []string `json:"supportedEffortLevels"`
 }
 
-// defaultEffort is the level claude runs a model at when no --effort or
-// effortLevel is set. Observed on 2.1.332 by echoing $CLAUDE_EFFORT (the
-// harness's "active effort for the current turn") in haiku, sonnet, opus and
-// fable sessions with no override. list_models does not report it.
-const defaultEffort = "medium"
-
 // Models probes the live binary for its selectable model catalog via the
 // stream-json `list_models` control request: spawn, write the one request,
 // close stdin, read the matching control_response, exit. No LLM call and no
@@ -83,54 +75,79 @@ func (p *Provider) Models(ctx context.Context) ([]provider.Model, error) {
 		return append([]provider.Model{}, p.cfg.Models...), nil
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, discoverTimeout)
+	raw, err := p.controlProbe(ctx, discoverTimeout, nil, discoverRequestID, "list_models")
+	if err != nil {
+		return nil, fmt.Errorf("claude model discovery: %w", err)
+	}
+	var resp struct {
+		Models []wireModel `json:"models"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, fmt.Errorf("claude model discovery: %w: %w", err, provider.ErrDiscoveryUnavailable)
+	}
+	return toModels(resp.Models), nil
+}
+
+// controlProbe asks a fresh `claude -p` process one stream-json control
+// request and returns the inner payload of its answer: spawn, write the
+// request, close stdin, read the matching control_response, exit. No turn
+// is sent, so no tokens are spent and no transcript is written. modelArgs
+// go before the shared flags (get_settings's --model). Every error wraps
+// provider.ErrDiscoveryUnavailable except a failure to marshal the
+// request, which is a bug.
+func (p *Provider) controlProbe(ctx context.Context, timeout time.Duration, modelArgs []string, requestID, subtype string) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	// --strict-mcp-config with an empty set keeps the probe hermetic: the
-	// user's MCP servers are irrelevant to the model catalog and connecting
-	// them would add startup latency and outbound traffic to what should be
-	// a local question.
-	args := append([]string{
+	// user's MCP servers are irrelevant to a control question and
+	// connecting them would add startup latency and outbound traffic to
+	// what should be a local question.
+	args := append(append([]string{}, modelArgs...),
 		"--input-format", "stream-json",
 		"--output-format", "stream-json",
 		"--verbose",
 		"--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`,
 		"-p",
-	}, p.cfg.ExtraArgs...)
+	)
+	args = append(args, p.cfg.ExtraArgs...)
 
 	cmd := exec.CommandContext(ctx, p.bin(), args...)
 	cmd.Env = p.env(nil)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, fmt.Errorf("claude model discovery: %w: %w", err, provider.ErrDiscoveryUnavailable)
+		return nil, fmt.Errorf("%w: %w", err, provider.ErrDiscoveryUnavailable)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, fmt.Errorf("claude model discovery: %w: %w", err, provider.ErrDiscoveryUnavailable)
+		return nil, fmt.Errorf("%w: %w", err, provider.ErrDiscoveryUnavailable)
 	}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("claude model discovery: %w: %w", err, provider.ErrDiscoveryUnavailable)
+		return nil, fmt.Errorf("%w: %w", err, provider.ErrDiscoveryUnavailable)
 	}
 	// The process is a probe, not a session: whatever happens below, it must
 	// not outlive this call. Kill is unconditional — a clean exit has already
 	// been asked for by the stdin close, and Wait reaps either way.
+	reaped := false
 	defer func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		if !reaped {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
 	}()
 
 	req, err := json.Marshal(map[string]any{
 		"type":       "control_request",
-		"request_id": discoverRequestID,
-		"request":    map[string]any{"subtype": "list_models"},
+		"request_id": requestID,
+		"request":    map[string]any{"subtype": subtype},
 	})
 	if err != nil {
 		return nil, err
 	}
 	if _, err := stdin.Write(append(req, '\n')); err != nil {
-		return nil, fmt.Errorf("claude model discovery: %w: %w", err, provider.ErrDiscoveryUnavailable)
+		return nil, fmt.Errorf("%w: %w", err, provider.ErrDiscoveryUnavailable)
 	}
 	// EOF on stdin tells claude there is no turn coming, so it answers the
 	// pending control request and exits instead of waiting for a prompt.
@@ -145,7 +162,7 @@ func (p *Provider) Models(ctx context.Context) ([]provider.Model, error) {
 		if err := json.Unmarshal(sc.Bytes(), &line); err != nil {
 			continue // a non-control line (system/init, result, ...)
 		}
-		if line.Type != "control_response" || line.Response.RequestID != discoverRequestID {
+		if line.Type != "control_response" || line.Response.RequestID != requestID {
 			continue
 		}
 		if line.Response.Subtype != "success" {
@@ -153,23 +170,28 @@ func (p *Provider) Models(ctx context.Context) ([]provider.Model, error) {
 			if detail == "" {
 				detail = line.Response.Subtype
 			}
-			return nil, fmt.Errorf("claude model discovery: %s: %w", detail, provider.ErrDiscoveryUnavailable)
+			return nil, fmt.Errorf("%s: %w", detail, provider.ErrDiscoveryUnavailable)
 		}
-		return toModels(line.Response.Response.Models), nil
+		return line.Response.Response, nil
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("claude model discovery: %w: %w", err, provider.ErrDiscoveryUnavailable)
+		return nil, fmt.Errorf("%w: %w", err, provider.ErrDiscoveryUnavailable)
 	}
-	// Stream ended with no answer: the binary predates `list_models`, or it
-	// exited early (not logged in, bad flag). stderr usually says which.
+	// Stream ended with no answer: the binary predates the subtype, or it
+	// exited early (not logged in, bad flag). stderr usually says which;
+	// it is only complete, and only safe to read, once Wait has reaped the
+	// process and its copying goroutine.
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	reaped = true
 	detail := strings.TrimSpace(stderr.String())
 	if detail == "" {
-		detail = "no control_response for list_models (claude too old?)"
+		detail = "no control_response for " + subtype + " (claude too old?)"
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(ctxErr, context.DeadlineExceeded) {
-		detail = "timed out after " + discoverTimeout.String() + ": " + detail
+		detail = "timed out after " + timeout.String() + ": " + detail
 	}
-	return nil, fmt.Errorf("claude model discovery: %s: %w", detail, provider.ErrDiscoveryUnavailable)
+	return nil, fmt.Errorf("%s: %w", detail, provider.ErrDiscoveryUnavailable)
 }
 
 // toModels narrows the wire catalog to the platform's Model shape. The
@@ -191,9 +213,6 @@ func toModels(wire []wireModel) []provider.Model {
 		}
 		for _, level := range m.SupportedEffortLevels {
 			model.Efforts = append(model.Efforts, provider.Effort{ID: level})
-		}
-		if len(model.Efforts) > 0 {
-			model.DefaultEffort = defaultEffort
 		}
 		models = append(models, model)
 	}

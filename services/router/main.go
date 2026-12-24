@@ -505,6 +505,15 @@ func main() {
 	// the shell first, so a harness installed into a new PATH directory is
 	// found without restarting. Warmed in the background so the first
 	// Settings or preflight view doesn't wait for version probes.
+	// The model catalog turns every harness's discovery call into a
+	// background read at boot. Warming here rather than on the request
+	// path is what keeps GET /sessions/defaults — the Launchpad's own
+	// open — from blocking on an agent spawn. The snapshot lets a
+	// restarted Router answer from what the last one knew while the warm
+	// re-reads behind it. Built before the harness inventory, whose
+	// changes invalidate it.
+	models := modelcatalog.New(providers, modelcatalog.Options{SnapshotPath: filepath.Join(*madsHome, modelcatalog.SnapshotFile)})
+
 	harnesses := harnessinv.NewService(*madsHome, harnessinv.Options{})
 	harnesses.BeforeRescan = func(ctx context.Context) {
 		r := shellenv.Apply(ctx, shellenv.Options{MadsHome: *madsHome, Force: true})
@@ -517,7 +526,9 @@ func main() {
 	// hourly; claude, goose and others on their own schedules) while
 	// nobody has Settings open. Local stats only: no network, so not an
 	// update check (spec §14.3).
-	harnesses.OnChange = appendHarnessChanges(data)
+	// A changed harness also invalidates its provider's model catalog
+	// and effort defaults: they describe the binary that was there.
+	harnesses.OnChange = onHarnessChanges(appendHarnessChanges(data), invalidateModels(models))
 	go func() {
 		harnesses.Inventory(context.Background())
 		for range time.Tick(harnessCheckInterval) {
@@ -546,12 +557,6 @@ func main() {
 		log.Printf("router: write pid file: %v", err)
 	}
 	defer func() { _ = os.Remove(pidPath) }()
-
-	// The model catalog turns every harness's discovery call into a
-	// background read at boot. Warming here rather than on the request
-	// path is what keeps GET /sessions/defaults — the Launchpad's own
-	// open — from blocking on an agent spawn.
-	models := modelcatalog.New(providers, modelcatalog.Options{})
 
 	attachmentStore := attachments.New(filepath.Join(*madsHome, "attachments"))
 	// A launchpad draft that was attached to but never started leaves files
@@ -819,6 +824,39 @@ func (s *shellEnvState) get() *shellenv.Result {
 	defer s.mu.Unlock()
 	r := s.r
 	return &r
+}
+
+// harnessChangeFunc is the inventory's OnChange shape.
+type harnessChangeFunc = func(context.Context, []contracts.HarnessChangedPayload)
+
+// onHarnessChanges runs each OnChange consumer in turn.
+func onHarnessChanges(fns ...harnessChangeFunc) harnessChangeFunc {
+	return func(ctx context.Context, changes []contracts.HarnessChangedPayload) {
+		for _, fn := range fns {
+			fn(ctx, changes)
+		}
+	}
+}
+
+// modelInvalidator is the slice of *modelcatalog.Catalog a harness change
+// needs.
+type modelInvalidator interface{ Invalidate(name string) }
+
+// invalidateModels returns the OnChange consumer that re-reads, in the
+// background, the model catalog of each changed harness's provider. A
+// change's Adapter is the provider.Registry name (pkg/harnesscatalog);
+// Invalidate never blocks, so the scan is not held by a spawn.
+func invalidateModels(models modelInvalidator) harnessChangeFunc {
+	return func(_ context.Context, changes []contracts.HarnessChangedPayload) {
+		seen := map[string]bool{}
+		for _, c := range changes {
+			if c.Adapter == "" || seen[c.Adapter] {
+				continue
+			}
+			seen[c.Adapter] = true
+			models.Invalidate(c.Adapter)
+		}
+	}
 }
 
 // appendHarnessChanges returns the inventory's OnChange: each change to the

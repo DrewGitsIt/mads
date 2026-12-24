@@ -1800,8 +1800,9 @@ func TestToModelsEffortLevels(t *testing.T) {
 		}
 		return out
 	}
-	if g := ids(got[0]); !slices.Equal(g, []string{"low", "medium", "high", "xhigh", "max"}) || got[0].DefaultEffort != "medium" {
-		t.Errorf("opus efforts = %v default %q", g, got[0].DefaultEffort)
+	if g := ids(got[0]); !slices.Equal(g, []string{"low", "medium", "high", "xhigh", "max"}) || got[0].DefaultEffort != "" {
+		// The default is not list_models' to say: EffortDefaults asks.
+		t.Errorf("opus efforts = %v default %q, want no default from list_models", g, got[0].DefaultEffort)
 	}
 	if g := ids(got[1]); !slices.Equal(g, []string{"low", "medium", "high", "max"}) {
 		t.Errorf("sonnet 4.6 efforts = %v (no xhigh)", g)

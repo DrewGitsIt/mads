@@ -31,3 +31,30 @@ func TestAppendHarnessChanges(t *testing.T) {
 		t.Errorf("payload = %+v, %v", p, err)
 	}
 }
+
+type invalidations []string
+
+func (i *invalidations) Invalidate(name string) { *i = append(*i, name) }
+
+// A harness change invalidates the model catalog of the provider it
+// backs, once per provider, by the change's Adapter (not its harness id).
+func TestInvalidateModelsOnHarnessChange(t *testing.T) {
+	var got invalidations
+	var order []string
+	fn := onHarnessChanges(
+		func(context.Context, []contracts.HarnessChangedPayload) { order = append(order, "append") },
+		invalidateModels(&got),
+	)
+	fn(context.Background(), []contracts.HarnessChangedPayload{
+		{Harness: "claude", Adapter: "claude-code", Change: contracts.HarnessUpdated},
+		{Harness: "claude", Adapter: "claude-code", Change: contracts.HarnessSwitched},
+		{Harness: "codex", Adapter: "codex", Change: contracts.HarnessRemoved},
+		{Harness: "other", Change: contracts.HarnessInstalled},
+	})
+	if len(order) != 1 {
+		t.Errorf("event append ran %d times", len(order))
+	}
+	if len(got) != 2 || got[0] != "claude-code" || got[1] != "codex" {
+		t.Errorf("invalidated %v, want [claude-code codex]", got)
+	}
+}
