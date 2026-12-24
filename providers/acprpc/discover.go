@@ -74,6 +74,7 @@ func (e *Engine) DiscoverModels(ctx context.Context) ([]provider.Model, error) {
 				Default: m.ModelID == selector.CurrentModelID,
 			})
 		}
+		attachEfforts(models, options)
 		return models, nil
 	}
 
@@ -86,6 +87,7 @@ func (e *Engine) DiscoverModels(ctx context.Context) ([]provider.Model, error) {
 			for _, c := range opt.Options {
 				models = append(models, provider.Model{ID: c.Value, Name: c.Name, Default: c.Value == opt.CurrentValue})
 			}
+			attachEfforts(models, options)
 			return models, nil
 		}
 	}
@@ -114,4 +116,32 @@ func hasOption(options []configOption, id string) bool {
 		}
 	}
 	return false
+}
+
+// attachEfforts puts the session's thought_level values on the Default
+// model only. ACP reports one effort select, for the model the probe
+// session is running; the values are per model (claude-agent-acp
+// "Available effort levels for this model", goose's "off"-only list for an
+// ollama model against its harness-advertised list for others), so copying
+// them onto every model would invent levels for models that may not take
+// them. Fewer than two values is no choice at all — goose's "off" alone is
+// its "no effort knob for this model" (response_builder.rs:353-358) — and
+// lists nothing. Values keep the agent's names and wire order;
+// currentValue on a fresh session is the harness default.
+func attachEfforts(models []provider.Model, options []configOption) {
+	opt := thoughtLevelOption(options)
+	if opt == nil || len(opt.Options) < 2 {
+		return
+	}
+	for i := range models {
+		if !models[i].Default {
+			continue
+		}
+		efforts := make([]provider.Effort, 0, len(opt.Options))
+		for _, c := range opt.Options {
+			efforts = append(efforts, provider.Effort{ID: c.Value, Description: c.Description})
+		}
+		models[i].Efforts = efforts
+		models[i].DefaultEffort = opt.CurrentValue
+	}
 }

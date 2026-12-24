@@ -31,6 +31,7 @@ Evidence: [`testdata/captures/`](testdata/captures/README.md) (hermes 0.22.2).
 | trust_limited, trust_read_only, trust_auto_review | **Unsupported** | full trust only (below) |
 | mcp_servers | Native | ACP-provided stdio servers are registered on the session and the model calls them as `mcp__<server>__<tool>` (probe-mcp; the smoke re-proves it) |
 | compaction, compaction_focus | Unsupported | hermes has `/compress`, but no capture shows what a pass does to state.db and the session's ids |
+| effort | **Unsupported** | hermes has reasoning levels (`hermes --reasoning`, `agent.reasoning_effort`), but hermes-acp exposes no way to set one per session: no configOptions, no flag, no env ("Reasoning effort" below) |
 | pty | Unsupported | no adapter for hermes's TUI |
 | branching, cwd_reroot, delegate_* | Unsupported | no mads surface / nothing on the wire |
 
@@ -73,6 +74,41 @@ empty model is hermes's own configured default.
 
 `Config.Home` pins a different `HERMES_HOME` (tests, the smoke). Empty
 follows the child's environment, then `~/.hermes` (+`HERMES_DATA_DIR_SUFFIX`).
+
+## Reasoning effort
+
+hermes itself has levels — `none minimal low medium high xhigh max ultra`
+— via `hermes --reasoning LEVEL` (chat/oneshot only, never persisted,
+`hermes_cli/cli_init_mixin.py:266`) and `agent.reasoning_effort` /
+`agent.reasoning_overrides` in config.yaml. None of that reaches an ACP
+session from the client, checked against 0.22.2 on 2026-12-23:
+
+- **Wire.** session/new returns `sessionId`, `models` (16 entries on the
+  user's Anthropic setup) and `modes` (`default`, `accept_edits`,
+  `dont_ask`), and no `configOptions` key at all
+  (`testdata/captures/effort-session-new.wire.jsonl` line 4) — so there
+  is no `thought_level` option for acprpc's generic effort path to find.
+- **set_config_option.** hermes accepts any id, but only the
+  edit-approval id does anything; every other value is stored on the
+  in-memory `state.config_options` and read by nothing, and the answer is
+  always `configOptions: []` (`acp_adapter/server.py:1074-1093`; grep
+  finds no other reader). Sending `reasoning_effort` there would be a
+  silent no-op that looked like success, so the engine never does (it
+  only sends to an advertised thought_level option).
+- **Launch.** `hermes-acp` takes `--version --check --setup
+  --setup-browser --yes` and nothing else (`acp_adapter/entry.py:94-104`),
+  and there is no reasoning env var. Each session's agent is built with
+  `resolve_reasoning_config(load_config(), model)`
+  (`acp_adapter/session.py:507-535`, `hermes_constants.py:1115-1138`),
+  i.e. from `$HERMES_HOME/config.yaml` only.
+
+The one lever left is a different `HERMES_HOME` with an edited
+config.yaml, which would also swap the user's auth and state.db — or
+writing their config.yaml, which mads must never do. So the row is
+Unsupported and `StartOptions.Effort` is ignored for hermes (the engine
+finds no option to set; `effort_test.go`). It lights up with no adapter
+change the day hermes-acp advertises a category-`thought_level`
+configOption on session/new.
 
 ## The session wrapper
 

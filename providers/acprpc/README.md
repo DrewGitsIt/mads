@@ -203,6 +203,50 @@ An agent exposing **neither** surface gets `ErrUnsupported`, kept distinct
 from a surface that exists and is empty (`nil, nil`). Collapsing the two
 is what made hermes read as a model-less agent.
 
+## Reasoning effort: the thought_level option
+
+Not a knob: the surface is detected at runtime, like the mode transport.
+ACP's configOption category `thought_level` is the effort select, and the
+engine keys on the **category** because every agent picks its own id:
+
+| Agent | id | Values (wire order) | Evidence |
+| --- | --- | --- | --- |
+| codex-acp 1.10.0 | `reasoning_effort` | low, medium, high, xhigh, max, ultra (each described) | `codex-acp-full.jsonl` line 5 |
+| claude-agent-acp 0.75.1 | `effort` | default, low, medium, high, xhigh, max | `claude-agent-acp-full.jsonl` line 6 |
+| goose 1.48.0/1.50.1 | `thinking_effort` | `off` only on the captured ollama models | `goose-acp-compact.jsonl`; goose `acp/response_builder.rs:322-358` |
+| hermes-acp 0.22.2 | — | no configOptions at all | `hermescli/testdata/captures/effort-session-new.wire.jsonl` |
+
+- **Start** sends `session/set_config_option {configId: <that id>, value:
+  StartOptions.Effort}` after session/new or session/load and after the
+  model, because the values are per model (claude-agent-acp: "Available
+  effort levels for this model"; goose rebuilds the option on a model
+  change). The value is the agent's own name, not checked against the
+  list (which describes the session/new model); a rejection fails Start
+  loudly, like a bad model. No thought_level option → Effort is ignored,
+  per the StartOptions contract for a provider without the behavior.
+- **SetEffort** (`provider.EffortSetter` on the engine session) is the
+  same set, live. No option → `ErrUnsupported`; empty effort →
+  `ErrUnsupported` too (a select has no unset — the runner's restart,
+  which omits the set, restores the default).
+- A `set_config_option` answer carrying a non-empty `configOptions` list
+  replaces the retained one (the spec's full updated list; goose sends it,
+  `acp/server/dispatch.rs:202-216`), so a later SetEffort sees the new
+  model's option. An empty list is ignored — hermes answers `[]` to every
+  set while advertising nothing. `config_option_update` notifications are
+  still not read.
+- **DiscoverModels** puts the values on the **Default model only**
+  (`Model.Efforts`, `DefaultEffort` = currentValue): the probe session
+  runs one model, and copying its list onto the others would invent
+  levels. A one-value select is no choice and lists nothing (goose's
+  `off`).
+
+Whether a binding **declares** `BehaviorEffort` stays per binding and
+evidence-based: hermes is Unsupported (no surface), goose is Unsupported
+pending a capture on a reasoning model (it would light up through this
+path), kiro-cli is uncaptured. Tests: `effort_test.go`, against the fake's
+`effort`/`effort-selector` profiles, whose option id `fx_effort` matches
+no real agent's.
+
 ## The rule: enumerated knobs or a native adapter
 
 A harness needing anything outside this enumerated set is the **signal it

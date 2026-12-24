@@ -36,6 +36,7 @@ row says so.
 | TrustAutoReview | **Native** | goose's `smart_approve` mode is a reviewer of goose's own: read-only-annotated tools run, an extra LLM call judges the rest, and only what it judges not read-only asks — every such ask forwarded to the user unfiltered. ACP only: the PTY transport sets no mode for any trust level. |
 | Branching | **Unsupported** | goose's session fork is real, but mads has no provider-layer branching surface — flip when it grows one. |
 | CwdReroot | **Unsupported** | No mechanism at all. |
+| Effort | **Unsupported** (would light up) | goose advertises a category-`thought_level` configOption `thinking_effort` on session/new and applies it per session over `session/set_config_option` (goose source `crates/goose/src/acp/response_builder.rs:322-329`, `acp/server/dispatch.rs:188-192`, `agents/agent.rs:3746`), which acprpc now drives generically. Not flipped: every capture is a local ollama model, where goose offers only `["off"]` (its "no effort knob for this model", `response_builder.rs:353-358`; `acp-transcript.jsonl`, `goose-acp-compact.jsonl`), so no real run has shown a level being set and honored. Flip to Native after a goose capture on a reasoning model shows a multi-value list and an accepted set. |
 
 ### The OneShot-over-ACP decision
 

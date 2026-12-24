@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -176,8 +177,26 @@ func (e *Engine) Start(ctx context.Context, opts provider.StartOptions) (provide
 		}
 		// A bad model fails Start loudly rather than silently running the
 		// default.
-		if _, err := s.request(ctx, method, params); err != nil {
+		resp, err := s.request(ctx, method, params)
+		if err != nil {
 			return fail(method, err)
+		}
+		if method == "session/set_config_option" {
+			s.adoptConfigOptions(resp)
+		}
+	}
+
+	// Effort after the model: the thought_level values are per model
+	// (claude-agent-acp: "Available effort levels for this model"; goose
+	// rebuilds the option on a model change), so the model the session
+	// will run must be selected first.
+	//
+	// An agent with no thought_level option ignores Effort, per the
+	// StartOptions contract for providers without the behavior; whether a
+	// binding claims BehaviorEffort is that binding's call.
+	if opts.Effort != "" {
+		if err := s.applyEffort(ctx, opts.Effort); err != nil && !errors.Is(err, provider.ErrUnsupported) {
+			return fail("effort", err)
 		}
 	}
 
@@ -224,6 +243,68 @@ func (s *streamSession) modelSetter(e *Engine, id string) (string, any, error) {
 		return "session/set_config_option", setConfigOptionParams{SessionID: s.Ref(), ConfigID: e.cfg.ModelConfigOptionID, Value: id}, nil
 	}
 	return "", nil, fmt.Errorf("agent has no model surface; cannot select model %q: %w", id, provider.ErrUnsupported)
+}
+
+// applyEffort selects a reasoning-effort level through the agent's
+// thought_level configOption (wire.go thoughtLevelOption) — keyed on the
+// category, since every agent picks its own id. The value is the agent's
+// own name and is not checked against the advertised list: the list
+// describes the model selected at session/new, which a model set may have
+// replaced, and the agent validates anyway (goose parses the value and
+// answers -32602 for one it cannot take, agents/agent.rs:3746-3776 and
+// acp/server.rs:189-197, storing an accepted one on the session's model
+// config). A rejected level fails loudly, like a bad model. No such option → ErrUnsupported.
+func (s *streamSession) applyEffort(ctx context.Context, effort string) error {
+	s.mu.Lock()
+	opt := thoughtLevelOption(s.configOptions)
+	var id string
+	if opt != nil {
+		id = opt.ID
+	}
+	s.mu.Unlock()
+	if id == "" {
+		return fmt.Errorf("agent advertises no %s configOption; cannot set effort %q: %w", thoughtLevelCategory, effort, provider.ErrUnsupported)
+	}
+	resp, err := s.request(ctx, "session/set_config_option", setConfigOptionParams{SessionID: s.Ref(), ConfigID: id, Value: effort})
+	if err != nil {
+		return fmt.Errorf("session/set_config_option %s=%q: %w", id, effort, err)
+	}
+	s.adoptConfigOptions(resp)
+	return nil
+}
+
+// SetEffort implements provider.EffortSetter: a live change through the
+// same thought_level configOption Start uses, no restart. An agent
+// without that option answers ErrUnsupported (the runner then restarts
+// with StartOptions.Effort, which this engine likewise ignores there). An
+// empty effort — "back to the harness default" — has no ACP spelling (a
+// select has no unset; claude-agent-acp's "default" is one of its own
+// values, not the protocol's), so it is ErrUnsupported too and the runner's
+// restart path, which omits the set, is what restores the default.
+var _ provider.EffortSetter = (*streamSession)(nil)
+
+func (s *streamSession) SetEffort(ctx context.Context, effort string) error {
+	if effort == "" {
+		return fmt.Errorf("acp has no unset for a thought_level option: %w", provider.ErrUnsupported)
+	}
+	return s.applyEffort(ctx, effort)
+}
+
+// adoptConfigOptions replaces the retained configOptions with a
+// session/set_config_option response's list when it carries one — the
+// spec's complete updated list, which is how a model change's new effort
+// values reach a later SetEffort. An empty or undecodable response keeps
+// what we had (hermes answers [] while advertising nothing; see
+// setConfigOptionResult). config_option_update notifications are not read
+// (see modeConfigOptionID).
+func (s *streamSession) adoptConfigOptions(resp rpcMessage) {
+	var r setConfigOptionResult
+	if json.Unmarshal(resp.Result, &r) != nil || len(r.ConfigOptions) == 0 {
+		return
+	}
+	s.mu.Lock()
+	s.configOptions = r.ConfigOptions
+	s.mu.Unlock()
 }
 
 // applyTrustMode resolves TrustModes[trust] and sends it over the

@@ -14,7 +14,13 @@ Python ACP client that logs every stdio line with a millisecond timestamp
 client's own step markers) and polls `$HERMES_HOME/state.db` read-only
 every 25 ms (`.db.jsonl`: one entry per row insert/update/delete).
 
-Every run used a scratch `HERMES_HOME` — never `~/.hermes`:
+Every run used a scratch `HERMES_HOME` — never `~/.hermes` — except
+`effort-session-new`, which ran the production spawn shape (the user's
+own `HERMES_HOME`, as mads runs hermes) so the session/new result is the
+real configuration's; it sent no prompt and no set, config.yaml's sha256
+and mtime were identical before and after, and `t` there is ms since
+spawn rather than epoch ms. The rest:
+
 
 - `run1`, `run2`, `run3`, `run9`: Ollama `qwen3.8-coder-nothink` through
   hermes's `custom` provider (scratch `config.yaml` naming only the model
@@ -41,6 +47,7 @@ Every run used a scratch `HERMES_HOME` — never `~/.hermes`:
 | `probe-loadunknown.wire.jsonl` | session/load of an unknown id answered `{"result": {}}`, and a prompt on it `stopReason: "refusal"` |
 | `probe-mcp.wire.jsonl` | a stdio MCP server passed in session/new's `mcpServers`: the model finds it (`tool_search`), calls `mcp__madsprobe__mads_probe_ping`, and replies with the marker only the tool returns |
 | `probe-emptynew.wire.jsonl` | session/new with no prompt leaves no `sessions` row (model discovery deposits nothing) |
+| `effort-session-new.wire.jsonl` | 2026-12-23, initialize + session/new only (no prompt, no set): the result has `sessionId`, `models`, `modes` and **no `configOptions`** (line 4) — hermes-acp has no thought_level option, so effort stays Unsupported (hermescli README, "Reasoning effort") |
 
 ## Sanitization
 

@@ -96,6 +96,15 @@ type faProfile struct {
 	// do), a thought run before the text, and the transcript file keeps
 	// the native ids the keys derive from: the stable_keys stand-in.
 	keyed bool
+	// thoughtLevel → the session result carries a category-"thought_level"
+	// configOption under the deliberately non-standard id "fx_effort" (an
+	// engine keying on an observed id fails), whose values depend on the
+	// model as goose's and claude-agent-acp's do: fake-default takes
+	// low/medium/high (medium current), anything else only "off" (goose's
+	// "no knob for this model" shape). set_config_option answers with the
+	// full updated list, as the spec and goose do, and rejects a level the
+	// current model does not offer.
+	thoughtLevel bool
 }
 
 var faProfiles = map[string]faProfile{
@@ -161,6 +170,16 @@ func init() {
 	p := faProfiles["goose"]
 	p.cancelStop = "end_turn"
 	faProfiles["goose-1.48"] = p
+
+	// effort: goose's shape plus a thought_level configOption (see
+	// faProfile.thoughtLevel); effort-selector: the same option on an agent
+	// whose models ride ACP's selector.
+	e := faProfiles["goose"]
+	e.thoughtLevel = true
+	faProfiles["effort"] = e
+	es := faProfiles["selector"]
+	es.thoughtLevel = true
+	faProfiles["effort-selector"] = es
 }
 
 // faAttempt is one gated-tool scenario: identity for both emission styles
@@ -266,6 +285,7 @@ func faServe(pr faProfile) {
 	// selModel is the `models` selector's live selection, tracked apart
 	// from the configOption's so a test can prove the two never bleed.
 	selModel := "sel-b"
+	effort := "medium"
 	mode = pr.availableModes[0]
 
 	msgs := make(chan rpcMessage)
@@ -360,6 +380,12 @@ func faServe(pr faProfile) {
 		}
 		if pr.modeConfigID != "" {
 			opts = append(opts, map[string]any{"id": pr.modeConfigID, "name": "Permission mode", "category": "mode"})
+		}
+		if pr.thoughtLevel {
+			opts = append(opts, map[string]any{
+				"id": "fx_effort", "name": "Effort", "category": "thought_level", "type": "select",
+				"currentValue": effort, "options": faEffortChoices(model),
+			})
 		}
 		body := map[string]any{
 			"modes": map[string]any{"currentModeId": mode, "availableModes": modes},
@@ -617,6 +643,19 @@ func faServe(pr faProfile) {
 					continue
 				}
 				model = p.Value
+				if pr.thoughtLevel && !faOffersEffort(model, effort) {
+					effort = "off" // the new model's only value
+				}
+			case "fx_effort":
+				if !pr.thoughtLevel || !faOffersEffort(model, p.Value) {
+					respondErr(m.ID, -32602, "no effort "+p.Value+" for model "+model, nil)
+					continue
+				}
+				effort = p.Value
+			}
+			if pr.thoughtLevel {
+				respond(m.ID, map[string]any{"configOptions": sessionResultBody(false)["configOptions"]})
+				continue
 			}
 			respond(m.ID, map[string]any{})
 
@@ -735,6 +774,8 @@ func faServe(pr faProfile) {
 				reply = "mode: " + mode
 			case strings.HasSuffix(prompt, "model"):
 				reply = "model: " + model
+			case strings.HasSuffix(prompt, "effort"):
+				reply = "effort: " + effort
 			case strings.HasSuffix(prompt, "sysprompt"):
 				reply = "sysprompt: " + sysPrompt
 			case strings.HasSuffix(prompt, "mcp"):
@@ -973,4 +1014,26 @@ func testEngine(t *testing.T, cfg Config, profile, dir string, extraEnv ...strin
 		"MADS_FAKE_ACP_DIR="+dir,
 	), extraEnv...)
 	return New(cfg)
+}
+
+// faEffortChoices is the thought_level select a model offers under the
+// thoughtLevel profiles.
+func faEffortChoices(model string) []map[string]any {
+	if model != "fake-default" {
+		return []map[string]any{{"value": "off", "name": "off"}}
+	}
+	return []map[string]any{
+		{"value": "low", "name": "Low", "description": "lighter reasoning"},
+		{"value": "medium", "name": "Medium"},
+		{"value": "high", "name": "High", "description": "deeper reasoning"},
+	}
+}
+
+func faOffersEffort(model, v string) bool {
+	for _, c := range faEffortChoices(model) {
+		if c["value"] == v {
+			return true
+		}
+	}
+	return false
 }

@@ -218,9 +218,48 @@ type configOption struct {
 }
 
 // configOptionChoice is one selectable value of a select-typed configOption.
+// Description is optional on the wire: codex-acp describes every
+// reasoning_effort value ("Greater reasoning depth for complex problems",
+// codex-acp-full.jsonl line 5), claude-agent-acp and goose describe none.
 type configOptionChoice struct {
-	Value string `json:"value"`
-	Name  string `json:"name"`
+	Value       string `json:"value"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+// thoughtLevelCategory is ACP's configOption category for a session's
+// reasoning-effort select. Its id is agent-chosen and differs everywhere it
+// appears, which is why the engine keys on the category, never the id:
+// codex-acp "reasoning_effort" (low…ultra, codex-acp-full.jsonl line 5),
+// claude-agent-acp "effort" (default, low…max, claude-agent-acp-full.jsonl
+// line 6), goose "thinking_effort" (only "off" for an ollama model,
+// goose-acp-compact.jsonl; goose source crates/goose/src/acp/
+// response_builder.rs:322-329, set per session via
+// server/dispatch.rs:187-191). hermes-acp 0.22.2 advertises no
+// configOptions at all (hermescli/testdata/captures/
+// effort-session-new.wire.jsonl).
+const thoughtLevelCategory = "thought_level"
+
+// thoughtLevelOption returns the session's reasoning-effort configOption,
+// nil when the agent advertises none.
+func thoughtLevelOption(options []configOption) *configOption {
+	for i := range options {
+		if options[i].Category == thoughtLevelCategory {
+			return &options[i]
+		}
+	}
+	return nil
+}
+
+// setConfigOptionResult — the "session/set_config_option" response. The
+// spec has the agent answer with the session's complete, updated option
+// list, and goose does (dispatch.rs:200-215: build_config_update after
+// every set) — a model change reshapes the thought_level values there. An
+// empty list is not taken as "no options": hermes-acp answers every set
+// with `configOptions: []` (acp_adapter/server.py:1093) while having none
+// to begin with, and the claude/codex captures never exercise the set.
+type setConfigOptionResult struct {
+	ConfigOptions []configOption `json:"configOptions,omitempty"`
 }
 
 // modeConfigOptionID returns the id of the configOption carrying the
