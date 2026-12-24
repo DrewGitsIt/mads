@@ -299,6 +299,11 @@ func Check(ctx context.Context, p provider.Provider, s Script) []Result {
 		c.add(provider.BehaviorCompactionFocus, nil, "not probed: needs the structured transport")
 	}
 
+	// Effort: whether the harness actually reasons harder is not observable
+	// from a scripted run; the adapter's own tests pin the flag/param it
+	// sends (claude --effort, codex turn/start effort).
+	c.add(provider.BehaviorEffort, nil, "not probed: the adapter's own tests pin what it sends")
+
 	return c.results
 }
 

@@ -52,6 +52,7 @@ func TestHonestPartialStubPasses(t *testing.T) {
 		provider.BehaviorPTY:               provider.Unsupported,
 		provider.BehaviorCompaction:        provider.Unsupported,
 		provider.BehaviorCompactionFocus:   provider.Unsupported,
+		provider.BehaviorEffort:            provider.Unsupported,
 	}, lies{})
 	for _, r := range Check(context.Background(), p, stubScript()) {
 		if r.Err != nil {

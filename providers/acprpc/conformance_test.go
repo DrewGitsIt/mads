@@ -59,6 +59,7 @@ func (p *keyedProvider) Matrix() provider.Matrix {
 		provider.BehaviorCwdReroot:          provider.Unsupported,
 		provider.BehaviorCompaction:         provider.Unsupported,
 		provider.BehaviorCompactionFocus:    provider.Unsupported,
+		provider.BehaviorEffort:             provider.Unsupported,
 		provider.BehaviorDelegateLifecycle:  provider.Unsupported,
 		provider.BehaviorDelegateTranscript: provider.Unsupported,
 		provider.BehaviorBackgroundOutput:   provider.Unsupported,
