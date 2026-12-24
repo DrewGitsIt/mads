@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { HostScopeProvider } from "../../../router/hostScope";
 import { clientForHost, recordSessionHosts, setMeshScope } from "../../../router/mesh";
 import { refreshSessions } from "../../../router/sessionsStore";
@@ -159,6 +159,7 @@ export function Launchpad({
   // The keyboard hint under the goal shows while it's being written.
   const [focused, setFocused] = useState(false);
   const [staged, setStaged] = useState<StagedConfig>(initialDraft.staged);
+  const setEffort = useCallback((effort: string | undefined) => setStaged((prev) => ({ ...prev, effort })), []);
   const [selectedWorkspace, setSelectedWorkspace] = useState<Workspace | undefined>(
     initialDraft.selectedWorkspace,
   );
@@ -250,7 +251,8 @@ export function Launchpad({
       );
       setSavedConfig(saved);
       // The pills now resolve to exactly what was staged, shown as defaults.
-      setStaged((prev) => ({ multiRepoPaths: prev.multiRepoPaths }));
+      // Effort isn't a saved default: the staged level stays for this session.
+      setStaged((prev) => ({ multiRepoPaths: prev.multiRepoPaths, effort: prev.effort }));
       setDefaultsSaved(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -556,6 +558,8 @@ export function Launchpad({
             onChange={(provider, model) =>
               setStaged((prev) => ({ ...prev, provider, model: model.id }))
             }
+            effort={staged.effort}
+            onEffortChange={setEffort}
           />
           <TrustPill
             value={staged.trust}

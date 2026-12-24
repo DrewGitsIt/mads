@@ -66,6 +66,7 @@ export function stagedFromSession(session: Session | undefined): StagedConfig {
   if (session.provider) {
     staged.provider = session.provider;
     staged.model = session.model;
+    if (session.effort) staged.effort = session.effort;
   }
   if (session.trust) staged.trust = session.trust;
   if (session.isolation) staged.isolation = session.isolation;

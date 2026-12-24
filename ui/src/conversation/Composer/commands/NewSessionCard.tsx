@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type Ref } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type Ref } from "react";
 import { requestOpenSession } from "../../../appNavigation";
 import { Button } from "../../../components/Button/Button";
 import { PopoverPlacementContext } from "../../../components/Popover/Popover";
@@ -114,6 +114,7 @@ export function NewSessionCard({
   // pill's accent) is measured against.
   const [base] = useState<StagedConfig>(() => stagedFromSession(session));
   const [staged, setStaged] = useState<StagedConfig>(base);
+  const setEffort = useCallback((effort: string | undefined) => setStaged((prev) => ({ ...prev, effort })), []);
   const [selectedAgent, setSelectedAgent] = useState<Agent>();
   const [cadence, setCadence] = useState<LinkCadence>(DEFAULT_CADENCE);
   const [validation, setValidation] = useState<SessionValidation>();
@@ -329,12 +330,16 @@ export function NewSessionCard({
             }}
           />
           <ModelPill
-            modified={staged.provider !== base.provider || staged.model !== base.model}
+            modified={
+              staged.provider !== base.provider || staged.model !== base.model || staged.effort !== base.effort
+            }
             provider={staged.provider}
             model={staged.model}
             onChange={(provider, model) =>
               setStaged((prev) => ({ ...prev, provider, model: model.id }))
             }
+            effort={staged.effort}
+            onEffortChange={setEffort}
           />
           <TrustPill
             modified={staged.trust !== base.trust}

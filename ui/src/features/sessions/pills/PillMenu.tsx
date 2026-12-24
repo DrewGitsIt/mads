@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import pillStyles from "./pills.module.css";
 
 /** Menus this long get a search field; a shorter one is quicker to scan. */
@@ -35,6 +35,13 @@ export interface PillMenuProps {
   empty?: ReactNode;
   /** Below the list, e.g. a link to Settings. */
   footer?: ReactNode;
+  /**
+   * A second pane right of the list, under the same search field (the model
+   * menu's effort levels). → from the search field (caret at the end) moves
+   * focus into it: its checked row, else its first; the pane's own ← comes
+   * back (focusPillMenuList).
+   */
+  aside?: ReactNode;
   className?: string;
 }
 
@@ -61,10 +68,13 @@ function highlighted(label: string, query: string): ReactNode {
  * optional description each, and past SEARCH_THRESHOLD rows a search field
  * that takes focus when the menu opens. ↑/↓ move through what's shown,
  * Enter picks the highlighted row (the top match by default), and Escape
- * clears a search before it closes the menu.
+ * clears a search before it closes the menu. An `aside` pane sits right of
+ * the list; → (from the field with the caret at the end, or from a row)
+ * moves into it.
  */
-export function PillMenu({ items, groups = [], pinned, placeholder, empty, footer, className }: PillMenuProps) {
+export function PillMenu({ items, groups = [], pinned, placeholder, empty, footer, aside, className }: PillMenuProps) {
   const [query, setQuery] = useState("");
+  const asideRef = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(0);
   const listId = useId();
   const searchable = items.length + (pinned ? 1 : 0) > SEARCH_THRESHOLD;
@@ -93,6 +103,7 @@ export function PillMenu({ items, groups = [], pinned, placeholder, empty, foote
         id={`${listId}-${index}`}
         type="button"
         title={item.title}
+        data-selected={item.selected ? "" : undefined}
         className={[
           pillStyles.option,
           item.selected ? pillStyles.optionSelected : "",
@@ -101,6 +112,15 @@ export function PillMenu({ items, groups = [], pinned, placeholder, empty, foote
           .filter(Boolean)
           .join(" ")}
         onClick={() => pick(item)}
+        onKeyDown={(e) => {
+          // A short menu has no search field: → from a row reaches the aside.
+          if (e.key !== "ArrowRight" || !aside) return;
+          const target = focusTarget(asideRef.current);
+          if (target) {
+            e.preventDefault();
+            target.focus();
+          }
+        }}
       >
         <span className={pillStyles.optionLabel}>{highlighted(item.label, q)}</span>
         {item.description && <span className={pillStyles.optionDescriptionLine}>{item.description}</span>}
@@ -108,8 +128,29 @@ export function PillMenu({ items, groups = [], pinned, placeholder, empty, foote
     );
   }
 
+  const list = (
+    <div id={listId} className={pillStyles.searchList} data-pill-list="">
+      {items.length === 0 && empty}
+      {ungrouped.map(row)}
+      {grouped.map(({ group, rows }) => (
+        <div key={group.key}>
+          <div className={pillStyles.groupLabel}>{group.label}</div>
+          {!q && group.note}
+          {rows.map(row)}
+        </div>
+      ))}
+      {q && order.length === (pinned ? 1 : 0) && <div className={pillStyles.groupNote}>No match for “{q}”</div>}
+      {pinned && row(pinned)}
+    </div>
+  );
+
   return (
-    <div className={[pillStyles.menu, pillStyles.searchMenu, className].filter(Boolean).join(" ")}>
+    <div
+      className={[pillStyles.menu, pillStyles.searchMenu, aside ? pillStyles.withAside : "", className]
+        .filter(Boolean)
+        .join(" ")}
+      data-pill-menu=""
+    >
       {searchable && (
         <div className={pillStyles.search}>
           <span aria-hidden="true">⌕</span>
@@ -131,6 +172,16 @@ export function PillMenu({ items, groups = [], pinned, placeholder, empty, foote
                 e.preventDefault();
                 const step = e.key === "ArrowDown" ? 1 : -1;
                 setActive((activeIndex + step + order.length) % Math.max(order.length, 1));
+              } else if (
+                e.key === "ArrowRight" &&
+                aside &&
+                e.currentTarget.selectionStart === e.currentTarget.value.length
+              ) {
+                const target = focusTarget(asideRef.current);
+                if (target) {
+                  e.preventDefault();
+                  target.focus();
+                }
               } else if (e.key === "Enter") {
                 e.preventDefault();
                 pick(order[activeIndex]);
@@ -146,20 +197,35 @@ export function PillMenu({ items, groups = [], pinned, placeholder, empty, foote
           {query && <span className={pillStyles.searchHint}>esc</span>}
         </div>
       )}
-      <div id={listId} className={pillStyles.searchList}>
-        {items.length === 0 && empty}
-        {ungrouped.map(row)}
-        {grouped.map(({ group, rows }) => (
-          <div key={group.key}>
-            <div className={pillStyles.groupLabel}>{group.label}</div>
-            {!q && group.note}
-            {rows.map(row)}
+      {aside ? (
+        <div className={pillStyles.panes}>
+          {list}
+          <div ref={asideRef} className={pillStyles.aside} data-pill-aside="">
+            {aside}
           </div>
-        ))}
-        {q && order.length === (pinned ? 1 : 0) && <div className={pillStyles.groupNote}>No match for “{q}”</div>}
-        {pinned && row(pinned)}
-      </div>
+        </div>
+      ) : (
+        list
+      )}
       {footer}
     </div>
   );
+}
+
+/** The aside's checked row, else its first. */
+function focusTarget(root: HTMLElement | null): HTMLElement | null {
+  return root?.querySelector<HTMLElement>('[aria-checked="true"]') ?? root?.querySelector<HTMLElement>("button") ?? null;
+}
+
+/**
+ * Focus back from an aside to the menu it sits in: the search field when
+ * there is one, else the list's selected row, else its first.
+ */
+export function focusPillMenuList(from: HTMLElement): void {
+  const menu = from.closest("[data-pill-menu]");
+  const target =
+    menu?.querySelector<HTMLElement>("input[type=search]") ??
+    menu?.querySelector<HTMLElement>("[data-pill-list] [data-selected]") ??
+    menu?.querySelector<HTMLElement>("[data-pill-list] button");
+  target?.focus();
 }

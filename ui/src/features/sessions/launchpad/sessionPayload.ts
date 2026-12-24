@@ -50,6 +50,7 @@ export function buildCreateSessionPayload(
     agent: staged.agent,
     provider: staged.provider,
     model: staged.model,
+    effort: staged.effort,
     trust: extras.fullTrustOnly ? "full" : staged.trust,
     isolation: staged.isolation,
     ...((staged.agent ?? extras.resolvedAgent) === "auto" ? { opening_prompt: trimmed } : {}),

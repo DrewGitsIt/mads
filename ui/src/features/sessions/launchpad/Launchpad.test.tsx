@@ -351,6 +351,55 @@ describe("Launchpad", () => {
     expect(screen.queryByText(/Inherits from/)).toBeNull();
   });
 
+  it("stages an effort level from the model pill's effort pane and sends it", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: URL) => {
+        const url = input.toString();
+        const json = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+        if (url.includes("/sessions/defaults")) {
+          return json({
+            provider: { value: "claude-code", source: "config" },
+            model: { value: "claude-opus-5-5", source: "provider_default" },
+            agent: {},
+            isolation: {},
+            trust: {},
+            dir: {},
+          });
+        }
+        if (url.endsWith("/providers")) return json([{ name: "claude-code", matrix: { effort: "native" }, installed: true }]);
+        if (url.includes("/providers/claude-code/models")) {
+          return json({
+            models: [
+              {
+                id: "claude-opus-5-5",
+                name: "Opus 5.5",
+                efforts: [{ id: "low" }, { id: "medium" }, { id: "high" }],
+                default_effort: "medium",
+              },
+            ],
+            state: "ready",
+          });
+        }
+        return json([]);
+      }),
+    );
+    const createSession = vi.fn().mockResolvedValue({ session: makeSession({ id: "s-1" }), addr: "" });
+    render(<Launchpad createSession={createSession} onSessionCreated={vi.fn()} />);
+
+    const pill = () => screen.getByRole("button", { name: /^model\s/ });
+    // Unstaged: the resolved model with its default level, dimmed.
+    await waitFor(() => expect(pill().textContent).toMatch(/Opus 5\.5 · claude-code \(default\) · medium/));
+    fireEvent.click(pill());
+    fireEvent.click(await screen.findByRole("radio", { name: /^high/ }));
+    await waitFor(() => expect(pill().textContent).toMatch(/· high/));
+    expect(pill().className).toMatch(/modified/);
+
+    fireEvent.change(screen.getByLabelText("Describe your goal"), { target: { value: "Fix the deploy script" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start session" }));
+    await waitFor(() => expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ effort: "high" })));
+  });
+
   describe("file attachments", () => {
     function attachFile(file: File) {
       const input = screen.getByLabelText("Attach files") as HTMLInputElement;

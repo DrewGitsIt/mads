@@ -397,3 +397,50 @@
 .settingsLink:hover {
   text-decoration: underline;
 }
+
+/* PillMenu with an aside: the model list and the model's effort levels side
+   by side under one search field (docs/mockups/launchpad-effort.html, B). */
+.withAside {
+  width: 440px;
+}
+
+.panes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 170px;
+  gap: var(--space-2);
+  min-height: 0;
+}
+
+.aside {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-height: 360px;
+  overflow-y: auto;
+  padding-left: var(--space-2);
+  border-left: 1px solid var(--line-soft);
+}
+
+/* The effort row's check column: ✓ on the current level, blank otherwise. */
+.effortOption {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  column-gap: var(--space-1);
+  align-items: baseline;
+}
+
+.effortCheck {
+  grid-row: 1 / span 2;
+}
+
+/* The trigger's effort when unset: the harness's default, de-emphasized
+   like the dock's Effort segment. */
+.effortUnset {
+  opacity: 0.7;
+  font-style: italic;
+}
+
+/* The radiogroup adds no box: its rows sit in the aside's column. */
+.effortGroup {
+  display: contents;
+}

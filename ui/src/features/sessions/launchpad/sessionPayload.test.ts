@@ -13,3 +13,10 @@ describe("buildCreateSessionPayload trust", () => {
     }
   });
 });
+
+describe("buildCreateSessionPayload effort", () => {
+  it("carries the staged level, and none when unset (the harness default)", () => {
+    expect(buildCreateSessionPayload("go", { provider: "codex", model: "gpt-5.6", effort: "xhigh" }).effort).toBe("xhigh");
+    expect(buildCreateSessionPayload("go", { provider: "codex", model: "gpt-5.6" }).effort).toBeUndefined();
+  });
+});

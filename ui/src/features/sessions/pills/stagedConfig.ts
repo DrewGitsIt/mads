@@ -8,6 +8,8 @@ export interface StagedConfig {
   agent?: string;
   provider?: string;
   model?: string;
+  /** Reasoning-effort level, the model's native name; absent = the harness default (the model's default_effort). */
+  effort?: string;
   trust?: SessionTrust;
   isolation?: string;
   multiRepoPaths?: string[];

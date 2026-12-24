@@ -128,6 +128,67 @@ describe("/new prefill", () => {
   });
 });
 
+describe("/new effort", () => {
+  /** The app router's providers and models (the pills' own fetch): sonnet-5.5 takes low/medium/high. */
+  function stubCatalog() {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: URL) => {
+        const url = input.toString();
+        const json = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+        if (url.endsWith("/providers")) return json([{ name: "claude-code", matrix: { effort: "native" }, installed: true }]);
+        if (/\/providers\/claude-code\/models/.test(url)) {
+          return json({
+            models: [
+              {
+                id: "sonnet-5.5",
+                name: "sonnet-5.5",
+                efforts: [{ id: "low" }, { id: "medium" }, { id: "high" }],
+                default_effort: "medium",
+              },
+            ],
+            state: "ready",
+          });
+        }
+        return json([]);
+      }),
+    );
+  }
+  const modelPill = () => screen.getByRole("button", { name: /^model\s/ });
+
+  it("stagedFromSession copies the session's effort with its model", () => {
+    expect(stagedFromSession({ ...THIS, effort: "high" })).toMatchObject({ model: "sonnet-5.5", effort: "high" });
+    expect(stagedFromSession(THIS).effort).toBeUndefined();
+  });
+
+  it("prefills this session's level, unmodified, and sends it", async () => {
+    stubCatalog();
+    const { open, createSession } = setup({ session: { ...THIS, effort: "high" } });
+    await open(newCommand);
+    await waitFor(() => expect(modelPill().textContent).toMatch(/sonnet-5\.5 · claude-code · high/));
+    expect(modelPill().className).not.toMatch(/modified/);
+    fireEvent.click(startBtn());
+    await waitFor(() => expect(createSession).toHaveBeenCalledTimes(1));
+    expect(payloadOf(createSession).effort).toBe("high");
+  });
+
+  it("a level different from this session's marks the pill modified and is what's sent", async () => {
+    stubCatalog();
+    const { open, createSession } = setup({ session: { ...THIS, effort: "high" } });
+    await open(newCommand);
+    await waitFor(() => expect(modelPill().textContent).toMatch(/· high/));
+    fireEvent.click(modelPill());
+    fireEvent.click(await screen.findByRole("radio", { name: /^low/ }));
+    await waitFor(() => expect(modelPill().className).toMatch(/modified/));
+    fireEvent.click(modelPill());
+    fireEvent.click(await screen.findByRole("radio", { name: /Default \(medium\)/ }));
+    await waitFor(() => expect(modelPill().textContent).toMatch(/· medium$/));
+    fireEvent.click(startBtn());
+    await waitFor(() => expect(createSession).toHaveBeenCalledTimes(1));
+    expect(payloadOf(createSession).effort).toBeUndefined();
+  });
+});
+
 describe("payloads", () => {
   const base = {
     name: "reproduce DNS error",
