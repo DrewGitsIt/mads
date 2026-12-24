@@ -3,8 +3,17 @@ import { confirmation, pickOption } from "./pickOption";
 import { updateOutcome } from "./types";
 import type { CommandContext, CommandDescriptor, CommandOption } from "./types";
 
-/** The "Default" row's id: picking it clears the session's level (POST effort ""). */
-export const DEFAULT_EFFORT_OPTION = "default";
+/**
+ * The "Default" row's id: picking it clears the session's level (POST effort
+ * ""). Not a word a harness could use as a level — claude-agent-acp really
+ * has a level named "default" — so the two never collide; typed
+ * "/effort default" is resolved in execute (the harness's own "default"
+ * level when the model has one, else this row).
+ */
+export const DEFAULT_EFFORT_OPTION = "mads:default";
+
+/** What typing "/effort default" means when no level of that name exists. */
+const DEFAULT_WORD = "default";
 
 /** "Default (medium)" when the harness reports its default, else "Default". */
 export function defaultEffortLabel(defaultEffort: string | undefined): string {
@@ -54,7 +63,15 @@ export const effortCommand: CommandDescriptor = {
   options: async (ctx) => effortOptions(ctx),
   execute: async (invocation, api) => {
     try {
-      const option = await pickOption(effortCommand, invocation, api.ctx);
+      // Typed "default": the harness's own level of that name wins when the
+      // model has one (pickOption would also match the "Default" row's label).
+      const typed = invocation.args.trim().toLowerCase();
+      const options = effortOptions(api.ctx);
+      const option =
+        !invocation.option && typed === DEFAULT_WORD
+          ? (options.find((o) => o.id.toLowerCase() === DEFAULT_WORD) ??
+            options.find((o) => o.id === DEFAULT_EFFORT_OPTION))
+          : await pickOption(effortCommand, invocation, api.ctx);
       if (!option) {
         api.fail(`No effort level named "${invocation.args.trim()}".`);
         return;

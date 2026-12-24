@@ -85,6 +85,14 @@ describe("/effort", () => {
     expect(notify).toHaveBeenCalledWith("Effort reset to default (medium)");
   });
 
+  it("sets a harness level literally named 'default' rather than clearing", async () => {
+    const ctx = ctxOf({ effort: { supported: true, efforts: [{ id: "default" }, { id: "low" }] } }, "low");
+    const { api, updateSession, notify } = apiOf(ctx);
+    await effortCommand.execute({ args: "default" }, api);
+    expect(updateSession).toHaveBeenCalledWith({ effort: "default" });
+    expect(notify).toHaveBeenCalledWith("Effort set to default");
+  });
+
   it("says when the change waits for the current turn", async () => {
     const { api, notify } = apiOf(ctxOf(), true);
     await effortCommand.execute({ args: "xhigh" }, api);
