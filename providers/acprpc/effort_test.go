@@ -29,17 +29,15 @@ func TestStartWithoutEffortLeavesHarnessDefault(t *testing.T) {
 	}
 }
 
-// A level the agent rejects fails Start loudly, like a bad model — never a
-// session silently running at some other level.
-func TestStartRejectedEffortFails(t *testing.T) {
+// A level the agent rejects at Start is a stale one (the Router validates on
+// set): the session still starts, at the agent's default.
+func TestStartRejectedEffortStillStarts(t *testing.T) {
 	e := testEngine(t, gooseConfig(), "effort", t.TempDir())
-	_, err := e.Start(context.Background(), provider.StartOptions{Mode: provider.ModeACP, Effort: "ultra"})
-	if err == nil {
-		t.Fatal("a level the agent rejects must fail Start")
+	sess, err := e.Start(context.Background(), provider.StartOptions{Mode: provider.ModeACP, Effort: "ultra"})
+	if err != nil {
+		t.Fatalf("Start with a rejected effort = %v, want the session to start anyway", err)
 	}
-	if errors.Is(err, provider.ErrUnsupported) {
-		t.Fatalf("err = %v: a rejection is not ErrUnsupported (the agent has the option)", err)
-	}
+	_ = sess.Close()
 }
 
 // An agent with no thought_level option (goose's fake shape here, hermes-acp

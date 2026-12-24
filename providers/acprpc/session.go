@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -194,9 +195,15 @@ func (e *Engine) Start(ctx context.Context, opts provider.StartOptions) (provide
 	// An agent with no thought_level option ignores Effort, per the
 	// StartOptions contract for providers without the behavior; whether a
 	// binding claims BehaviorEffort is that binding's call.
+	//
+	// A level the agent rejects is logged, not fatal: the Router validates a
+	// level when it is set, so a rejection here is a stale one (the model
+	// changed, the agent's levels moved) and must not leave the conversation
+	// unable to start — it runs at the agent's default, as claude does with
+	// an unknown --effort.
 	if opts.Effort != "" {
 		if err := s.applyEffort(ctx, opts.Effort); err != nil && !errors.Is(err, provider.ErrUnsupported) {
-			return fail("effort", err)
+			slog.Warn("acp: effort rejected at start; running at the agent's default", "effort", opts.Effort, "err", err)
 		}
 	}
 
