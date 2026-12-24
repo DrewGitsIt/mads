@@ -695,6 +695,11 @@ export function ConversationTab({
   // clear it (effort_cleared); the note says so in the confirmation.
   const modelsByProvider = useProviderModels();
   const providerModels = modelsByProvider[session?.provider ?? ""];
+  // A model's display name for messages ("Opus 4.6"), its id until the list loads.
+  const modelName = useCallback(
+    (id: string) => providerModels?.find((m) => m.id === id)?.name ?? id,
+    [providerModels],
+  );
   const applyModel = useCallback(
     async (model: string): Promise<SessionUpdateOutcome> => {
       const { session: updated, queued, effort_cleared } = await routerClient.setSessionModel(sessionId, model);
@@ -702,11 +707,11 @@ export function ConversationTab({
       return {
         queued,
         note: effort_cleared
-          ? `Effort reset to default — ${providerModels?.find((m) => m.id === model)?.name ?? model} doesn't take ${effort_cleared}.`
+          ? `Effort reset to default — ${modelName(model)} doesn't take ${effort_cleared}.`
           : undefined,
       };
     },
-    [routerClient, sessionId, providerModels],
+    [routerClient, sessionId, modelName],
   );
 
   // POST /sessions/{id}/effort: the harness's native level, "" back to its
@@ -730,7 +735,7 @@ export function ConversationTab({
       void applyModel(model)
         .then(({ queued, note }) => {
           // The dock's own wording ends unqueued "Model set to x." in a period.
-          const message = confirmation(`Model set to ${model}`, queued, note);
+          const message = confirmation(`Model set to ${modelName(model)}`, queued, note);
           setCommandToast({ tone: "ok", message: queued || note ? message : `${message}.` });
         })
         .catch((err) => {
@@ -740,7 +745,7 @@ export function ConversationTab({
           });
         });
     },
-    [applyModel],
+    [applyModel, modelName],
   );
 
   // The composer's "/model". There is deliberately no persona path: a

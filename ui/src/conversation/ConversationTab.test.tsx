@@ -1630,7 +1630,7 @@ describe("ConversationTab", () => {
       );
       const persisted = await client.getSession("session-active");
       expect(persisted.model).toBe("claude-opus-5");
-      expect(screen.getByText("Model set to claude-opus-5.")).toBeTruthy();
+      expect(screen.getByText("Model set to Claude Opus 5.")).toBeTruthy();
     });
 
     it("says the switch lands at the end of the turn when the agent was mid-turn", async () => {
@@ -1642,7 +1642,7 @@ describe("ConversationTab", () => {
 
       await waitFor(() =>
         expect(
-          screen.getByText("Model set to claude-opus-5 — applies when the current turn finishes."),
+          screen.getByText("Model set to Claude Opus 5 — applies when the current turn finishes."),
         ).toBeTruthy(),
       );
     });
@@ -1655,7 +1655,7 @@ describe("ConversationTab", () => {
 
       await waitFor(() =>
         expect(
-          screen.getByText("Model set to claude-opus-5. Effort reset to default — Claude Opus 5 doesn't take xhigh."),
+          screen.getByText("Model set to Claude Opus 5. Effort reset to default — Claude Opus 5 doesn't take xhigh."),
         ).toBeTruthy(),
       );
       expect((await client.getSession("session-active")).effort).toBeUndefined();
