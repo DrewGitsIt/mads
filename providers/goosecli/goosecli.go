@@ -265,6 +265,7 @@ func (p *Provider) Matrix() provider.Matrix {
 		// goose-acp-compact.jsonl and its README.
 		provider.BehaviorCompaction:      provider.Native,
 		provider.BehaviorCompactionFocus: provider.Unsupported,
+		provider.BehaviorEffort:          provider.Unsupported, // effort increment flips this where the harness takes a level
 		// Delegates (docs/DELEGATES-DESIGN.md): no subagent surface reaches
 		// this adapter's wire.
 		provider.BehaviorDelegateLifecycle:  provider.Unsupported,

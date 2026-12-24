@@ -19,6 +19,8 @@ export interface Session {
   workspace?: string;
   provider?: string;
   model?: string;
+  /** Reasoning-effort level (/effort), the harness's native name; absent = the harness's default. */
+  effort?: string;
   agent?: string;
   isolation?: string;
   /** The level the user asked for. */
@@ -449,6 +451,16 @@ export interface Model {
   id: string;
   name: string;
   default?: boolean;
+  /** Effort levels this model accepts, native names, lowest first; absent when the provider has no effort support. */
+  efforts?: ModelEffort[];
+  /** The level the harness uses with none set, when it reports one. */
+  default_effort?: string;
+}
+
+/** One reasoning-effort level (providers/provider Effort). */
+export interface ModelEffort {
+  id: string;
+  description?: string;
 }
 
 // mirrors contracts.ModelsResponse's state field. An empty model list means

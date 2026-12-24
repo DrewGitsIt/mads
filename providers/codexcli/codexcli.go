@@ -142,6 +142,7 @@ func (p *Provider) Matrix() provider.Matrix {
 		// instructions.
 		provider.BehaviorCompaction:      provider.Native,
 		provider.BehaviorCompactionFocus: provider.Unsupported,
+		provider.BehaviorEffort:          provider.Unsupported, // effort increment flips this where the harness takes a level
 		// codex's TUI could back a terminal transport; not built yet.
 		provider.BehaviorPTY: provider.Unsupported,
 		// turn/start takes a per-turn cwd, but mads has no reroot surface.

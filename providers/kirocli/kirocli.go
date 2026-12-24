@@ -149,6 +149,7 @@ func (p *Provider) Matrix() provider.Matrix {
 		// until a probe says otherwise; never emulated.
 		provider.BehaviorCompaction:      provider.Unsupported,
 		provider.BehaviorCompactionFocus: provider.Unsupported,
+		provider.BehaviorEffort:          provider.Unsupported, // effort increment flips this where the harness takes a level
 		// Delegates (docs/DELEGATES-DESIGN.md): no subagent surface reaches
 		// this adapter's wire.
 		provider.BehaviorDelegateLifecycle:  provider.Unsupported,

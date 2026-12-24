@@ -227,6 +227,10 @@ type Session struct {
 	Workspace string `json:"workspace,omitempty"`
 	Provider  string `json:"provider,omitempty"`
 	Model     string `json:"model,omitempty"`
+	// Effort is the reasoning-effort level the user chose (/effort), in the
+	// harness's native vocabulary; empty = the harness's default. Persisted
+	// like Model: what the next cold start reads.
+	Effort string `json:"effort,omitempty"`
 	// Agent binds this session to a registry Agent (spec §9), the source of
 	// its declared capabilities (spec §12) for capability-runtime wiring.
 	// Empty means no agent binding — no capability wiring occurs.
@@ -569,6 +573,23 @@ type Commit struct {
 // say "applies when this turn finishes" rather than claiming the model
 // already changed.
 type SetSessionModelResponse struct {
+	Session Session `json:"session"`
+	Queued  bool    `json:"queued"`
+	// EffortCleared is set when the new model doesn't accept the session's
+	// effort level: the Router cleared Session.Effort (back to the harness
+	// default) and names the level dropped here so the UI can say so.
+	EffortCleared string `json:"effort_cleared,omitempty"`
+}
+
+// SetSessionEffortRequest is POST /sessions/{id}/effort's body. An empty
+// Effort clears the choice (the harness's own default).
+type SetSessionEffortRequest struct {
+	Effort string `json:"effort"`
+}
+
+// SetSessionEffortResponse is POST /sessions/{id}/effort's wire shape, with
+// Queued meaning exactly what it does on SetSessionModelResponse.
+type SetSessionEffortResponse struct {
 	Session Session `json:"session"`
 	Queued  bool    `json:"queued"`
 }

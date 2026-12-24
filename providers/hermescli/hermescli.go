@@ -254,6 +254,7 @@ func (p *Provider) Matrix() provider.Matrix {
 		// Not driven yet (CompactCommand above).
 		provider.BehaviorCompaction:      provider.Unsupported,
 		provider.BehaviorCompactionFocus: provider.Unsupported,
+		provider.BehaviorEffort:          provider.Unsupported, // effort increment flips this where the harness takes a level
 		// hermes has background delegations, but nothing about them reaches
 		// the ACP wire this adapter reads.
 		provider.BehaviorDelegateLifecycle:  provider.Unsupported,

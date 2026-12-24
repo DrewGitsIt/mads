@@ -250,6 +250,7 @@ func (f *Fake) Matrix() provider.Matrix {
 		// records the instructions it was given.
 		provider.BehaviorCompaction:      provider.Native,
 		provider.BehaviorCompactionFocus: provider.Native,
+		provider.BehaviorEffort:          provider.Unsupported, // effort increment flips this where the harness takes a level
 		// Delegates (docs/DELEGATES-DESIGN.md): no subagent surface reaches
 		// this adapter's wire.
 		provider.BehaviorDelegateLifecycle:  provider.Unsupported,

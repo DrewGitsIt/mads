@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -1002,7 +1003,7 @@ func TestModelsConfigOverrideSkipsProbe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Models: %v", err)
 	}
-	if !slices.Equal(got, pinned) {
+	if !reflect.DeepEqual(got, pinned) {
 		t.Errorf("Models = %v, want the configured pin %v", got, pinned)
 	}
 }

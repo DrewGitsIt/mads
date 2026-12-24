@@ -5,7 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
+	"reflect"
 	"strconv"
 	"strings"
 	"syscall"
@@ -29,7 +29,7 @@ func TestDiscoverModelsListsAndDefault(t *testing.T) {
 		t.Fatalf("models = %+v, want %+v", models, want)
 	}
 	for i := range want {
-		if models[i] != want[i] {
+		if !reflect.DeepEqual(models[i], want[i]) {
 			t.Fatalf("models[%d] = %+v, want %+v", i, models[i], want[i])
 		}
 	}
@@ -99,7 +99,7 @@ func TestDiscoverModelsFromSelectorOnly(t *testing.T) {
 		// No name on the wire: the id is the only label the UI can show.
 		{ID: "sel-c", Name: "sel-c"},
 	}
-	if !slices.Equal(models, want) {
+	if !reflect.DeepEqual(models, want) {
 		t.Fatalf("models = %+v, want %+v", models, want)
 	}
 }

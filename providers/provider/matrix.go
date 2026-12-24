@@ -110,6 +110,15 @@ const (
 	// actually steers its summary by them. Optional; working requires
 	// BehaviorCompaction working.
 	BehaviorCompactionFocus Behavior = "compaction_focus"
+	// BehaviorEffort — the harness takes a reasoning-effort level for the
+	// session (StartOptions.Effort; the `/effort` command and the dock's
+	// effort display). Levels are the harness's own names ("max", "ultra"),
+	// listed per model on Model.Efforts; mads never maps them onto a
+	// shared scale. Optional, and never emulated: a prompt asking the agent
+	// to "think harder" is not the harness's effort setting, so a provider
+	// without one declares Unsupported and /effort shows disabled with a
+	// reason (like /compact).
+	BehaviorEffort Behavior = "effort"
 
 	// Delegates (docs/DELEGATES-DESIGN.md): subagents the harness runs on a
 	// session's behalf. These rows are the per-harness defaults; what is
@@ -223,6 +232,7 @@ var requirements = map[Behavior]Level{
 	BehaviorRefAnnounce:     LevelExpected,
 	BehaviorCompaction:      LevelOptional,
 	BehaviorCompactionFocus: LevelOptional,
+	BehaviorEffort:          LevelOptional,
 
 	BehaviorDelegateLifecycle:  LevelOptional,
 	BehaviorDelegateTranscript: LevelOptional,
@@ -302,7 +312,7 @@ func (m Matrix) Validate() error {
 	}
 	// Never emulated (see BehaviorCompaction): Works() would count Emulated
 	// as working and light up every Compact affordance.
-	for _, b := range []Behavior{BehaviorCompaction, BehaviorCompactionFocus} {
+	for _, b := range []Behavior{BehaviorCompaction, BehaviorCompactionFocus, BehaviorEffort} {
 		if m[b] == Emulated {
 			probs = append(probs, fmt.Sprintf("behavior %q cannot be emulated", b))
 		}

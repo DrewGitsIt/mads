@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -396,7 +397,7 @@ func TestModels(t *testing.T) {
 		t.Fatalf("models = %+v, want %+v", models, want)
 	}
 	for i := range want {
-		if models[i] != want[i] {
+		if !reflect.DeepEqual(models[i], want[i]) {
 			t.Fatalf("models[%d] = %+v, want %+v", i, models[i], want[i])
 		}
 	}

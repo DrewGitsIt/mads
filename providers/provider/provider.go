@@ -111,8 +111,15 @@ func FullTrustOnly(m Matrix) bool {
 // fresh. Resuming is the same spawn path as starting — that is how every
 // real harness works — so it lives here rather than on a separate method.
 type StartOptions struct {
-	Mode         Mode
-	Model        string
+	Mode  Mode
+	Model string
+	// Effort is the reasoning-effort level to run at, in the harness's own
+	// vocabulary (one of the model's Model.Efforts ids). Empty leaves the
+	// harness's own default. Only meaningful where BehaviorEffort works;
+	// other providers ignore it. Like Model, a mid-session change re-invokes
+	// Start (runner.SetEffort) unless the adapter applies it live
+	// (EffortSetter).
+	Effort       string
 	Cwd          string
 	SystemPrompt string   // the agent definition's prompt (registry, spec §9)
 	Resume       string   // provider session ref to reattach to
@@ -275,6 +282,28 @@ type Model struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Default bool   `json:"default,omitempty"`
+	// Efforts lists the reasoning-effort levels this model accepts, in the
+	// harness's own names and order (lowest first). Empty when the provider
+	// doesn't support effort (BehaviorEffort) or this model takes none.
+	Efforts []Effort `json:"efforts,omitempty"`
+	// DefaultEffort is the level the harness uses when none is set, when the
+	// harness reports it (codex model/list default_reasoning_level).
+	DefaultEffort string `json:"default_effort,omitempty"`
+}
+
+// Effort is one reasoning-effort level a model accepts. ID is the harness's
+// native name, which is also what the user sees ("xhigh", "ultra").
+type Effort struct {
+	ID          string `json:"id"`
+	Description string `json:"description,omitempty"`
+}
+
+// EffortSetter is implemented by a live session that can change its
+// reasoning effort without a process restart (codex sends effort per turn).
+// The runner prefers it over cycling the process via Start. A session
+// without it gets the new level on the next Start (resumed by ref).
+type EffortSetter interface {
+	SetEffort(ctx context.Context, effort string) error
 }
 
 // Provider is the core interface every adapter implements. Behaviors that

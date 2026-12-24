@@ -99,6 +99,7 @@ func TestRequirementLevels(t *testing.T) {
 		// Never emulated: a harness without its own pass just hides Compact.
 		BehaviorCompaction:      LevelOptional,
 		BehaviorCompactionFocus: LevelOptional,
+		BehaviorEffort:          LevelOptional,
 		// Conversation plumbing: without it the chat merges by position.
 		BehaviorStableKeys:        LevelOptional,
 		BehaviorStoredThinking:    LevelOptional,
@@ -111,8 +112,8 @@ func TestRequirementLevels(t *testing.T) {
 	if Requirement("telepathy") != "" {
 		t.Error("unknown behavior should have no level")
 	}
-	if n := len(Behaviors()); n != 28 {
-		t.Errorf("Behaviors() = %d entries, want 28", n)
+	if n := len(Behaviors()); n != 29 {
+		t.Errorf("Behaviors() = %d entries, want 29", n)
 	}
 }
 

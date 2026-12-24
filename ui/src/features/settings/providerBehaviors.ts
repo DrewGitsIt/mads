@@ -40,6 +40,7 @@ const BEHAVIOR_LABELS: Record<string, string> = {
   ref_announce: "Early session ref",
   compaction: "Compact",
   compaction_focus: "Compact instructions",
+  effort: "Reasoning effort",
   delegate_lifecycle: "Subagent cards",
   delegate_transcript: "Subagent transcripts",
   delegate_steer: "Subagent messages",
