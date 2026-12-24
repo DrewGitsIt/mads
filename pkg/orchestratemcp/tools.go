@@ -156,3 +156,29 @@ const readOnlyInstructions = "The user has linked you to other MADS sessions so 
 	"list_linked_sessions to see who they are, get_session_summary to read what they said and did, " +
 	"get_session_turns to audit their exact tool calls. " +
 	"Their progress also comes back to you as digests, as each link's cadence sets (see set_attention)."
+
+// footprintReplyTool is the tool a session is given while Footprint's
+// question to it is waiting (docs/FOOTPRINT-DESIGN.md, "Asking the session").
+// It maps onto POST /sessions/{id}/footprint/reply, which accepts it only
+// from the asked session for a pending question.
+var footprintReplyTool = map[string]any{
+	"name": "footprint_reply",
+	"description": "Answer the question mads Footprint asked you about a piece of work: has it shipped, should it be dropped, or kept. " +
+		"Call it once with the work you were asked about, your answer, and a one-line reason. " +
+		"ship = the work already landed in main. drop = it is abandoned or superseded and safe to remove. keep = it is still wanted or in progress.",
+	"inputSchema": map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"work":   map[string]any{"type": "string", "description": "The work the question named (its name or root branch)."},
+			"answer": map[string]any{"type": "string", "enum": []string{"ship", "drop", "keep"}},
+			"reason": map[string]any{"type": "string", "description": "One line saying why, at most 280 characters."},
+		},
+		"required":             []string{"work", "answer", "reason"},
+		"additionalProperties": false,
+	},
+}
+
+// footprintInstructions is the server's instructions when footprint_reply is
+// all it carries (no links held).
+const footprintInstructions = "mads Footprint asked you a question about a piece of work you made. " +
+	"Answer it with footprint_reply: ship, drop or keep, and a one-line reason."

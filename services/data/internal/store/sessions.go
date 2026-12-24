@@ -145,6 +145,16 @@ func (s *Sessions) Update(ctx context.Context, sess *contracts.Session, actor st
 				return err
 			}
 			announced = true
+			// Keep the ledger's retained name current, so a later delete
+			// leaves rows under the name the session last had.
+			if _, err := tx.Exec(`UPDATE file_changes SET session_name = ? WHERE session_id = ?`,
+				sess.Name, sess.ID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE commits SET session_name = ? WHERE session_id = ?`,
+				sess.Name, sess.ID); err != nil {
+				return err
+			}
 		}
 		if old.Activity != sess.Activity {
 			payload, _ := json.Marshal(map[string]string{"from": string(old.Activity), "to": string(sess.Activity)})
@@ -492,9 +502,11 @@ func setIf[T any](dst *T, v *T) {
 
 // Delete hard-deletes a session and all its orchestration artifacts (spec §1):
 // tasks (with their deps/handoffs/notes/leases via cascade), file changes,
-// commits, and — after the transaction lands — its shadow git store
+// and — after the transaction lands — its shadow git store
 // (docs/SHADOW-GIT-DIFFS-ADR.md: shadow dirs die with their session).
-// Provider transcripts live in the provider's storage and survive.
+// Provider transcripts live in the provider's storage and survive, and so do
+// the touch ledger's rows and the commit records (ownerless, under the name
+// the session had): Footprint traces untraced work through them.
 func (s *Sessions) Delete(ctx context.Context, id, actor string) error {
 	var shadowDir string
 	err := s.log.WithTx(ctx, func(tx *Tx) error {
@@ -515,6 +527,11 @@ func (s *Sessions) Delete(ctx context.Context, id, actor string) error {
 			return err
 		}
 		if _, err := tx.Exec("DELETE FROM sessions WHERE id = ?", id); err != nil {
+			return err
+		}
+		// System notes belong to the recipient session, not to a link, so
+		// they go with it (link rows are left, like their links).
+		if _, err := tx.Exec("DELETE FROM link_digests WHERE link_id IS NULL AND recipient_session_id = ?", id); err != nil {
 			return err
 		}
 		if err := deleteCursorsInTx(tx, id, sessionReactors...); err != nil {
@@ -678,9 +695,9 @@ func insertFileChange(tx *Tx, sess *contracts.Session, fc *contracts.FileChange,
 		fc.Timestamp = time.Now().UTC()
 	}
 	res, err := tx.Exec(
-		`INSERT INTO file_changes (session_id, task_id, repo, path, change, origin, attributed, actor, timestamp)
-		 VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?)`,
-		fc.SessionID, fc.TaskID, fc.Repo, fc.Path, fc.Change, string(fc.Origin),
+		`INSERT INTO file_changes (session_id, session_name, task_id, repo, path, change, origin, attributed, actor, timestamp)
+		 VALUES (?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?)`,
+		fc.SessionID, sess.Name, fc.TaskID, fc.Repo, fc.Path, fc.Change, string(fc.Origin),
 		boolToInt(fc.Attributed), fc.Actor, fc.Timestamp.Format(time.RFC3339Nano),
 	)
 	if err != nil {
@@ -805,6 +822,71 @@ func (s *Sessions) FileChanges(ctx context.Context, sessionID string) ([]contrac
 	return out, errors.Join(rows.Err(), rows.Close())
 }
 
+// FolderOwners returns, for each of folders (absolute), the session with the
+// most attributed ledger rows whose path is inside it. A row counts for the
+// deepest requested folder containing it. Rows of a deleted session (NULL
+// session_id) still count, under their retained session_name; a live
+// session's name is its current one. Folders with no rows are absent.
+func (s *Sessions) FolderOwners(ctx context.Context, folders []string) ([]contracts.FolderOwner, error) {
+	clean := make([]string, 0, len(folders))
+	seen := map[string]bool{}
+	for _, f := range folders {
+		if f == "" {
+			continue
+		}
+		f = filepath.Clean(f)
+		if !seen[f] {
+			seen[f] = true
+			clean = append(clean, f)
+		}
+	}
+	var out []contracts.FolderOwner
+	for _, f := range clean {
+		prefix := strings.TrimSuffix(f, string(filepath.Separator)) + string(filepath.Separator)
+		q := `SELECT fc.session_id, COALESCE(json_extract(se.data, '$.name'), fc.session_name),
+		             COUNT(*), MAX(fc.timestamp)
+		      FROM file_changes fc LEFT JOIN sessions se ON se.id = fc.session_id
+		      WHERE fc.attributed = 1
+		        AND (fc.path = ? OR (fc.path >= ? AND fc.path < ?))`
+		args := []any{f, prefix, pathRangeEnd(prefix)}
+		for _, other := range clean {
+			if other != f && strings.HasPrefix(other, prefix) {
+				q += ` AND fc.path != ? AND NOT (fc.path >= ? AND fc.path < ?)`
+				sub := other + string(filepath.Separator)
+				args = append(args, other, sub, pathRangeEnd(sub))
+			}
+		}
+		q += ` GROUP BY fc.session_id, COALESCE(json_extract(se.data, '$.name'), fc.session_name)
+		       ORDER BY COUNT(*) DESC, MAX(fc.timestamp) DESC LIMIT 1`
+		var (
+			id       sql.NullString
+			name, ts string
+			rows     int
+		)
+		err := s.log.db.QueryRowContext(ctx, q, args...).Scan(&id, &name, &rows, &ts)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		o := contracts.FolderOwner{Folder: f, SessionID: id.String, SessionName: name, Rows: rows}
+		if o.LastAt, err = time.Parse(time.RFC3339Nano, ts); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, nil
+}
+
+// pathRangeEnd is the exclusive upper bound of every string starting with
+// prefix (a trailing separator), so `path >= prefix AND path < end` is a
+// range scan on idx_file_changes_path. The separator is '/' or '\\', both
+// of which sort just below their successor byte.
+func pathRangeEnd(prefix string) string {
+	return prefix[:len(prefix)-1] + string(prefix[len(prefix)-1]+1)
+}
+
 // pathTouchersChunk bounds one query's IN list, well under SQLite's
 // variable limit.
 const pathTouchersChunk = 400
@@ -916,9 +998,9 @@ func (s *Sessions) RecordCommit(ctx context.Context, rep *CommitReport, actor st
 		}
 
 		if _, err := tx.Exec(
-			`INSERT INTO commits (hash, session_id, task_id, repo, message, author, linked_via, orphan, timestamp)
-			 VALUES (?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?)`,
-			c.Hash, c.SessionID, c.TaskID, c.Repo, c.Message, c.Author,
+			`INSERT INTO commits (hash, session_id, session_name, task_id, repo, message, author, linked_via, orphan, timestamp)
+			 VALUES (?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?)`,
+			c.Hash, c.SessionID, sess.Name, c.TaskID, c.Repo, c.Message, c.Author,
 			c.LinkedVia, boolToInt(c.Orphan), c.Timestamp.Format(time.RFC3339Nano),
 		); err != nil {
 			return fmt.Errorf("commits: insert %s: %w", c.Hash, err)
@@ -977,10 +1059,48 @@ func (s *Sessions) DeleteCommit(ctx context.Context, sessionID, hash string, act
 	})
 }
 
+// CommitOwners names, for each of hashes, the session that recorded the
+// commit (contracts.CommitOwner). A hash nobody recorded is absent. A record
+// whose session was deleted comes back without SessionID, under the name it
+// kept. The live session's name wins over the retained one.
+func (s *Sessions) CommitOwners(ctx context.Context, hashes []string) ([]contracts.CommitOwner, error) {
+	var out []contracts.CommitOwner
+	const chunk = 400
+	for len(hashes) > 0 {
+		n := min(chunk, len(hashes))
+		part := hashes[:n]
+		hashes = hashes[n:]
+		args := make([]any, len(part))
+		marks := make([]string, len(part))
+		for i, h := range part {
+			args[i], marks[i] = h, "?"
+		}
+		rows, err := s.log.db.QueryContext(ctx,
+			`SELECT c.hash, COALESCE(c.session_id, ''), COALESCE(json_extract(se.data, '$.name'), c.session_name)
+			 FROM commits c LEFT JOIN sessions se ON se.id = c.session_id
+			 WHERE c.hash IN (`+strings.Join(marks, ",")+`) ORDER BY c.hash`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var o contracts.CommitOwner
+			if err := rows.Scan(&o.Hash, &o.SessionID, &o.SessionName); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			out = append(out, o)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // Commits returns a session's commits, oldest first.
 func (s *Sessions) Commits(ctx context.Context, sessionID string) ([]contracts.Commit, error) {
 	rows, err := s.log.db.QueryContext(ctx,
-		`SELECT hash, session_id, COALESCE(task_id, ''), repo, message, author, linked_via, orphan, timestamp
+		`SELECT hash, COALESCE(session_id, ''), COALESCE(task_id, ''), repo, message, author, linked_via, orphan, timestamp
 		 FROM commits WHERE session_id = ? ORDER BY timestamp, hash`, sessionID)
 	if err != nil {
 		return nil, err

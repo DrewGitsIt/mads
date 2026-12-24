@@ -1,0 +1,48 @@
+{
+  "mode": "remove",
+  "actions": [
+    {
+      "id": "/Users/me/repo/mads#mads/session/ses_a1",
+      "repo": "/Users/me/repo/mads",
+      "branch": "mads/session/ses_a1",
+      "folder": "/Users/me/.mads/session-worktrees/ses_a1",
+      "bytes": 412000000,
+      "archive_ref": "refs/mads/archive/2026-11-09/mads/session/ses_a1",
+      "safety": "safe"
+    },
+    {
+      "id": "/Users/me/repo/mads#c1-acp-keys-wip",
+      "repo": "/Users/me/repo/mads",
+      "branch": "c1-acp-keys-wip",
+      "bytes": 0,
+      "archive_ref": "refs/mads/archive/2026-11-09/c1-acp-keys-wip",
+      "safety": "safe"
+    },
+    {
+      "id": "/Users/me/repo/mads#worktree-agent-7f3",
+      "repo": "/Users/me/repo/mads",
+      "branch": "worktree-agent-7f3",
+      "folder": "/Users/me/repo/mads/.claude/worktrees/agent-7f3",
+      "bytes": 96000000,
+      "archive_ref": "refs/mads/archive/2026-11-09/worktree-agent-7f3",
+      "safety": "review"
+    }
+  ],
+  "skipped": [
+    {
+      "id": "/Users/me/repo/mads#ios-port",
+      "reason": "a mads session is working in this folder"
+    }
+  ],
+  "bytes": 508000000,
+  "folders": 2,
+  "branches": 3,
+  "discards": 9,
+  "dependents": [
+    {
+      "keeper": "c1-acp-keys",
+      "count": 1
+    }
+  ],
+  "repos": 1
+}

@@ -28,7 +28,8 @@ type Group = { id: string; name: string; updates: HeldUpdate[] };
 function groupBySource(updates: HeldUpdate[]): Group[] {
   const groups = new Map<string, Group>();
   for (const u of [...updates].reverse()) {
-    const id = u.source_session_id || u.source_name;
+    // A system sender is a source of its own, with no session behind it.
+    const id = u.system ? `system:${u.source_name}` : u.source_session_id || u.source_name;
     const g = groups.get(id) ?? { id, name: u.source_name || "a linked session", updates: [] };
     g.updates.push(u);
     groups.set(id, g);

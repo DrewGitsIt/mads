@@ -531,6 +531,9 @@ type Retention struct {
 	Setting string
 	// DefaultDays is the agent's default when the setting is unset.
 	DefaultDays int
+	// Days is the setting's actual value: what File says when it's
+	// readable and sets it, else DefaultDays. Zero when neither is known.
+	Days int
 }
 
 // TranscriptRetainer is the optional strategy of an adapter whose agent

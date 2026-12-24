@@ -148,3 +148,8 @@ func (c *Client) Summary(ctx context.Context, subjectSessionID string) (int, []b
 func (c *Client) Send(ctx context.Context, linkID, text string, waitMS int64) (int, []byte, error) {
 	return c.c.sendMessage(ctx, linkID, text, waitMS)
 }
+
+func (c *client) footprintReply(ctx context.Context, work, answer, reason string) (int, []byte, error) {
+	body := map[string]any{"work": work, "answer": answer, "reason": reason}
+	return c.do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(c.sessionID)+"/footprint/reply", body)
+}

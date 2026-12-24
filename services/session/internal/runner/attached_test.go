@@ -160,3 +160,22 @@ func TestRerootNoteAheadOfAttached(t *testing.T) {
 		t.Errorf("Parse = %+v", segs)
 	}
 }
+
+// A system note attaches like any held update: wrapped as a notice from its
+// sender (no relation), the digest sees only the user's text.
+func TestSendWithSystemNoteAttached(t *testing.T) {
+	ctx := context.Background()
+	rig := startPeer(t)
+	note := contracts.InjectPart{Text: "folder cleaned", Attribution: contracts.Attribution{SourceName: "mads-system-footprint", Kind: "notice"}}
+	if err := rig.r.Send(ctx, "go on", note); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the send", func() bool { return len(rig.sess.sentTexts()) == 1 })
+	want := "<mads-message kind=\"notice\" from=\"mads-system-footprint\" attached=\"true\">\nfolder cleaned\n</mads-message>\n\ngo on"
+	if got := rig.sess.sentTexts()[0]; got != want {
+		t.Fatalf("wire =\n%s\nwant\n%s", got, want)
+	}
+	if got := userDigestTexts(rig.r); len(got) != 1 || got[0] != "go on" {
+		t.Errorf("digest saw %q, want only the user's text", got)
+	}
+}

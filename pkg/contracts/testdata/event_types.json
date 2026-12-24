@@ -136,5 +136,6 @@
   "stage.capabilities_mounted",
   "synthesis.proposal_created",
   "synthesis.proposal_approved",
-  "synthesis.proposal_dismissed"
+  "synthesis.proposal_dismissed",
+  "footprint.updated"
 ]

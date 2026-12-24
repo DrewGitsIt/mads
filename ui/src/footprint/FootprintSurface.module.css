@@ -1,0 +1,27 @@
+.surface {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 22px 16px;
+  background: var(--bg0);
+  color: var(--text);
+  font-size: var(--fs-ui);
+  position: relative;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.loading {
+  margin: auto;
+  color: var(--text3);
+}

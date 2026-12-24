@@ -1,0 +1,37 @@
+.dots {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  flex: none;
+}
+
+.dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 700 9px/1 var(--sans);
+  font-style: normal;
+  box-sizing: border-box;
+}
+
+/* passed: filled with its safety color (set inline), dark check mark */
+.dot[data-status="pass"] {
+  color: #06210d;
+}
+.dot[data-tone="review"] {
+  color: #2a1d00;
+}
+
+/* failed: an empty ring */
+.dot[data-status="fail"] {
+  background: transparent;
+  border: 1.5px solid var(--text3);
+}
+
+/* didn't apply: dim */
+.dot[data-status="na"] {
+  background: var(--bg4);
+  opacity: 0.55;
+}

@@ -1781,7 +1781,7 @@ func TestTranscriptMissingAndRetention(t *testing.T) {
 		t.Fatalf("KeyedTranscript err = %v, want ErrTranscriptMissing", err)
 	}
 	got := p.TranscriptRetention()
-	want := &provider.Retention{File: filepath.Join(filepath.Dir(root), "settings.json"), Setting: "cleanupPeriodDays", DefaultDays: 30}
+	want := &provider.Retention{File: filepath.Join(filepath.Dir(root), "settings.json"), Setting: "cleanupPeriodDays", DefaultDays: 30, Days: 30}
 	if got == nil || *got != *want {
 		t.Fatalf("TranscriptRetention = %+v, want %+v", got, want)
 	}

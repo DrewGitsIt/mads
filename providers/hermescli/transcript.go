@@ -203,6 +203,7 @@ func (p *Provider) TranscriptRetention() *provider.Retention {
 		File:        filepath.Join(p.home(), "config.yaml"),
 		Setting:     "sessions.retention_days",
 		DefaultDays: hermesRetentionDefaultDays,
+		Days:        p.retentionDays(),
 	}
 }
 

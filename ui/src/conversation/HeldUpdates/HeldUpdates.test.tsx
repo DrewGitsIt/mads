@@ -54,6 +54,26 @@ describe("HeldUpdates", () => {
     expect(screen.getByText("Task synthesis")).toBeTruthy();
   });
 
+  it("shows a system sender's name on its rows, as its own group", () => {
+    renderHeld({
+      held: [
+        heldUpdate(1),
+        heldUpdate(2, {
+          link_id: "",
+          source_session_id: "",
+          source_name: "mads-system-footprint",
+          kind: "notice",
+          system: true,
+          text: "Folder cleaned up",
+        }),
+      ],
+    });
+    expect(screen.getByText("mads-system-footprint")).toBeTruthy();
+    expect(screen.getByText("Pipeline study")).toBeTruthy();
+    expect(screen.getByText("Folder cleaned up")).toBeTruthy();
+    expect(screen.getByLabelText("Discard update from mads-system-footprint")).toBeTruthy();
+  });
+
   it("names no session count for a single source", () => {
     renderHeld({ held: [heldUpdate(1)] });
     expect(screen.getByText("1 update held")).toBeTruthy();

@@ -65,6 +65,7 @@ func (p *Provider) TranscriptRetention() *provider.Retention {
 		File:        filepath.Join(filepath.Dir(p.cfg.TranscriptDir), "settings.json"),
 		Setting:     "cleanupPeriodDays",
 		DefaultDays: claudeCleanupDefaultDays,
+		Days:        p.cleanupDays(),
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -327,15 +328,15 @@ func (s *server) handleLinkInject(w http.ResponseWriter, r *http.Request) {
 	// A sleeping subject is woken, not refused: the message needs its
 	// attention. The wake is ensureSession's, minus the composer's
 	// clear-aside (a link message isn't the user changing their mind).
-	addr, err := s.ensureSession(r.Context(), link.SubjectSessionID)
-	if err != nil {
-		writeWakeError(w, err)
-		return
-	}
-	status, resp, err := job.PostInject(r.Context(), addr, contracts.InjectRequest{
+	status, resp, err := s.injectToSession(r.Context(), link.SubjectSessionID, contracts.InjectRequest{
 		Text:        body.Text,
 		Attribution: s.resolveLinkAttribution(r.Context(), link),
 	})
+	var wf *wakeFailure
+	if errors.As(err, &wf) {
+		writeWakeError(w, wf.err)
+		return
+	}
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return

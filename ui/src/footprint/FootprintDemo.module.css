@@ -1,0 +1,13 @@
+.host {
+  height: 100vh;
+  display: flex;
+  background: var(--bg0);
+  color: var(--text);
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  position: relative;
+}

@@ -25,12 +25,29 @@ describe("ExperimentalSection", () => {
     setFlags({ multiRepo: false, linkedSessions: false, remoteRegistry: false });
   });
 
-  it("renders exactly the four flagged toggles", () => {
+  it("renders exactly the five flagged toggles", () => {
     render(<ExperimentalSection config={makeConfig()} />);
     expect(screen.getByText("Multi-repo workspaces")).toBeTruthy();
     expect(screen.getByText("Linked sessions")).toBeTruthy();
     expect(screen.getByText("Remote registry")).toBeTruthy();
     expect(screen.getByText("Developer options")).toBeTruthy();
+    expect(screen.getByText("Footprint auto-cleanup")).toBeTruthy();
+    expect(screen.getAllByRole("switch")).toHaveLength(5);
+  });
+
+  it("turning Footprint auto-cleanup off saves the flag as false", async () => {
+    const config = makeConfig();
+    render(<ExperimentalSection config={config} />);
+    const sw = screen.getByRole("switch", { name: "Footprint auto-cleanup" });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(sw);
+
+    await waitFor(() =>
+      expect(config.saveFields).toHaveBeenCalledWith({
+        feature_flags: expect.objectContaining({ footprint_auto_cleanup: false }),
+      }),
+    );
   });
 
   it("toggling saves only feature_flags and applies FLAGS live on success", async () => {

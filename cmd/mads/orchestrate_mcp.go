@@ -43,5 +43,13 @@ func cmdOrchestrateMCP(stdin io.Reader, stdout io.Writer) error {
 	token := os.Getenv(localauth.EnvRouterToken)
 	_ = os.Unsetenv(localauth.EnvRouterToken)
 	srv := orchestratemcp.New(routerURL, sessionID, token, readOnly, stdin, stdout)
+	// A pending Footprint question adds footprint_reply (a session may hold
+	// only that, with no links).
+	if os.Getenv("MADS_FOOTPRINT_REPLY") != "" {
+		srv.WithFootprintReply()
+	}
+	if os.Getenv("MADS_ORCHESTRATE_NOLINKS") != "" {
+		srv.WithoutLinkTools()
+	}
 	return srv.Run(context.Background())
 }

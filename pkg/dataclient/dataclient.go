@@ -26,6 +26,10 @@ import (
 // ErrNotFound maps 404s.
 var ErrNotFound = errors.New("not found")
 
+// ErrUnauthorized maps 401s: the service wants the install token and the
+// request carried none, or a wrong one (docs/LOCAL-FRONT-DOOR-DESIGN.md).
+var ErrUnauthorized = errors.New("unauthorized")
+
 // ErrConflict maps 409s — for tasks, that's "live-leased by someone else".
 var ErrConflict = errors.New("conflict")
 
@@ -343,6 +347,8 @@ func (c *Client) doIf(ctx context.Context, method, path, ifMatch string, in, out
 			e.RetryAfter = time.Duration(secs) * time.Second
 		}
 		return e
+	case resp.StatusCode == http.StatusUnauthorized:
+		return fmt.Errorf("%s %s: status 401: %w: %s", method, path, ErrUnauthorized, firstNonEmpty(errorField(raw, "error"), strings.TrimSpace(string(raw))))
 	case resp.StatusCode == http.StatusForbidden:
 		return &ForbiddenError{Method: method, Path: path, Code: errorField(raw, "code"), Msg: firstNonEmpty(errorField(raw, "error"), strings.TrimSpace(string(raw)))}
 	case resp.StatusCode == http.StatusConflict:
@@ -770,6 +776,30 @@ func (c *Client) PathTouchers(ctx context.Context, paths []string, exclude strin
 	err := c.do(ctx, http.MethodPost, "/file-changes/touchers",
 		contracts.PathTouchersRequest{Paths: paths, ExcludeSession: exclude}, &list)
 	return list, err
+}
+
+// FolderOwners names, for each of folders, the session with the most
+// attributed ledger rows inside it (see contracts.FolderOwner).
+func (c *Client) FolderOwners(ctx context.Context, folders []string) ([]contracts.FolderOwner, error) {
+	if len(folders) == 0 {
+		return nil, nil
+	}
+	var resp contracts.FolderOwnersResponse
+	err := c.do(ctx, http.MethodPost, "/file-changes/folder-owners",
+		contracts.FolderOwnersRequest{Folders: folders}, &resp)
+	return resp.Owners, err
+}
+
+// CommitOwners names the session that recorded each of hashes (see
+// contracts.CommitOwner); unrecorded hashes are absent.
+func (c *Client) CommitOwners(ctx context.Context, hashes []string) ([]contracts.CommitOwner, error) {
+	if len(hashes) == 0 {
+		return nil, nil
+	}
+	var resp contracts.CommitOwnersResponse
+	err := c.do(ctx, http.MethodPost, "/commits/owners",
+		contracts.CommitOwnersRequest{Hashes: hashes}, &resp)
+	return resp.Owners, err
 }
 
 // CommitReport is what the post-commit hook (pkg/githook) sends: the raw
@@ -1496,6 +1526,32 @@ func (c *Client) DrainDeferredLinkDigests(ctx context.Context, id string) ([]con
 	return out, err
 }
 
+// QueueSystemNote holds a note from a system sender (source matches
+// mads-system-[a-z0-9-]+, e.g. "mads-system-footprint") for sessionID. It is
+// delivered with the next message anyone sends the session, asleep or awake,
+// and never starts a turn or wakes it. Listed with the session's held
+// updates, where the user can discard it. Returns the stored note.
+func (c *Client) QueueSystemNote(ctx context.Context, sessionID, source, text string) (contracts.SystemNote, error) {
+	return c.PutBackSystemNote(ctx, sessionID, contracts.SystemNote{Source: source, Text: text})
+}
+
+// PutBackSystemNote is QueueSystemNote for a whole note: the Router's
+// re-queue of a drained note keeps its CreatedAt, so it keeps its place.
+func (c *Client) PutBackSystemNote(ctx context.Context, sessionID string, n contracts.SystemNote) (contracts.SystemNote, error) {
+	n.ID = 0
+	var out contracts.SystemNote
+	err := c.do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/system-notes", n, &out)
+	return out, err
+}
+
+// DrainSystemNotes atomically returns and clears sessionID's waiting system
+// notes, oldest first (kind notice, from the sender).
+func (c *Client) DrainSystemNotes(ctx context.Context, sessionID string) ([]contracts.LinkDigest, error) {
+	var out []contracts.LinkDigest
+	err := c.do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/system-notes/drain", nil, &out)
+	return out, err
+}
+
 // HeldUpdates lists the deferred pushes waiting for sessionID (and the ones
 // discarded since its last drain), oldest first.
 func (c *Client) HeldUpdates(ctx context.Context, sessionID string) (contracts.HeldUpdates, error) {
@@ -1727,4 +1783,129 @@ func firstNonEmpty(ss ...string) string {
 		}
 	}
 	return ""
+}
+
+// --- Footprint Keeps (docs/FOOTPRINT-DESIGN.md) ---
+
+// FootprintKeeps lists the Keep decisions for repo, or all when repo is
+// empty.
+func (c *Client) FootprintKeeps(ctx context.Context, repo string) ([]contracts.FootprintKeep, error) {
+	path := "/footprint/keeps"
+	if repo != "" {
+		path += "?repo=" + url.QueryEscape(repo)
+	}
+	var out []contracts.FootprintKeep
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
+// PutFootprintKeep records (or replaces) a Keep and returns it as stored.
+func (c *Client) PutFootprintKeep(ctx context.Context, k contracts.FootprintKeep) (contracts.FootprintKeep, error) {
+	var out contracts.FootprintKeep
+	err := c.do(ctx, http.MethodPut, "/footprint/keeps", k, &out)
+	return out, err
+}
+
+// DeleteFootprintKeep removes a Keep; a 404 error when there is none.
+func (c *Client) DeleteFootprintKeep(ctx context.Context, repo, bagKey string) error {
+	return c.do(ctx, http.MethodDelete, "/footprint/keeps?repo="+url.QueryEscape(repo)+"&bag_key="+url.QueryEscape(bagKey), nil, nil)
+}
+
+// --- Footprint checks (docs/FOOTPRINT-DESIGN.md, P8) ---
+
+// FootprintChecks lists the T3 job's cached checks for repo, or all when repo
+// is empty.
+func (c *Client) FootprintChecks(ctx context.Context, repo string) ([]contracts.FootprintBagCheck, error) {
+	path := "/footprint/checks"
+	if repo != "" {
+		path += "?repo=" + url.QueryEscape(repo)
+	}
+	var out []contracts.FootprintBagCheck
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
+// PutFootprintCheck records (or replaces) a check and returns it as stored.
+func (c *Client) PutFootprintCheck(ctx context.Context, ck contracts.FootprintBagCheck) (contracts.FootprintBagCheck, error) {
+	var out contracts.FootprintBagCheck
+	err := c.do(ctx, http.MethodPut, "/footprint/checks", ck, &out)
+	return out, err
+}
+
+// --- Footprint asks (docs/FOOTPRINT-DESIGN.md, P10) ---
+
+// FootprintAsks lists stored asks. Empty filters match everything.
+func (c *Client) FootprintAsks(ctx context.Context, repo, sessionID, status string) ([]contracts.FootprintAskRecord, error) {
+	q := url.Values{}
+	for k, v := range map[string]string{"repo": repo, "session_id": sessionID, "status": status} {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	path := "/footprint/asks"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out []contracts.FootprintAskRecord
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
+// PutFootprintAsk records an ask, replacing any earlier one for the work.
+func (c *Client) PutFootprintAsk(ctx context.Context, a contracts.FootprintAskRecord) (contracts.FootprintAskRecord, error) {
+	var out contracts.FootprintAskRecord
+	err := c.do(ctx, http.MethodPut, "/footprint/asks", a, &out)
+	return out, err
+}
+
+// ResolveFootprintAsk moves a waiting ask to its outcome. ok is false (and
+// err nil) when the ask is no longer waiting (409): someone else resolved
+// it, a newer ask replaced it, or it was cleared.
+func (c *Client) ResolveFootprintAsk(ctx context.Context, r contracts.FootprintAskResolve) (a contracts.FootprintAskRecord, ok bool, err error) {
+	err = c.do(ctx, http.MethodPost, "/footprint/asks/resolve", r, &a)
+	if errors.Is(err, ErrConflict) {
+		return contracts.FootprintAskRecord{}, false, nil
+	}
+	return a, err == nil, err
+}
+
+// DeleteFootprintAsk clears an ask; a 404 error when there is none.
+func (c *Client) DeleteFootprintAsk(ctx context.Context, repo, bagKey string) error {
+	return c.do(ctx, http.MethodDelete, "/footprint/asks?repo="+url.QueryEscape(repo)+"&bag_key="+url.QueryEscape(bagKey), nil, nil)
+}
+
+// --- Footprint receipts (docs/FOOTPRINT-DESIGN.md) ---
+
+// FootprintReceipts lists the receipts cleaned at or after since (all when
+// since is zero), newest first.
+func (c *Client) FootprintReceipts(ctx context.Context, since time.Time) ([]contracts.FootprintReceipt, error) {
+	path := "/footprint/receipts"
+	if !since.IsZero() {
+		path += "?since=" + url.QueryEscape(since.UTC().Format(time.RFC3339))
+	}
+	var out []contracts.FootprintReceipt
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
+// AddFootprintReceipt records a receipt and returns it with its ID.
+func (c *Client) AddFootprintReceipt(ctx context.Context, r contracts.FootprintReceipt) (contracts.FootprintReceipt, error) {
+	var out contracts.FootprintReceipt
+	err := c.do(ctx, http.MethodPost, "/footprint/receipts", r, &out)
+	return out, err
+}
+
+// FootprintReceipt returns one receipt; a 404 error when there is none.
+func (c *Client) FootprintReceipt(ctx context.Context, id int64) (contracts.FootprintReceipt, error) {
+	var out contracts.FootprintReceipt
+	err := c.do(ctx, http.MethodGet, "/footprint/receipts/"+strconv.FormatInt(id, 10), nil, &out)
+	return out, err
+}
+
+// MarkFootprintReceiptUndone stamps the receipt undone now; a 409 error when
+// it already was, 404 when there is none.
+func (c *Client) MarkFootprintReceiptUndone(ctx context.Context, id int64) (contracts.FootprintReceipt, error) {
+	var out contracts.FootprintReceipt
+	err := c.do(ctx, http.MethodPost, "/footprint/receipts/"+strconv.FormatInt(id, 10)+"/undone", nil, &out)
+	return out, err
 }

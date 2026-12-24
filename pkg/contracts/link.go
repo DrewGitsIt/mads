@@ -256,6 +256,25 @@ type HeldUpdate struct {
 	Text      string    `json:"text"`
 	CreatedAt time.Time `json:"created_at"`
 	Noop      bool      `json:"noop"`
+	// System marks a note from a system sender (mads-system-*, queued with
+	// POST /sessions/{id}/system-notes): it belongs to the session, not a
+	// link, so LinkID and SourceSessionID are empty and SourceName is the
+	// sender's name. Nothing to open.
+	System bool `json:"system,omitempty"`
+}
+
+// SystemNote is the body of POST /sessions/{id}/system-notes
+// (docs/FOOTPRINT-DESIGN.md, "Notes from cleanup"): a held update from a
+// system sender. It waits for the session's next message and never wakes or
+// prompts it. The answer is the stored note, ID set.
+type SystemNote struct {
+	ID int64 `json:"id,omitempty"`
+	// Source is the sender, mads-system-<name>.
+	Source string `json:"source"`
+	Text   string `json:"text"`
+	// CreatedAt is the Router's to set when it puts back a note a failed
+	// delivery drained, keeping its place in the order. Zero = now.
+	CreatedAt time.Time `json:"created_at,omitzero"`
 }
 
 // HeldUpdates is GET /sessions/{id}/held-updates: the deferred entries

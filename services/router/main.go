@@ -217,7 +217,7 @@ func (f frontDoor) door(classify func(r *http.Request) string) *localauth.Door {
 	return api.NewDoor(classify, f.tokens, f.scoped)
 }
 
-func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runner, providers *provider.Registry, creds *credstore.Store, pf preflight.Checker, vaultRefs *vault.RefStore, vaultSources []vault.Source, staticHandler http.Handler, registry *registryclient.Client, runsDir string, attachmentStore *attachments.Store, fastModelFlagBaseURL string, models *modelcatalog.Catalog, routerURL string, ident identity, guard *localguard.Guard, repoState *repostate.Service, gitState *gitstate.Service, auth frontDoor, meshMgr *mesh.Manager, signIns *signin.Runner, remoteUpdates *hostupdate.Runner, harnesses *harnessinv.Service, harnessActions *harnessaction.Actions, notifications http.Handler) http.Handler {
+func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runner, providers *provider.Registry, creds *credstore.Store, pf preflight.Checker, vaultRefs *vault.RefStore, vaultSources []vault.Source, staticHandler http.Handler, registry *registryclient.Client, runsDir string, attachmentStore *attachments.Store, fastModelFlagBaseURL string, models *modelcatalog.Catalog, routerURL string, ident identity, guard *localguard.Guard, repoState *repostate.Service, gitState *gitstate.Service, auth frontDoor, meshMgr *mesh.Manager, signIns *signin.Runner, remoteUpdates *hostupdate.Runner, harnesses *harnessinv.Service, harnessActions *harnessaction.Actions, notifications http.Handler, fp *api.Footprint) http.Handler {
 	var devices http.Handler
 	deviceName := ""
 	if meshMgr != nil {
@@ -259,6 +259,7 @@ func newMux(data *dataclient.Client, sup *supervisor.Supervisor, jobs *job.Runne
 		SignIns:              signIns,
 		RemoteUpdates:        remoteUpdates,
 		UpdateURL:            ident.updateURL,
+		Footprint:            fp,
 	}, auth.door, meshLayer(meshMgr)))
 }
 
@@ -618,7 +619,12 @@ func main() {
 	notifier := notify.New(notify.Options{Data: data, Presence: meshMgr, Hub: notifyHub, StartedAt: routerStart})
 	reqCtx, reqCancel := context.WithCancel(context.Background())
 	defer reqCancel()
-	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return reqCtx }, Handler: newMux(data, sup, jobs, providers, creds, pf, vaultRefs, vaultSources, static.New(*uiDist), reg, filepath.Join(*madsHome, "runs"), attachmentStore, *fastmodelBaseURL, models, "http://"+*addr, ident, guard, repoState, gitState, auth, meshMgr, signIns, remoteUpdates, harnesses, harnessActions, notifyHub)}
+	// The Footprint snapshot (docs/FOOTPRINT-DESIGN.md) loads from
+	// $MADS_HOME/footprint.json here, so GET /footprint answers instantly
+	// after a restart; refreshes start on demand.
+	fp := api.NewFootprint(api.FootprintOptions{Data: data, Sup: sup, MadsHome: *madsHome, Providers: providers, Checker: job.NewFootprintChecker(fm, data), AskClassifier: job.NewFootprintAskClassifier(fm)})
+	defer fp.Close()
+	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return reqCtx }, Handler: newMux(data, sup, jobs, providers, creds, pf, vaultRefs, vaultSources, static.New(*uiDist), reg, filepath.Join(*madsHome, "runs"), attachmentStore, *fastmodelBaseURL, models, "http://"+*addr, ident, guard, repoState, gitState, auth, meshMgr, signIns, remoteUpdates, harnesses, harnessActions, notifyHub, fp)}
 
 	// The first SIGINT/SIGTERM starts shutdown; later ones are logged, never
 	// fatal. Restoring the default action instead (what NotifyContext's stop
@@ -692,6 +698,16 @@ func main() {
 	// Conversations imported before their subagents were recorded at import
 	// get them now; already-recorded ones are skipped.
 	go api.BackfillImportedDelegates(ctx, data, providers)
+
+	// Archived branch tips past retention are swept a little after boot,
+	// then daily; never in the way of boot or shutdown.
+	go fp.RunRetention(ctx)
+
+	// Footprint's automation (docs/FOOTPRINT-DESIGN.md, P11): follows the
+	// events that end work and sweeps every few hours. Behind
+	// feature_flags.footprint_auto_cleanup (on by default): while it is off,
+	// each run only logs what it would clean.
+	go fp.RunAuto(ctx)
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()

@@ -1,0 +1,156 @@
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  flex: none;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.barSpacer {
+  flex: 1;
+}
+
+/* one number, one meter, legend — the mockup's .top grid */
+.top {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 22px;
+  align-items: end;
+}
+
+.hero {
+  grid-row: 1 / span 2;
+  font: 650 34px/1 var(--sans);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.hero small {
+  display: block;
+  font: 500 var(--fs-sm) var(--sans);
+  color: var(--text3);
+  margin-top: 6px;
+}
+
+.meter {
+  display: flex;
+  height: 14px;
+  gap: 2px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--bg2);
+}
+.meter span {
+  height: 100%;
+  flex-basis: 0;
+  transition:
+    flex-grow 0.5s var(--ease-out),
+    opacity var(--dur) var(--ease-out);
+}
+
+.legend {
+  display: flex;
+  gap: var(--space-4);
+  font-size: var(--fs-sm);
+  color: var(--text2);
+  align-items: center;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.legendItem {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  color: inherit;
+  font: inherit;
+}
+.legendItem:hover {
+  background: var(--bg2);
+}
+.legendItem:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.legendItem[aria-pressed="false"] {
+  opacity: 0.4;
+}
+
+.n {
+  color: var(--text3);
+  font-variant-numeric: tabular-nums;
+}
+
+.swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  display: inline-block;
+  flex: none;
+}
+
+.fresh {
+  position: relative;
+  margin-left: auto;
+  color: var(--text3);
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.warn {
+  color: var(--warn-fg, var(--warn));
+}
+
+.problems {
+  display: none;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 260px;
+  max-width: 480px;
+  white-space: normal;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  box-shadow: var(--shadow);
+  padding: var(--space-2) var(--space-3);
+  font: 11px/1.5 var(--mono);
+  color: var(--text2);
+}
+.fresh:hover .problems,
+.fresh:focus-visible .problems {
+  display: flex;
+}
+
+.spin {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--line);
+  border-top-color: var(--text2);
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.notes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: var(--fs-sm);
+  color: var(--text3);
+}

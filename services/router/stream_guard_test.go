@@ -18,13 +18,14 @@ import (
 // recovered). A new subscription must follow from a head or a cursor read
 // from current state, and be added here with that reason.
 var followers = map[string]string{
-	"internal/reaction/reaction.go:Engine.Run":         "EventsHead, then a sweep of every reader's marker",
-	"internal/digestwatch/watcher.go:Watcher.Run":      "consumeForever from EventsHead, then the last seq seen",
-	"internal/notify/notifier.go:Notifier.Run":         "consumeForever from EventsHead, then the last seq seen",
-	"internal/hostaction/follow.go:FollowGrants":       "EventsHead, then the last seq seen",
-	"internal/gitstate/gitstate.go:Service.follow":     "EventsHead, then the last seq seen",
-	"internal/mesh/manager.go:Manager.watchPeers":      "LatestSeq of peer events, read before the peer list",
-	"internal/api/events.go:server.handleStreamEvents": "the UI's own subscription, proxied with the client's since",
+	"internal/reaction/reaction.go:Engine.Run":            "EventsHead, then a sweep of every reader's marker",
+	"internal/digestwatch/watcher.go:Watcher.Run":         "consumeForever from EventsHead, then the last seq seen",
+	"internal/notify/notifier.go:Notifier.Run":            "consumeForever from EventsHead, then the last seq seen",
+	"internal/hostaction/follow.go:FollowGrants":          "EventsHead, then the last seq seen",
+	"internal/gitstate/gitstate.go:Service.follow":        "EventsHead, then the last seq seen",
+	"internal/mesh/manager.go:Manager.watchPeers":         "LatestSeq of peer events, read before the peer list",
+	"internal/api/events.go:server.handleStreamEvents":    "the UI's own subscription, proxied with the client's since",
+	"internal/api/footprint_auto.go:Footprint.followAuto": "EventsHead, then the last seq seen",
 }
 
 // TestNoRouterReaderReplaysTheLog scans the Router's sources for event-log

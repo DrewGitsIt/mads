@@ -1,0 +1,319 @@
+<!doctype html>
+<!--
+  mads — Footprint passive cleanup: overview, asking the session, an opened
+  card (revision 3, after Drew's notes of 2026-12-20)
+  =========================================================================
+  docs/FOOTPRINT-DESIGN.md: "UI (revised after Drew's review)", "Asking the
+  session", "Can the session still resume?".
+
+  Revision 3 (Drew's notes on rev 2):
+  - No checkboxes or batch bar: without "select all" they cost more clicks.
+  - Every card has the same three buttons (Clean up · Keep · Ask the
+    session); the answer only picks the primary. An Ask that can't work is
+    disabled with its reason.
+  - Ask the session: the click sends; a short dialog explains, with
+    [Stay here] [Go to session]; the button becomes "Waiting" + spinner; the
+    reply comes back to the card (tool answer, or FastModel's reading of a
+    plain-text reply, or "unclear"); a failed wake is a card state.
+  - Real liveness now checked: "Remote mads access research" is live, so its
+    work is absent (rev 2 wrongly showed its shell-test card and receipts).
+
+  DATA: branch names, sizes, dates, found-in-main dates, owners, liveness and
+  whether each owner's conversation still exists are real (read-only scan of
+  ~/repo/mads, read-only queries of the mads DB and ~/.claude, 2026-12-20).
+  Work names, answers, evidence and replies are WRITTEN BY HAND (FastModel
+  or the session writes them in the product). "Cleaned up" times and the
+  build-cache row are illustrative: nothing was cleaned up.
+-->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>mads — Footprint, passive cleanup (rev 3)</title>
+<style>
+  :root {
+    --bg0:#120f0a; --bg1:#1c1914; --bg2:#242019; --bg3:#2f2a23; --bg4:#3c352c;
+    --line:#463e30; --line-soft:#322c23;
+    --text:#ede9df; --text2:#b2aa97; --text3:#8e8674;
+    --accent:#c08552; --accent-soft:rgba(192,133,82,.15); --accent-ink:#241305;
+    --done:#3fa35a; --ask:#e8bb4d;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Ubuntu,Roboto,"Helvetica Neue",sans-serif;
+    --mono:ui-monospace,"SF Mono","Cascadia Code","JetBrains Mono",Menlo,Consolas,monospace;
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg0); color:var(--text); font:13px/1.5 var(--sans); }
+  button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+  code { font:12px var(--mono); background:var(--bg2); border-radius:3px; padding:1px 4px; }
+  .page { max-width:1240px; margin:0 auto; padding:28px 24px 120px; display:flex; flex-direction:column; gap:28px; }
+  header.intro h1 { font-size:20px; font-weight:650; }
+  header.intro p { color:var(--text2); max-width:110ch; margin-top:6px; }
+  section.block { border:1px solid var(--line-soft); border-radius:8px; background:var(--bg1); overflow:hidden; }
+  .block > h2 { font-size:14px; font-weight:650; padding:12px 16px; border-bottom:1px solid var(--line-soft); }
+  .block > h2 span { font-weight:500; color:var(--text3); font-size:12px; margin-left:8px; }
+  .note { padding:10px 16px; color:var(--text2); border-top:1px solid var(--line-soft); font-size:12px; }
+  .note li { margin-left:18px; margin-top:3px; } .note b { color:var(--text); }
+  .illus { font-size:10.5px; color:var(--text3); border:1px dashed var(--line); border-radius:4px; padding:0 5px; margin-left:6px; font-weight:400; }
+
+  .app { display:flex; background:var(--bg0); }
+  .iconrail { width:52px; border-right:1px solid var(--line-soft); background:var(--bg1); display:flex; flex-direction:column; align-items:center; padding:10px 0; gap:6px; flex-shrink:0; }
+  .iconrail i { width:36px; height:36px; border-radius:8px; display:grid; place-items:center; color:var(--text3); font-style:normal; font-size:14px; font-weight:600; position:relative; }
+  .iconrail i.on { background:var(--accent-soft); color:var(--accent); }
+  .iconrail i.on::after { content:""; position:absolute; right:3px; top:3px; width:7px; height:7px; border-radius:50%; background:var(--ask); box-shadow:0 0 0 2px var(--bg1); }
+  .surface { flex:1; min-width:0; padding:20px 26px 28px; display:flex; flex-direction:column; gap:22px; }
+  .top { display:flex; align-items:center; gap:14px; }
+  .top h3 { font-size:16px; font-weight:650; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; margin-left:auto; }
+  .seg button { padding:3px 12px; font-size:12px; color:var(--text2); border-right:1px solid var(--line); }
+  .seg button:last-child { border-right:0; }
+  .seg button[aria-pressed=true] { background:var(--bg3); color:var(--text); }
+  .fresh { color:var(--text3); font-size:12px; }
+  .hero { font-size:30px; font-weight:650; line-height:1.05; font-variant-numeric:tabular-nums; }
+  .hero small { display:block; font-size:12.5px; font-weight:500; color:var(--text2); margin-top:6px; }
+  .hero small b { color:var(--text); font-weight:600; }
+
+  .sec { display:flex; flex-direction:column; gap:8px; }
+  .sh { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
+  .sh h4 { font-size:13.5px; font-weight:650; display:flex; align-items:center; gap:8px; }
+  .sh h4 .dot { width:9px; height:9px; border-radius:50%; }
+  .sh .n { color:var(--text3); font-size:12px; }
+
+  .btn { border:1px solid var(--line); border-radius:6px; padding:4px 12px; font-size:12.5px; background:var(--bg2); white-space:nowrap; display:inline-flex; align-items:center; justify-content:center; gap:7px; }
+  .btn:hover { background:var(--bg3); }
+  .btn.primary { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); font-weight:650; }
+  .btn:disabled { opacity:.45; cursor:default; background:var(--bg2); }
+  .spin { width:11px; height:11px; border:2px solid var(--line); border-top-color:var(--text2); border-radius:50%; animation:sp 1s linear infinite; }
+  @keyframes sp { to { transform:rotate(360deg); } }
+
+  /* a card: question / answer / meta on the left; three fixed buttons on the right */
+  .card { border:1px solid var(--line); background:var(--bg1); border-radius:9px; padding:13px 15px; display:grid; grid-template-columns:1fr 172px; column-gap:16px; row-gap:5px; align-items:start; }
+  .card .q { grid-column:1; grid-row:1; font-size:14.5px; font-weight:650; line-height:1.35; }
+  .card .a { grid-column:1; grid-row:2; font-size:13.5px; line-height:1.45; }
+  .card .a b { font-weight:700; }
+  .card .meta { grid-column:1; grid-row:3; color:var(--text3); font-size:12px; }
+  .warn { color:var(--ask); }
+  .card .acts { grid-column:2; grid-row:1 / span 4; display:flex; flex-direction:column; gap:6px; }
+  .card .why { font-size:11px; color:var(--text3); text-align:center; margin-top:-3px; }
+  .card .open { color:var(--text3); font-size:12px; text-align:right; }
+  .card .reply { grid-column:1; grid-row:4; margin-top:4px; padding:7px 10px; border-left:2px solid var(--accent); background:var(--bg2); border-radius:0 6px 6px 0; font-size:13px; }
+  .card .reply .who { color:var(--text3); font-size:11.5px; }
+  .card .reply a { color:var(--accent); text-decoration:none; }
+
+  .group { display:flex; flex-direction:column; gap:4px; }
+  .group .gh { font-size:12px; color:var(--text3); margin:6px 0 2px; }
+  .group .gh i { color:var(--text2); }
+  .rc { display:grid; grid-template-columns:4px 1fr auto 64px; gap:12px; align-items:center; padding:7px 12px 7px 0; border-radius:7px; background:var(--bg1); border:1px solid var(--line-soft); }
+  .rc .edge { align-self:stretch; border-radius:7px 0 0 7px; background:var(--done); }
+  .rc .t { font-weight:600; font-size:13px; }
+  .rc .f { color:var(--text3); font-size:12px; }
+  .rc .sz { font:600 12px var(--mono); color:var(--text2); text-align:right; }
+  .more { color:var(--text3); font-size:12px; } .more span { color:var(--accent); }
+
+  /* ask flow frames */
+  .frames { display:grid; grid-template-columns:1fr 1fr; gap:16px; padding:16px; }
+  .frame { display:flex; flex-direction:column; gap:8px; }
+  .frame h3 { font-size:12px; color:var(--text3); text-transform:uppercase; letter-spacing:.04em; }
+  .dialog { background:var(--bg1); border:1px solid var(--line); border-radius:10px; box-shadow:0 16px 40px rgba(0,0,0,.5); overflow:hidden; }
+  .dialog .db { padding:16px 18px 12px; font-size:13.5px; line-height:1.5; }
+  .dialog .df { display:flex; gap:8px; justify-content:flex-end; padding:10px 16px; border-top:1px solid var(--line-soft); background:var(--bg2); }
+
+  .two { display:grid; grid-template-columns:1.25fr 1fr; gap:0; }
+  .two > div { padding:18px; border-right:1px solid var(--line-soft); }
+  .two > div:last-child { border-right:0; }
+  .two h3 { font-size:12px; color:var(--text3); text-transform:uppercase; letter-spacing:.04em; margin-bottom:12px; }
+  .xcard { border:1px solid var(--line); border-radius:10px; background:var(--bg1); overflow:hidden; }
+  .xcard .body { padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .xcard .q { font-size:16px; font-weight:650; line-height:1.35; }
+  .xcard .a { font-size:14px; } .xcard .a b { font-weight:700; }
+  .ev { display:flex; flex-direction:column; gap:4px; padding-left:12px; border-left:2px solid var(--line); }
+  .ev div { font-size:13px; }
+  .xcard .meta { color:var(--text3); font-size:12px; }
+  .members { font:11.5px var(--mono); color:var(--text3); line-height:1.7; }
+  .xcard .foot { display:flex; gap:8px; padding:10px 16px; border-top:1px solid var(--line-soft); background:var(--bg2); align-items:center; flex-wrap:wrap; }
+  .xcard .foot .spacer { flex:1; }
+  .answers { display:flex; flex-direction:column; gap:10px; }
+  .mini { border:1px solid var(--line-soft); border-radius:8px; padding:10px 12px; background:var(--bg1); display:flex; flex-direction:column; gap:7px; }
+  .mini .a { font-size:13px; } .mini .a b { font-weight:700; }
+  .mini .row { display:flex; gap:6px; flex-wrap:wrap; }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header class="intro">
+  <h1>Footprint: what mads cleaned up, and the questions it has for you (rev 3)</h1>
+  <p>After Drew's notes (2026-12-20): no checkboxes or batches; the same three buttons on every card; and asking the session now has a full flow: it sends on click, waits, and brings the reply back to the card.
+    <span class="illus">work names, answers, evidence and replies written by hand</span></p>
+</header>
+
+<!-- ============================================================ 1. overview -->
+<section class="block">
+  <h2>1 · The overview <span>mads repo, 2026-12-20 · real branches, dates, sizes, owners and liveness</span></h2>
+  <div class="app">
+    <nav class="iconrail"><i>S</i><i>R</i><i>L</i><i>D</i><i class="on">F</i><i style="margin-top:auto">⚙</i></nav>
+    <div class="surface">
+      <div class="top"><h3>Footprint</h3><span class="fresh">checked 12 min ago</span>
+        <div class="seg"><button aria-pressed="true">Overview</button><button aria-pressed="false">Storage</button><button aria-pressed="false">History</button></div></div>
+
+      <div class="hero">6.5 GB<small>cleaned up this week · <b>3</b> questions for you</small></div>
+
+      <div class="sec">
+        <div class="sh"><h4><span class="dot" style="background:var(--ask)"></span>Needs you</h4><span class="n">3 questions</span></div>
+
+        <div class="card">
+          <div class="q">Is task synthesis, one question per card, already in main?</div>
+          <div class="a"><b>Mostly.</b> Main's synthesis view asks one question per card; this stack is an earlier draft of it.</div>
+          <div class="meta">16 branches · <i>Rearchitecting MADS task synthesis</i> · untouched 62 days · 1.2 GB · <span class="warn">1 uncommitted change: Clean up discards it</span></div>
+          <div class="acts"><button class="btn primary">Clean up</button><button class="btn">Keep</button><button class="btn">Ask the session</button><span class="open">Open ›</span></div>
+        </div>
+
+        <div class="card">
+          <div class="q">Is viewing the output of long-running background processes still going?</div>
+          <div class="a">Not in main, untouched 24 days. <i>background process reveal</i> is asleep.</div>
+          <div class="meta">1 branch · <i>background process reveal</i> · 677 MB · <span class="warn">1 uncommitted change: Clean up discards it</span></div>
+          <div class="acts"><button class="btn">Clean up</button><button class="btn primary">Keep</button><button class="btn">Ask the session</button></div>
+        </div>
+
+        <div class="card">
+          <div class="q">Nobody claims "UX polish, part 2". Is it still needed?</div>
+          <div class="a">Not in main, untouched 25 days. No session made it.</div>
+          <div class="meta">1 branch, no folder · a write-up of part 2 as built</div>
+          <div class="acts"><button class="btn">Clean up</button><button class="btn primary">Keep</button><button class="btn" disabled>Ask the session</button><span class="why">No session made this</span></div>
+        </div>
+      </div>
+
+      <div class="sec">
+        <div class="sh"><h4><span class="dot" style="background:var(--done)"></span>Cleaned up</h4><span class="n">this week · undoable for 30 days</span>
+          <span class="illus">times illustrative: nothing was cleaned up</span></div>
+        <div class="group">
+          <div class="gh">From <i>Remote mads access research</i> · still running; a note is queued for it</div>
+          <div class="rc"><div class="edge"></div><div><div class="t">Sign in from any device</div><div class="f">Found in main Dec 1 · folder untouched 19 days · cleaned up today 10:12</div></div><span class="sz">788 MB</span><button class="btn" style="border-color:transparent;background:none">Undo</button></div>
+          <div class="rc"><div class="edge"></div><div><div class="t">Peer lanes for remote sessions in the rail</div><div class="f">Found in main Nov 26 · folder untouched 24 days · cleaned up today 10:12</div></div><span class="sz">772 MB</span><button class="btn" style="border-color:transparent;background:none">Undo</button></div>
+          <div class="rc"><div class="edge"></div><div><div class="t">How remote devices reach each other (design notes)</div><div class="f">Found in main Dec 4 · folder untouched 16 days · cleaned up today 10:12</div></div><span class="sz">446 MB</span><button class="btn" style="border-color:transparent;background:none">Undo</button></div>
+          <div class="rc"><div class="edge"></div><div><div class="t">"Sign in on its host" notice for remote sessions</div><div class="f">Found in main Dec 1 · folder untouched 19 days · cleaned up today 10:12</div></div><span class="sz">362 MB</span><button class="btn" style="border-color:transparent;background:none">Undo</button></div>
+        </div>
+        <div class="group">
+          <div class="gh">From <i>Launchpad Pills UX Polish</i></div>
+          <div class="rc"><div class="edge"></div><div><div class="t">Folder autocomplete in the Launchpad</div><div class="f">Found in main Nov 26 · cleaned up today 10:12</div></div><span class="sz">676 MB</span><button class="btn" style="border-color:transparent;background:none">Undo</button></div>
+          <div class="rc"><div class="edge"></div><div><div class="t">Launchpad pills</div><div class="f">Found in main Nov 30 · cleaned up today 10:12</div></div><span class="sz">669 MB</span><button class="btn" style="border-color:transparent;background:none">Undo</button></div>
+        </div>
+        <div class="group">
+          <div class="gh">From <i>Debug subagent message spam</i></div>
+          <div class="rc"><div class="edge"></div><div><div class="t">Messages between subagents on the subagent page</div><div class="f">Found in main Dec 1 · cleaned up Thu</div></div><span class="sz">676 MB</span><button class="btn" style="border-color:transparent;background:none">Undo</button></div>
+        </div>
+        <div class="group">
+          <div class="gh">Build caches</div>
+          <div class="rc"><div class="edge"></div><div><div class="t">Build caches in 6 folders <span class="illus">illustrative</span></div><div class="f">Folders unused 9+ days · cleared Thu · rebuilt on the next install</div></div><span class="sz">2.1 GB</span><span></span></div>
+        </div>
+        <div class="more">+ 2 branches with no folder: device identity fixes (found in main Dec 2), digest reactions design (Dec 4) · <span>show</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="note"><ul>
+    <li><b>Same three buttons on every card</b>, in the same slots. The answer only picks the primary: Yes or Mostly → Clean up; Partly, No, "still going?" and "nobody claims" → Keep.</li>
+    <li><b>An Ask that can't work is disabled</b> with the reason under it: "No session made this", "Session was deleted", "Its conversation expired Nov 17".</li>
+    <li><b>No checkboxes or batches.</b> The sweep adds at most 10 cards, and each card's own button is the fewest clicks.</li>
+    <li><b>Liveness per folder:</b> <i>Remote mads access research</i> is still running, but 4 of its folders hold finished work and were untouched 16–24 days, so they were cleaned up (archived, with Undo). A note from <code>mads-system-footprint</code> is queued for the session and arrives with the next message anyone sends it; it never wakes it. Its recently touched folders, and this Footprint session's own work, stay out.</li>
+  </ul></div>
+</section>
+
+<!-- ============================================================ 2. ask flow -->
+<section class="block">
+  <h2>2 · Asking the session <span>the click sends; the reply comes back to the card</span></h2>
+  <div class="frames">
+    <div class="frame">
+      <h3>a · Right after the click</h3>
+      <div class="dialog">
+        <div class="db">I bumped the agent to check if this work has shipped. The reply will show up here, and you can jump to the agent's session if you want to see it work.</div>
+        <div class="df"><button class="btn primary">Stay here</button><button class="btn">Go to session</button></div>
+      </div>
+    </div>
+    <div class="frame">
+      <h3>b · Waiting</h3>
+      <div class="card">
+        <div class="q">Is viewing the output of long-running background processes still going?</div>
+        <div class="a">Not in main, untouched 24 days. <i>background process reveal</i> is asleep.</div>
+        <div class="meta">1 branch · <i>background process reveal</i> · 677 MB</div>
+        <div class="acts"><button class="btn">Clean up</button><button class="btn primary">Keep</button><button class="btn" disabled><span class="spin"></span>Waiting</button></div>
+      </div>
+    </div>
+    <div class="frame">
+      <h3>c · Replied (tool, or its plain text read by FastModel)</h3>
+      <div class="card">
+        <div class="q">Is viewing the output of long-running background processes still going?</div>
+        <div class="a">Not in main, untouched 24 days. <i>background process reveal</i> is asleep.</div>
+        <div class="meta">1 branch · <i>background process reveal</i> · 677 MB</div>
+        <div class="reply"><div class="who"><i>background process reveal</i> replied</div><b>Drop it.</b> The reveal was rebuilt on the keyed stream; this branch is the old spec. <a href="#">Go to session ›</a> <span class="illus">illustrative</span></div>
+        <div class="acts"><button class="btn primary">Clean up</button><button class="btn">Keep</button><button class="btn">Ask again</button></div>
+      </div>
+    </div>
+    <div class="frame">
+      <h3>d · Reply unclear, or the wake failed</h3>
+      <div class="card">
+        <div class="q">Is viewing the output of long-running background processes still going?</div>
+        <div class="a">Not in main, untouched 24 days. <i>background process reveal</i> is asleep.</div>
+        <div class="meta">1 branch · <i>background process reveal</i> · 677 MB</div>
+        <div class="reply"><div class="who"><i>background process reveal</i> replied, but not with a clear answer</div><a href="#">Read it in the session ›</a></div>
+        <div class="acts"><button class="btn">Clean up</button><button class="btn primary">Keep</button><button class="btn">Ask again</button></div>
+      </div>
+      <div class="card">
+        <div class="q">Is task synthesis, one question per card, already in main?</div>
+        <div class="a"><b>Mostly.</b> Main's synthesis view asks one question per card; this stack is an earlier draft of it.</div>
+        <div class="meta">16 branches · <i>Rearchitecting MADS task synthesis</i> · 1.2 GB</div>
+        <div class="acts"><button class="btn primary">Clean up</button><button class="btn">Keep</button><button class="btn" disabled>Ask the session</button><span class="why">Couldn't reach it: its conversation expired</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="note"><ul>
+    <li><b>a</b>: the click is the approval, so there's no confirmation. The dialog only explains what's happening, and <b>Go to session</b> opens the woken session's conversation.</li>
+    <li><b>b</b>: the button becomes <b>Waiting</b> with a spinner until the woken session's turn ends, at most 30 minutes. Then the card says "No reply yet" and Ask comes back. Keep and Clean up still work while it waits.</li>
+    <li><b>c</b>: the session answers with its tool (ship / drop / keep + a reason). If it writes plain text instead, FastModel reads that turn and files it the same way. The reply's answer picks the primary button, and <b>Go to session ›</b> is right there.</li>
+    <li><b>d</b>: no usable answer (no tool and no clear text) gives "read it in the session". A wake that fails is a card state, never a crash. (The synth conversation actually still exists; this frame shows the failure state on it.)</li>
+  </ul></div>
+</section>
+
+<!-- ============================================================ 3. opened card -->
+<section class="block">
+  <h2>3 · A card, opened <span>and the four answers</span></h2>
+  <div class="two">
+    <div>
+      <h3>Opened (drill-down)</h3>
+      <div class="xcard">
+        <div class="body">
+          <div class="q">Is task synthesis, one question per card, already in main?</div>
+          <div class="a"><b>Mostly.</b> Main's synthesis view asks one question per card; this stack is an earlier draft of it.</div>
+          <div class="ev">
+            <div>In main: one question per card, scored per question, with its prompts.</div>
+            <div>Only here: the replay viewer. Main replaced it with the keyed stream on Nov 24.</div>
+          </div>
+          <div class="meta">16 branches · <i>Rearchitecting MADS task synthesis</i> · untouched 62 days · 1.2 GB · <span class="warn">1 uncommitted change: Clean up discards it</span></div>
+          <div class="members">synth-stream · synth-q · synth-label · synth-label2 · synth-threads · synth-stream-view · synth-stream-view2 · synth-stream-replay · synth-stream-gold · synth-stream-score · + 6 more</div>
+        </div>
+        <div class="foot"><button class="btn primary">Clean up</button><button class="btn">Keep</button><button class="btn">Ask the session</button><span class="spacer"></span><button class="btn" style="border-color:transparent;background:none">Storage ›</button><button class="btn" style="border-color:transparent;background:none">History ›</button></div>
+      </div>
+    </div>
+    <div>
+      <h3>The four answers <span class="illus">illustrative</span></h3>
+      <div class="answers">
+        <div class="mini"><div class="a"><b>Yes.</b> Main has the find bar and its shortcut; this branch's copy does the same.</div>
+          <div class="row"><button class="btn primary">Clean up</button><button class="btn">Keep</button><button class="btn">Ask the session</button></div></div>
+        <div class="mini"><div class="a"><b>Mostly.</b> Main asks one question per card; this stack is an earlier draft of it.</div>
+          <div class="row"><button class="btn primary">Clean up</button><button class="btn">Keep</button><button class="btn">Ask the session</button></div></div>
+        <div class="mini"><div class="a"><b>Partly.</b> Main has round-1 shell tests; the round-2 escape cases are only here.</div>
+          <div class="row"><button class="btn">Clean up</button><button class="btn primary">Keep</button><button class="btn">Ask the session</button></div></div>
+        <div class="mini"><div class="a"><b>No.</b> Main has nothing like the background-process reveal.</div>
+          <div class="row"><button class="btn">Clean up</button><button class="btn primary">Keep</button><button class="btn">Ask the session</button></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block">
+  <h2>4 · Review status</h2>
+  <div class="note"><ul>
+    <li><b>Decided</b> (Drew, 2026-12-20): Partly stays Keep-primary; the uncommitted-change warning is enough; Keep is stored in a Data Service table keyed by branch tips; no batches; three buttons everywhere; the Ask flow above; a per-provider resume check first.</li>
+    <li><b>Also decided:</b> liveness is judged per folder (written in the last 7 days, a process inside, or the session's own folder), so a live session's finished, untouched folders are cleaned up with a note to it; Waiting lasts until the woken turn ends, at most 30 minutes.</li>
+  </ul></div>
+</section>
+</div>
+</body>
+</html>

@@ -1,0 +1,386 @@
+/* History view (docs/mockups/footprint-ancestry.html). Theme tokens only;
+   safety colors come from shared/safety.ts. */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  color: var(--text);
+  font: 13px/1.5 var(--sans);
+}
+
+.lanes {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.lane {
+  border-top: 1px solid var(--line-soft);
+  flex-shrink: 0;
+}
+
+.laneHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+}
+
+.laneOpen .laneHead {
+  padding-bottom: 2px;
+}
+
+.laneName {
+  font: inherit;
+  font-weight: 650;
+  color: var(--text);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  width: 150px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-radius: var(--r-sm);
+}
+
+.laneName:hover {
+  color: var(--accent);
+}
+
+.laneName:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.caret {
+  color: var(--text3);
+  font-size: 10px;
+  width: 10px;
+  flex-shrink: 0;
+}
+
+.laneSub {
+  color: var(--text3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.laneError {
+  color: var(--bad-fg);
+}
+
+.tools {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-left: auto;
+  padding-right: 24px;
+}
+
+.hint {
+  font-size: 12px;
+  color: var(--text3);
+}
+
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+}
+
+.seg button {
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 10px;
+  color: var(--text2);
+  background: none;
+  border: 0;
+  border-right: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.seg button:last-child {
+  border-right: 0;
+}
+
+.seg button[aria-pressed="true"] {
+  background: var(--bg3);
+  color: var(--text);
+}
+
+.seg button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* --- SVG ------------------------------------------------------------- */
+
+.tree,
+.mini {
+  display: block;
+}
+
+.tree text,
+.mini text {
+  font: 11px var(--sans);
+  fill: var(--text3);
+}
+
+.grid {
+  stroke: var(--line-soft);
+}
+
+.tree .tick {
+  fill: var(--text3);
+}
+
+.tree .trunkLabel {
+  fill: var(--text);
+  font-weight: 650;
+  font-size: 12px;
+}
+
+.tree .trunkSub {
+  fill: var(--text3);
+}
+
+.tree .cut {
+  fill: var(--accent);
+  font-size: 13px;
+}
+
+.tree .cutLabel {
+  fill: var(--accent);
+}
+
+.branch {
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.tree .label {
+  fill: var(--text2);
+  paint-order: stroke;
+  stroke: var(--bg0);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.tree .labelHost {
+  fill: var(--text);
+  font-weight: 600;
+}
+
+.tree .home {
+  fill: var(--text2);
+  font-size: 10px;
+  pointer-events: none;
+}
+
+.tree .pickTag {
+  font: 700 11px var(--mono);
+  pointer-events: none;
+}
+
+.tip {
+  cursor: pointer;
+  outline: none;
+}
+
+.tip:hover .tipMark,
+.tip:focus-visible .tipMark {
+  stroke: var(--text);
+  stroke-width: 2;
+}
+
+.tip:focus-visible .hit {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 2;
+}
+
+.hit {
+  fill: transparent;
+}
+
+.dim {
+  opacity: 0.3;
+}
+
+.toggle {
+  cursor: pointer;
+  outline: none;
+}
+
+.tree .toggle text {
+  fill: var(--accent);
+  font-weight: 600;
+}
+
+.toggle:hover text,
+.toggle:focus-visible text {
+  text-decoration: underline;
+}
+
+.part line {
+  stroke: var(--text);
+  stroke-dasharray: 2 3;
+  opacity: 0.6;
+}
+
+.tree .part text {
+  fill: var(--text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .branch,
+  .tip,
+  .label {
+    transition: opacity 0.15s;
+  }
+}
+
+/* --- Keys ------------------------------------------------------------ */
+
+.keys {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text3);
+  align-items: center;
+  padding: 2px 24px 8px 160px;
+}
+
+.key {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* --- Compare strip ---------------------------------------------------- */
+
+.compare {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 420px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  padding: 16px 24px 12px 0;
+  background: linear-gradient(transparent, var(--bg0) 14px);
+}
+
+.compareEmpty {
+  grid-column: 1 / -1;
+  color: var(--text3);
+  font-size: 12px;
+  text-align: center;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sideB {
+  text-align: right;
+  align-items: flex-end;
+}
+
+.tag {
+  font: 700 10px var(--mono);
+  border-radius: 4px;
+  padding: 0 5px;
+  color: var(--bg0);
+}
+
+.tagA {
+  background: var(--accent);
+}
+
+.tagB {
+  background: var(--info);
+}
+
+.sideName {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.sideMeta {
+  font-size: 11.5px;
+  color: var(--text3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.mid {
+  text-align: center;
+  min-width: 0;
+}
+
+.bar {
+  display: flex;
+  height: 16px;
+  gap: 2px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.bar span {
+  display: block;
+  height: 100%;
+  min-width: 3px;
+}
+
+.nums {
+  display: flex;
+  justify-content: space-between;
+  font: 11.5px var(--mono);
+  color: var(--text2);
+  margin-top: 3px;
+}
+
+.partNote {
+  font-size: 11.5px;
+  color: var(--text3);
+  margin-top: 2px;
+}
+
+.compareError {
+  font-size: 12px;
+  color: var(--bad-fg);
+}
+
+.linkButton {
+  font: inherit;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}

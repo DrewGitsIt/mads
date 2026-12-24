@@ -816,6 +816,8 @@ export interface TranscriptRetention {
   setting: string;
   /** Absent when the agent's default isn't known. */
   default_days?: number;
+  /** The setting's actual value (the default when unset); absent when unknown. */
+  days?: number;
 }
 
 // mirrors pkg/contracts/transcript.go CompactMarker. Zero/absent fields mean
@@ -863,6 +865,12 @@ export interface HeldUpdate {
   text: string;
   created_at: string; // RFC3339
   noop: boolean;
+  /**
+   * A note from a system sender (mads-system-*, docs/FOOTPRINT-DESIGN.md):
+   * it belongs to the session, not a link, so link_id and source_session_id
+   * are "" and source_name is the sender. Nothing to open.
+   */
+  system?: boolean;
 }
 
 // mirrors pkg/contracts/link.go HeldUpdates: GET /sessions/{id}/held-updates.
@@ -2126,6 +2134,8 @@ export interface FeatureFlags {
   linked_sessions: boolean;
   remote_registry: boolean;
   developer: boolean;
+  /** Footprint's automation (T1/T2 cleanup, receipts, queued notes). Off by default; no Settings toggle yet. */
+  footprint_auto_cleanup: boolean;
 }
 
 export interface Config {
@@ -2672,6 +2682,341 @@ export type TrustChange = {
   restart_error?: string;
 };
 
+// ---------------------------------------------------------------------------
+// Footprint (docs/FOOTPRINT-DESIGN.md) — mirrors pkg/contracts/footprint.go.
+// ---------------------------------------------------------------------------
+
+export type FootprintSafety = "safe" | "review" | "keep" | "checkout";
+export type FootprintVerdictKind = "in_main" | "equivalent" | "kept" | "diverged" | "not_in_main" | "unknown";
+export type FootprintCheckId = "ancestor" | "landed" | "patch_id" | "squash" | "merge_tree" | "contained";
+export type FootprintOwnerKind = "session" | "task" | "subagent" | "unknown" | "none";
+export type FootprintReason =
+  | "uncommitted"
+  | "locked"
+  | "live_session"
+  | "live_process"
+  | "unlanded"
+  | "kept_by_review"
+  | "diverged"
+  | "too_new"
+  | "shallow";
+export type FootprintCleanupMode = "remove" | "clear_artifacts" | "clear_rebuildables";
+/** Host of a branch in the History tree: a branch name, "" (central) or "@before_rewrite". */
+export type FootprintHost = string;
+export const FOOTPRINT_HOST_CENTRAL = "";
+export const FOOTPRINT_HOST_BEFORE_REWRITE = "@before_rewrite";
+
+export interface FootprintTotal {
+  bytes: number;
+  items: number;
+  folders: number;
+}
+
+export interface FootprintTotals {
+  safe: FootprintTotal;
+  review: FootprintTotal;
+  keep: FootprintTotal;
+  checkout: FootprintTotal;
+}
+
+export interface Footprint {
+  repos: FootprintRepo[];
+  totals: FootprintTotals;
+  scanned_at: string;
+  scanning: boolean;
+  notes?: string[];
+}
+
+export interface FootprintCentral {
+  ref: string;
+  local: string;
+  source: "origin_head" | "guessed" | "local_only";
+  ahead: number;
+  behind: number;
+  fetched_at?: string;
+  fetch_error?: string;
+  /** Ref's tip when scanned. */
+  sha?: string;
+}
+
+export interface FootprintSpan {
+  start: string;
+  end: string;
+}
+
+export interface FootprintRepoHistory {
+  main_start: string;
+  before_rewrite?: FootprintSpan;
+}
+
+export interface FootprintRepo {
+  path: string;
+  name: string;
+  central: FootprintCentral;
+  checked_out?: string;
+  items: FootprintItem[];
+  history: FootprintRepoHistory;
+  /** A shallow clone: verdicts beyond ancestry are unreliable, so nothing there is safe unless in main. */
+  shallow?: boolean;
+  error?: string;
+}
+
+export interface FootprintFolder {
+  path: string;
+  primary?: boolean;
+  /** -1 while not yet measured. */
+  bytes: number;
+  rebuildable_bytes: number;
+  /** Newest write in the folder outside .git and node_modules (RFC 3339). */
+  last_write_at?: string;
+  dirty: number;
+  locked?: boolean;
+  missing?: boolean;
+}
+
+export interface FootprintOwner {
+  kind: FootprintOwnerKind;
+  session_id?: string;
+  session_name?: string;
+  active?: boolean;
+  /** The owning session was deleted; the touch ledger still names it. */
+  deleted?: boolean;
+  /** How mads knows who made it; absent when it doesn't. */
+  traced_by?: "hint" | "ledger" | "commit" | "harness_name";
+}
+
+export interface FootprintCheck {
+  id: FootprintCheckId;
+  status: "pass" | "fail" | "na";
+  detail?: string;
+}
+
+export interface FootprintVerdict {
+  kind: FootprintVerdictKind;
+  checks: FootprintCheck[];
+  kept_by?: string;
+  kept_by_end?: string;
+  ahead: number;
+  conflicts?: string[];
+}
+
+export interface FootprintArtifact {
+  path: string;
+  kind: "log" | "test_output";
+  bytes: number;
+}
+
+export interface FootprintHistory {
+  host: FootprintHost;
+  fork_at: string;
+  rejoin_at?: string;
+  fast_forward?: boolean;
+  same_as?: string;
+}
+
+export interface FootprintItem {
+  id: string;
+  branch: string;
+  tip: string;
+  tip_at: string;
+  /** When the branch last moved (newest reflog entry, else worktree admin dir mtime, else tip time); the 24h age guard measures from here. */
+  moved_at: string;
+  subject: string;
+  folder?: FootprintFolder;
+  owner: FootprintOwner;
+  verdict: FootprintVerdict;
+  /** A branch nobody committed to (its reflog has only the creation entry). */
+  bookmark?: boolean;
+  safety: FootprintSafety;
+  reasons?: FootprintReason[];
+  artifacts?: FootprintArtifact[];
+  history: FootprintHistory;
+}
+
+export interface FootprintCompare {
+  a: string;
+  b: string;
+  only_a: number;
+  only_b: number;
+  shared: number;
+  merge_base?: string;
+  part_at?: string;
+}
+
+export interface FootprintCleanupRequest {
+  mode: FootprintCleanupMode;
+  items: string[];
+  confirm_review?: boolean;
+  /** Also remove a folder whose only blocker is uncommitted files: they are deleted for good (the tip is still archived). */
+  discard_uncommitted?: boolean;
+  /** Item id → fingerprint of the uncommitted state the user was shown (FootprintBag.uncommitted); only a matching folder is discarded. */
+  uncommitted_fingerprints?: Record<string, string>;
+}
+
+export interface FootprintCleanupStep {
+  id: string;
+  repo: string;
+  branch: string;
+  folder?: string;
+  paths?: string[];
+  bytes: number;
+  archive_ref?: string;
+  safety: FootprintSafety;
+  /** Uncommitted files this step deletes for good (not archived). */
+  discards_uncommitted?: number;
+}
+
+export interface FootprintSkip {
+  id: string;
+  reason: string;
+}
+
+export interface FootprintDependent {
+  keeper: string;
+  count: number;
+}
+
+export interface FootprintCleanupPlan {
+  mode: FootprintCleanupMode;
+  actions: FootprintCleanupStep[];
+  skipped: FootprintSkip[];
+  bytes: number;
+  folders: number;
+  branches: number;
+  discards: number;
+  dependents?: FootprintDependent[];
+  /** Uncommitted files that will be deleted for good (only with discard_uncommitted). */
+  discards_uncommitted?: number;
+  repos: number;
+}
+
+export interface FootprintCleanupResult {
+  done: FootprintCleanupStep[];
+  skipped: FootprintSkip[];
+  bytes: number;
+}
+
+export interface FootprintArchived {
+  repo: string;
+  branch: string;
+  ref: string;
+  tip: string;
+  subject: string;
+  archived_at: string;
+  expires_at: string;
+}
+
+// GET /footprint/plan — mirrors pkg/contracts/footprint_plan.go.
+
+/** t1 clear rebuildables; t2 remove (in main); card = Needs you; absent = nothing shown or done. */
+export type FootprintTier = "t1" | "t2" | "card" | "absent";
+export type FootprintCardKind = "in_main" | "still_going" | "nobody_claims";
+/** The T3 job's answer; "" (absent) until checked. */
+export type FootprintCardAnswer = "yes" | "mostly" | "partly" | "no";
+
+export interface FootprintAsk {
+  available: boolean;
+  /** Shown under the disabled button; absent when available. */
+  reason?: string;
+}
+
+export interface FootprintCard {
+  kind: FootprintCardKind;
+  /** True until the T3 job answers (always for in_main today). */
+  needs_check: boolean;
+  answer?: FootprintCardAnswer;
+  evidence?: string;
+  primary: "clean_up" | "keep";
+  ask: FootprintAsk;
+  /** A nobody_claims card whose work is already in main (no session made it). */
+  in_main?: boolean;
+  /** Ask the session's progress; absent when never asked. */
+  ask_state?: FootprintAskState;
+}
+
+export type FootprintAskStatus = "waiting" | "replied" | "unclear" | "no_reply" | "failed";
+export type FootprintReplyAnswer = "ship" | "drop" | "keep";
+
+/** Mirrors contracts.FootprintAskState. */
+export interface FootprintAskState {
+  status: FootprintAskStatus;
+  session_id: string;
+  asked_at: string;
+  /** Set when status is "replied". */
+  reply_answer?: FootprintReplyAnswer;
+  reply_text?: string;
+  /** Why, for "failed". */
+  reason?: string;
+}
+
+/** One row of the overview's Cleaned up (GET /footprint/receipts); mirrors contracts.FootprintReceipt. */
+export interface FootprintReceipt {
+  /** Row id; POST /footprint/receipts/undo names it. */
+  id?: number;
+  repo: string;
+  bag_key: string;
+  name: string;
+  /** The owning session, when there was one (it may since have been deleted). */
+  session_id?: string;
+  /** Groups the row ("From <session>"); empty for build caches. */
+  session_name: string;
+  found_in_main_at?: string;
+  untouched_days?: number;
+  kind: "removed" | "cleared_rebuildables";
+  bytes: number;
+  cleaned_at: string;
+  /** The archived tips Undo restores; empty for cleared_rebuildables. */
+  archive_refs: string[];
+  /** Zero time ("0001-…") when there is nothing to undo. */
+  undoable_until: string;
+  /** When Undo restored the work; absent while it stands. */
+  undone_at?: string;
+}
+
+/** Why POST /footprint/receipts/undo refused (409). */
+export type FootprintUndoReason =
+  | "nothing_to_undo"
+  | "already_undone"
+  | "expired"
+  | "name_taken"
+  | "archive_gone"
+  | "repo_unknown";
+
+/** POST /footprint/receipts/undo: restored, or refused with a reason (resolves for a refusal too). */
+export type FootprintUndoResult =
+  | { undone: true; receipt: FootprintReceipt; restored: string[] }
+  | { undone: false; reason: FootprintUndoReason; error: string; branches?: string[] };
+
+/** One piece of work (never called a bag in the UI), or "t1:<folder>" for a folder's rebuildables. */
+export interface FootprintBag {
+  /** Root branch name, or "t1:<folder path>". With repo, a Keep's bag_key. */
+  key: string;
+  repo: string;
+  /** What the work does, in a user's words; written by the T3 job, absent until named. */
+  name?: string;
+  /** Item IDs, root first. Checkout items are never members. */
+  members: string[];
+  owner: FootprintOwner;
+  bytes: number;
+  /** Member branch → tip sha: the Keep key. */
+  tips: Record<string, string>;
+  /** Zero time ("0001-…") when unknown. */
+  untouched_since: string;
+  tier: FootprintTier;
+  /** "remove" (t2), "clear_rebuildables" (t1), or absent. */
+  action?: FootprintCleanupMode;
+  card?: FootprintCard;
+  absent_reason?: string;
+  warnings?: string[];
+  /** Member item id → fingerprint of its folder's uncommitted state when the plan was built. */
+  uncommitted?: Record<string, string>;
+}
+
+export interface FootprintPlan {
+  bags: FootprintBag[];
+  scanned_at: string;
+  notes?: string[];
+}
 /** Where a session lives in mesh mode (contracts.SessionHost). */
 export interface SessionHost {
   name: string;

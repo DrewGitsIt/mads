@@ -293,7 +293,7 @@ func TestTranscriptErrors(t *testing.T) {
 func TestTranscriptRetention(t *testing.T) {
 	home := t.TempDir()
 	got := New(Config{Home: home}).TranscriptRetention()
-	want := &provider.Retention{File: filepath.Join(home, "config.yaml"), Setting: "sessions.retention_days", DefaultDays: 90}
+	want := &provider.Retention{File: filepath.Join(home, "config.yaml"), Setting: "sessions.retention_days", DefaultDays: 90, Days: 90}
 	if got == nil || *got != *want {
 		t.Fatalf("TranscriptRetention = %+v, want %+v", got, want)
 	}
@@ -314,5 +314,38 @@ func TestStoreOpensReadOnly(t *testing.T) {
 	var n int
 	if err := db.QueryRow("SELECT COUNT(*) FROM sessions").Scan(&n); err != nil || n != 1 {
 		t.Fatalf("sessions = %d, %v", n, err)
+	}
+}
+
+func TestCanResume(t *testing.T) {
+	p := buildStore(t, []fixtureSession{{id: "s1", started: 1}}, nil)
+	ctx := context.Background()
+	if st, err := p.CanResume(ctx, "s1"); err != nil || st.Status != provider.ResumeAvailable {
+		t.Fatalf("stored: %+v, %v", st, err)
+	}
+	if st, err := p.CanResume(ctx, "nope"); err != nil || st.Status != provider.ResumeExpired {
+		t.Fatalf("absent: %+v, %v", st, err)
+	}
+	if st, err := New(Config{Home: t.TempDir()}).CanResume(ctx, "s1"); err != nil || st.Status != provider.ResumeExpired {
+		t.Fatalf("no store: %+v, %v", st, err)
+	}
+	if _, err := p.CanResume(ctx, ""); err == nil {
+		t.Fatal("empty ref: want error")
+	}
+}
+
+func TestRetentionDays(t *testing.T) {
+	home := t.TempDir()
+	p := New(Config{Home: home})
+	if d := p.TranscriptRetention().Days; d != 90 {
+		t.Fatalf("unset: %d", d)
+	}
+	for body, want := range map[string]int{"sessions:\n  retention_days: 14\n": 14, ": : bad": 90, "sessions:\n  retention_days: 0\n": 90} {
+		if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if d := p.TranscriptRetention().Days; d != want {
+			t.Fatalf("%q: %d, want %d", body, d, want)
+		}
 	}
 }

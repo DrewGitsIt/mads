@@ -138,7 +138,7 @@ func Missing(p any, err error) *contracts.TranscriptMissing {
 	m := &contracts.TranscriptMissing{}
 	if r, ok := p.(provider.TranscriptRetainer); ok {
 		if ret := r.TranscriptRetention(); ret != nil {
-			m.Retention = &contracts.TranscriptRetention{File: ret.File, Setting: ret.Setting, DefaultDays: ret.DefaultDays}
+			m.Retention = &contracts.TranscriptRetention{File: ret.File, Setting: ret.Setting, DefaultDays: ret.DefaultDays, Days: ret.Days}
 		}
 	}
 	return m

@@ -214,6 +214,14 @@ type FeatureFlags struct {
 	// Developer shows settings for testing mads itself (the update manifest
 	// URL). The stored UpdateFeedURL is only used while this is on.
 	Developer bool `json:"developer"`
+	// FootprintAutoCleanup lets Footprint's automation clean up after
+	// agents by itself (docs/FOOTPRINT-DESIGN.md, Passive cleanup): clear
+	// rebuildable folders (T1) and remove work already in main (T2, archived,
+	// with a receipt and Undo). On by default since validation passed
+	// (docs/footprint-validation.md, P12); Settings > Experimental turns it
+	// off, and off it only logs what it would do. An install whose stored
+	// config never set it gets the default.
+	FootprintAutoCleanup bool `json:"footprint_auto_cleanup"`
 }
 
 // Config is the single-row global application configuration (MADS-UX §3.7
@@ -475,7 +483,7 @@ func DefaultConfig() Config {
 		DigestDebounceMS:    2000,
 		LogRetentionDays:    30,
 		ShadowRetentionDays: DefaultShadowRetentionDays,
-		FeatureFlags:        FeatureFlags{},
+		FeatureFlags:        FeatureFlags{FootprintAutoCleanup: true},
 
 		OnboardingComplete: false,
 	}

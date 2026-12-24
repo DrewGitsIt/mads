@@ -1,10 +1,31 @@
 import type { RouterClient, SessionEventSource } from "./client";
 import { EVENTS_BATCH_LIMIT } from "./eventPages";
 import { isLiveDelegate } from "./delegateLive";
-import type { GitStateRevalidate, RequestOptions, SessionReposAnswer } from "./client";
-import { abortError, checkLinkSessionIds, CommitRefusedError, MoveRefusedError, RouterValidationError, SignInRefusedError } from "./client";
+import type {
+  GitStateRevalidate,
+  RequestOptions,
+  SessionReposAnswer,
+} from "./client";
+import {
+  abortError,
+  checkLinkSessionIds,
+  CommitRefusedError,
+  MoveRefusedError,
+  RouterValidationError,
+  SignInRefusedError,
+} from "./client";
 import { FakeEventSource } from "./testFakeEventSource";
 import type {
+  Footprint,
+  FootprintArchived,
+  FootprintCleanupPlan,
+  FootprintCleanupRequest,
+  FootprintCleanupResult,
+  FootprintCompare,
+  FootprintBag,
+  FootprintPlan,
+  FootprintReceipt,
+  FootprintUndoResult,
   GitStatePart,
   GitStateUpdatedPayload,
   Attachment,
@@ -120,7 +141,9 @@ function abortable<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(abortError());
     signal.addEventListener("abort", onAbort, { once: true });
-    p.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+    p.then(resolve, reject).finally(() =>
+      signal.removeEventListener("abort", onAbort),
+    );
   });
 }
 
@@ -335,16 +358,19 @@ export const fixtureCapabilities: CapabilitySummary[] = [
 // Full Capability shape (Library editor / CapabilityPickerField registry) —
 // same names as fixtureCapabilities above, which is the CapabilitySummary
 // subset used by the / command palette.
-export const fixtureCapabilityRegistry: Capability[] = fixtureCapabilities.map((c) => ({
-  id: c.id,
-  name: c.name,
-  description: c.description,
-  type: c.type,
-  config: c.type === "mcp" ? { command: c.name } : { path: `skills/${c.name}` },
-  health: { healthy: c.healthy },
-  created_at: "2026-01-01T00:00:00Z",
-  updated_at: "2026-01-01T00:00:00Z",
-}));
+export const fixtureCapabilityRegistry: Capability[] = fixtureCapabilities.map(
+  (c) => ({
+    id: c.id,
+    name: c.name,
+    description: c.description,
+    type: c.type,
+    config:
+      c.type === "mcp" ? { command: c.name } : { path: `skills/${c.name}` },
+    health: { healthy: c.healthy },
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  }),
+);
 
 export const fixtureWorkspaces: Workspace[] = [
   {
@@ -375,7 +401,8 @@ export const fixtureRetro: Retro = {
       evidence: "session-active transcript, tool_use Edit at ingest.go:42",
       root_cause: "No backoff policy configured on the retry loop.",
       remediation_layer: "tool_config",
-      suggested_action: "Default all retry loops to exponential backoff with jitter.",
+      suggested_action:
+        "Default all retry loops to exponential backoff with jitter.",
       status: "accepted",
     },
     {
@@ -392,9 +419,11 @@ export const fixtureRetro: Retro = {
       id: "dpa_3",
       problem: "No workspace convention for retry policies.",
       evidence: "Both DPAs above stem from ad hoc retry code.",
-      root_cause: "Missing workspace-level steering file for retry/backoff conventions.",
+      root_cause:
+        "Missing workspace-level steering file for retry/backoff conventions.",
       remediation_layer: "human_process",
-      suggested_action: "Add a retry-policy steering file and reference it from agent prompts.",
+      suggested_action:
+        "Add a retry-policy steering file and reference it from agent prompts.",
       status: "accepted",
     },
   ],
@@ -463,7 +492,8 @@ export const fixtureTasks: Task[] = [
     created_at: "2026-07-01T09:30:00Z",
     updated_at: "2026-07-01T09:45:00Z",
     title: "Rotate the staging database credentials",
-    description: "Blocked: needs a human to approve the credential rotation window.",
+    description:
+      "Blocked: needs a human to approve the credential rotation window.",
     source: "user",
   },
   {
@@ -500,7 +530,8 @@ export const fixtureTasks: Task[] = [
       {
         id: 1,
         type: "risk",
-        content: "Might mask a persistent upstream outage if the breaker never resets.",
+        content:
+          "Might mask a persistent upstream outage if the breaker never resets.",
         source: "synthesizer",
         status: "draft",
         timestamp: "2026-07-01T11:30:00Z",
@@ -574,7 +605,8 @@ export const fixtureProposals: Proposal[] = [
     status: "proposed",
     task: {
       title: "Add a metrics counter for retry exhaustion",
-      description: "The ingest worker gives up silently after max retries — nothing pages on it.",
+      description:
+        "The ingest worker gives up silently after max retries — nothing pages on it.",
     },
     source: "synthesizer",
     created_at: "2026-07-14T12:00:00Z",
@@ -586,7 +618,11 @@ export const fixtureProposals: Proposal[] = [
     type: "add_note",
     status: "proposed",
     task_id: "tsk_in_progress",
-    note: { type: "risk", content: "The retry race repro relies on a pinned test clock — flaky under -race." },
+    note: {
+      type: "risk",
+      content:
+        "The retry race repro relies on a pinned test clock — flaky under -race.",
+    },
     source: "synthesizer",
     created_at: "2026-07-14T12:01:00Z",
     updated_at: "2026-07-14T12:01:00Z",
@@ -597,7 +633,10 @@ export const fixtureProposals: Proposal[] = [
     type: "update_task",
     status: "proposed",
     task_id: "tsk_ready",
-    update: { acceptance_criteria: "Backoff caps at 30s; jitter is +/-20%; covered by a race-detector test." },
+    update: {
+      acceptance_criteria:
+        "Backoff caps at 30s; jitter is +/-20%; covered by a race-detector test.",
+    },
     source: "synthesizer",
     created_at: "2026-07-14T12:02:00Z",
     updated_at: "2026-07-14T12:02:00Z",
@@ -634,15 +673,24 @@ const taskTabFileChanges: FileChange[] = [
  * §3) — also backs the Conversation tab's streamSession.
  */
 export class FakeSessionEventSource implements SessionEventSource {
-  private listeners = new Map<string, Set<(ev: MessageEvent<string>) => void>>();
+  private listeners = new Map<
+    string,
+    Set<(ev: MessageEvent<string>) => void>
+  >();
 
-  addEventListener(type: string, listener: (ev: MessageEvent<string>) => void): void {
+  addEventListener(
+    type: string,
+    listener: (ev: MessageEvent<string>) => void,
+  ): void {
     const set = this.listeners.get(type) ?? new Set();
     set.add(listener);
     this.listeners.set(type, set);
   }
 
-  removeEventListener(type: string, listener: (ev: MessageEvent<string>) => void): void {
+  removeEventListener(
+    type: string,
+    listener: (ev: MessageEvent<string>) => void,
+  ): void {
     this.listeners.get(type)?.delete(listener);
   }
 
@@ -663,8 +711,15 @@ export class FakeSessionEventSource implements SessionEventSource {
   }
 
   /** Test-only: one `/output?v=2` frame (`event: <kind>`, `id:` when given). */
-  emitFrame(kind: string, data: Record<string, unknown> = {}, id?: string): void {
-    const ev = { data: JSON.stringify({ kind, ...data }), lastEventId: id ?? "" } as MessageEvent<string>;
+  emitFrame(
+    kind: string,
+    data: Record<string, unknown> = {},
+    id?: string,
+  ): void {
+    const ev = {
+      data: JSON.stringify({ kind, ...data }),
+      lastEventId: id ?? "",
+    } as MessageEvent<string>;
     this.listeners.get(kind)?.forEach((listener) => listener(ev));
   }
 
@@ -759,7 +814,8 @@ export const fixtureCommits: Record<string, Commit[]> = {
       hash: "a1b2c3d",
       session_id: "session-files-clean",
       task_id: "tsk_retry-backoff",
-      message: "ingest: add retry backoff with jitter\n\nTask: tsk_retry-backoff",
+      message:
+        "ingest: add retry backoff with jitter\n\nTask: tsk_retry-backoff",
       author: "autonomous-executor",
       linked_via: "trailer",
       timestamp: "2026-07-14T10:06:00Z",
@@ -803,7 +859,8 @@ export const fixtureCommits: Record<string, Commit[]> = {
       hash: "f1a2b3c",
       session_id: "session-files-conflict",
       task_id: "tsk_contract-rename",
-      message: "contracts: rename Session.Trust to Session.TrustLevel\n\nTask: tsk_contract-rename",
+      message:
+        "contracts: rename Session.Trust to Session.TrustLevel\n\nTask: tsk_contract-rename",
       author: "autonomous-executor",
       linked_via: "trailer",
       timestamp: "2026-07-14T12:01:00Z",
@@ -845,7 +902,9 @@ export const fixtureCommitFileDiffs: Record<string, FileDiff> = {
 // Changes tab / rail (docs/CHANGES-DESIGN.md) — what getChangeSet serves.
 // Paths double as fixtureFileDiffs / fixtureCommitFileDiffs keys so the
 // diff pane resolves; the real server sends absolute paths.
-function changedFile(f: Partial<ChangedFile> & Pick<ChangedFile, "path" | "tier">): ChangedFile {
+function changedFile(
+  f: Partial<ChangedFile> & Pick<ChangedFile, "path" | "tier">,
+): ChangedFile {
   return {
     display: f.path,
     change: "modified",
@@ -868,8 +927,18 @@ function changeSetOf(
     baseline: "start",
     baselines: [
       { id: "start", label: "Session start", available: true },
-      { id: "base", label: "Base branch", available: false, reason: "not a worktree session" },
-      { id: "main", label: "main", available: false, reason: "same as session start" },
+      {
+        id: "base",
+        label: "Base branch",
+        available: false,
+        reason: "not a worktree session",
+      },
+      {
+        id: "main",
+        label: "main",
+        available: false,
+        reason: "same as session start",
+      },
     ],
     git: true,
     turns: [],
@@ -888,7 +957,13 @@ function changeSetOf(
 export const fixtureChangeSets: Record<string, ChangeSet> = {
   "session-active": changeSetOf(
     [
-      changedFile({ path: "services/data/internal/ingest.go", tier: "source", added: 12, deleted: 3, turns: [1] }),
+      changedFile({
+        path: "services/data/internal/ingest.go",
+        tier: "source",
+        added: 12,
+        deleted: 3,
+        turns: [1],
+      }),
       changedFile({
         path: "services/data/internal/ingest_test.go",
         tier: "tests",
@@ -899,23 +974,76 @@ export const fixtureChangeSets: Record<string, ChangeSet> = {
     ],
     {
       turns: [
-        { n: 1, prompt: "Add retry backoff to the ingest worker", at: "2026-07-01T10:14:00Z", files: 1 },
-        { n: 2, prompt: "Now cover it with a test", at: "2026-07-01T10:15:30Z", files: 1 },
+        {
+          n: 1,
+          prompt: "Add retry backoff to the ingest worker",
+          at: "2026-07-01T10:14:00Z",
+          files: 1,
+        },
+        {
+          n: 2,
+          prompt: "Now cover it with a test",
+          at: "2026-07-01T10:15:30Z",
+          files: 1,
+        },
       ],
     },
   ),
   "session-files-clean": changeSetOf(
     [
-      changedFile({ path: "services/data/internal/ingest.go", tier: "source", added: 1, deleted: 1, turns: [1] }),
-      changedFile({ path: "services/data/internal/backoff.go", tier: "source", change: "added", added: 3, turns: [1], commits: ["a1b2c3d"], uncommitted: false }),
-      changedFile({ path: "services/data/internal/ingest_test.go", tier: "tests", change: "added", added: 22, turns: [2] }),
-      changedFile({ path: "services/data/internal/legacy_retry.go", tier: "source", change: "deleted", deleted: 30, turns: [2] }),
-      changedFile({ path: "out.json", tier: "scratch", change: "added", added: 80, turns: [2], scratch_rule: "never referenced" }),
+      changedFile({
+        path: "services/data/internal/ingest.go",
+        tier: "source",
+        added: 1,
+        deleted: 1,
+        turns: [1],
+      }),
+      changedFile({
+        path: "services/data/internal/backoff.go",
+        tier: "source",
+        change: "added",
+        added: 3,
+        turns: [1],
+        commits: ["a1b2c3d"],
+        uncommitted: false,
+      }),
+      changedFile({
+        path: "services/data/internal/ingest_test.go",
+        tier: "tests",
+        change: "added",
+        added: 22,
+        turns: [2],
+      }),
+      changedFile({
+        path: "services/data/internal/legacy_retry.go",
+        tier: "source",
+        change: "deleted",
+        deleted: 30,
+        turns: [2],
+      }),
+      changedFile({
+        path: "out.json",
+        tier: "scratch",
+        change: "added",
+        added: 80,
+        turns: [2],
+        scratch_rule: "never referenced",
+      }),
     ],
     {
       turns: [
-        { n: 1, prompt: "Add retry backoff with jitter to ingest", at: "2026-07-14T10:01:00Z", files: 2 },
-        { n: 2, prompt: "Drop the legacy retry and test the new one", at: "2026-07-14T10:04:00Z", files: 3 },
+        {
+          n: 1,
+          prompt: "Add retry backoff with jitter to ingest",
+          at: "2026-07-14T10:01:00Z",
+          files: 2,
+        },
+        {
+          n: 2,
+          prompt: "Drop the legacy retry and test the new one",
+          at: "2026-07-14T10:04:00Z",
+          files: 3,
+        },
       ],
       commits: [
         {
@@ -982,7 +1110,10 @@ export const fixturePushPreview: PushPreview = {
   remote_branch: "mads/session/session-isolated",
   head: "c0ffee1234",
   commits: [
-    { hash: "c0ffee1234", subject: "deploy: detect Ubuntu 24.04 runners by codename" },
+    {
+      hash: "c0ffee1234",
+      subject: "deploy: detect Ubuntu 24.04 runners by codename",
+    },
     { hash: "b0a7ed5678", subject: "deploy: add runner_detect.sh" },
   ],
   ahead: 2,
@@ -1003,7 +1134,10 @@ export const fixtureLandPreview: LandPreview = {
   base_source: "session",
   bases: ["main", "release"],
   commits: [
-    { hash: "c0ffee1234", subject: "deploy: detect Ubuntu 24.04 runners by codename" },
+    {
+      hash: "c0ffee1234",
+      subject: "deploy: detect Ubuntu 24.04 runners by codename",
+    },
     { hash: "b0a7ed5678", subject: "deploy: add runner_detect.sh" },
     { hash: "a11ce90123", subject: "deploy: drop old_detect.sh" },
   ],
@@ -1011,7 +1145,9 @@ export const fixtureLandPreview: LandPreview = {
 };
 
 /** A checkout's branch facts for fixtures: on main at origin, nothing to push. */
-export function fixtureRepoWorktree(over: Partial<RepoWorktree> & { path: string }): RepoWorktree {
+export function fixtureRepoWorktree(
+  over: Partial<RepoWorktree> & { path: string },
+): RepoWorktree {
   return {
     git_dir: `${over.path}/.git`,
     branch: "main",
@@ -1038,12 +1174,20 @@ export const fixtureIsolatedRepoState: SessionRepoState = {
     upstream: false,
     new_branch: true,
   }),
-  base_worktree: fixtureRepoWorktree({ path: "/home/user/repo/mads", main: true, git_dir: "/home/user/repo/mads/.git" }),
+  base_worktree: fixtureRepoWorktree({
+    path: "/home/user/repo/mads",
+    main: true,
+    git_dir: "/home/user/repo/mads/.git",
+  }),
 };
 
 /** A session's repo set as the fixture Router derives it from the record (FakeRouterClient.sessionRepos unset). */
 export function fixtureReposFor(session: Session): SessionRepoState[] {
-  if (session.worktree_dir && session.worktree_branch && session.worktree_base) {
+  if (
+    session.worktree_dir &&
+    session.worktree_branch &&
+    session.worktree_base
+  ) {
     const main = session.dir ?? "/home/user/repo/mads";
     return [
       {
@@ -1057,12 +1201,25 @@ export function fixtureReposFor(session: Session): SessionRepoState[] {
           upstream: false,
           new_branch: true,
         }),
-        base_worktree: fixtureRepoWorktree({ path: main, main: true, git_dir: `${main}/.git`, branch: session.worktree_base }),
+        base_worktree: fixtureRepoWorktree({
+          path: main,
+          main: true,
+          git_dir: `${main}/.git`,
+          branch: session.worktree_base,
+        }),
       },
     ];
   }
   const dir = session.cwd ?? session.dir;
-  return dir ? [{ root: dir, primary: true, worktree: fixtureRepoWorktree({ path: dir, main: true }) }] : [];
+  return dir
+    ? [
+        {
+          root: dir,
+          primary: true,
+          worktree: fixtureRepoWorktree({ path: dir, main: true }),
+        },
+      ]
+    : [];
 }
 
 /**
@@ -1094,8 +1251,20 @@ export const fixtureSessionReportPlan: SessionReport = {
   },
   billing: { mode: "plan" },
   limits: [
-    { id: "five_hour", label: "5-hour", used_pct: 62, resets_at: "2026-10-12T14:10:00Z", scope: "account" },
-    { id: "seven_day", label: "Weekly", used_pct: 31, resets_at: "2026-10-15T09:00:00Z", scope: "account" },
+    {
+      id: "five_hour",
+      label: "5-hour",
+      used_pct: 62,
+      resets_at: "2026-10-12T14:10:00Z",
+      scope: "account",
+    },
+    {
+      id: "seven_day",
+      label: "Weekly",
+      used_pct: 31,
+      resets_at: "2026-10-15T09:00:00Z",
+      scope: "account",
+    },
   ],
 };
 
@@ -1143,6 +1312,17 @@ export const fixtureSessionReports: Record<string, SessionReport> = {
  * Every test outside client.test.ts should inject this rather than mocking
  * fetch — see ui/src/conversation/HANDOFF.md §3.
  */
+/** An empty, finished Footprint scan. */
+export function emptyFootprint(): Footprint {
+  const z = () => ({ bytes: 0, items: 0, folders: 0 });
+  return {
+    repos: [],
+    totals: { safe: z(), review: z(), keep: z(), checkout: z() },
+    scanned_at: "2026-11-09T07:00:00.000Z",
+    scanning: false,
+  };
+}
+
 export class FakeRouterClient implements RouterClient {
   private sessions: Map<string, Session>;
   private tasks: Map<string, Task>;
@@ -1195,15 +1375,23 @@ export class FakeRouterClient implements RouterClient {
   }
 
   /** Every getTranscriptPage call, in order. */
-  readonly transcriptPageCalls: { sessionId: string; before?: string; limit: number }[] = [];
+  readonly transcriptPageCalls: {
+    sessionId: string;
+    before?: string;
+    limit: number;
+  }[] = [];
 
-  async getTranscriptPage(sessionId: string, page: { before?: string; limit: number }): Promise<TranscriptPage> {
+  async getTranscriptPage(
+    sessionId: string,
+    page: { before?: string; limit: number },
+  ): Promise<TranscriptPage> {
     this.transcriptPageCalls.push({ sessionId, ...page });
     const all = this.transcripts[sessionId] ?? [];
     let end = all.length;
     if (page.before !== undefined) {
       end = all.findIndex((m) => m.key === page.before);
-      if (end < 0) throw new Error(`fixture transcript: unknown key ${page.before}`);
+      if (end < 0)
+        throw new Error(`fixture transcript: unknown key ${page.before}`);
     }
     const start = Math.max(0, end - page.limit);
     return { rows: all.slice(start, end), has_more: start > 0 };
@@ -1216,7 +1404,11 @@ export class FakeRouterClient implements RouterClient {
   }
 
   /** Every streamToolOutput source, with the call it was opened for. */
-  readonly toolOutputSources: { source: FakeSessionEventSource; sessionId: string; toolUseId: string }[] = [];
+  readonly toolOutputSources: {
+    source: FakeSessionEventSource;
+    sessionId: string;
+    toolUseId: string;
+  }[] = [];
 
   streamToolOutput(sessionId: string, toolUseId: string): SessionEventSource {
     const source = new FakeSessionEventSource();
@@ -1238,10 +1430,17 @@ export class FakeRouterClient implements RouterClient {
   }
 
   /** Every upload, in order — tests read it to see what a composer staged. */
-  readonly uploadedAttachments: { owner: AttachmentOwner; attachment: Attachment }[] = [];
+  readonly uploadedAttachments: {
+    owner: AttachmentOwner;
+    attachment: Attachment;
+  }[] = [];
   readonly deletedAttachments: string[] = [];
 
-  async uploadAttachment(owner: AttachmentOwner, file: Blob, name: string): Promise<Attachment> {
+  async uploadAttachment(
+    owner: AttachmentOwner,
+    file: Blob,
+    name: string,
+  ): Promise<Attachment> {
     const id = `att_${this.uploadedAttachments.length + 1}`;
     const dir = "session" in owner ? owner.session : `drafts/${owner.draft}`;
     const attachment: Attachment = {
@@ -1255,7 +1454,10 @@ export class FakeRouterClient implements RouterClient {
     return attachment;
   }
 
-  async deleteAttachment(_owner: AttachmentOwner, attachmentId: string): Promise<void> {
+  async deleteAttachment(
+    _owner: AttachmentOwner,
+    attachmentId: string,
+  ): Promise<void> {
     this.deletedAttachments.push(attachmentId);
   }
 
@@ -1263,9 +1465,15 @@ export class FakeRouterClient implements RouterClient {
     return `fixture://sessions/${sessionId}/export?format=${format}`;
   }
 
-  attachmentUrl(owner: AttachmentOwner, attachmentId: string, variant?: "thumbnail"): string {
+  attachmentUrl(
+    owner: AttachmentOwner,
+    attachmentId: string,
+    variant?: "thumbnail",
+  ): string {
     const who =
-      "session" in owner ? `sessions/${owner.session}` : `attachment-drafts/${owner.draft}`;
+      "session" in owner
+        ? `sessions/${owner.session}`
+        : `attachment-drafts/${owner.draft}`;
     return `fixture://${who}/attachments/${attachmentId}${variant ? `/${variant}` : ""}`;
   }
 
@@ -1293,7 +1501,8 @@ export class FakeRouterClient implements RouterClient {
   async markSignedIn(account: string): Promise<void> {
     this.signedIn.push(account);
     for (const [id, auth] of this.sessionAuth) {
-      if (auth.account === account) this.sessionAuth.set(id, { ...auth, signed_out: false });
+      if (auth.account === account)
+        this.sessionAuth.set(id, { ...auth, signed_out: false });
     }
   }
 
@@ -1323,16 +1532,27 @@ export class FakeRouterClient implements RouterClient {
   async startSignIn(sessionId: string): Promise<SignIn> {
     this.signInStarts.push(sessionId);
     if (this.signInStartError) throw this.signInStartError;
-    if (!this.signInStart) throw new Error("router request failed: 404 not found");
+    if (!this.signInStart)
+      throw new Error("router request failed: 404 not found");
     this.signIns.set(this.signInStart.id, structuredClone(this.signInStart));
     return structuredClone(this.signInStart);
   }
 
-  async getSignIn(_sessionId: string, signInId: string, after: number, signal?: AbortSignal): Promise<SignIn> {
+  async getSignIn(
+    _sessionId: string,
+    signInId: string,
+    after: number,
+    signal?: AbortSignal,
+  ): Promise<SignIn> {
     for (;;) {
       if (signal?.aborted) throw abortError();
       const cur = this.signIns.get(signInId);
-      if (!cur) throw new SignInRefusedError(404, "sign_in_not_found", "no such sign-in");
+      if (!cur)
+        throw new SignInRefusedError(
+          404,
+          "sign_in_not_found",
+          "no such sign-in",
+        );
       if (cur.version > after) return structuredClone(cur);
       await new Promise<void>((resolve) => {
         this.signInWaiters.push(resolve);
@@ -1341,7 +1561,11 @@ export class FakeRouterClient implements RouterClient {
     }
   }
 
-  async pasteSignInCode(_sessionId: string, signInId: string, code: string): Promise<void> {
+  async pasteSignInCode(
+    _sessionId: string,
+    signInId: string,
+    code: string,
+  ): Promise<void> {
     if (this.pasteSignInError) throw this.pasteSignInError;
     this.signInPastes.push({ id: signInId, code });
   }
@@ -1366,20 +1590,30 @@ export class FakeRouterClient implements RouterClient {
   readonly deliveredHeld: string[] = [];
 
   async getHeldUpdates(sessionId: string): Promise<HeldUpdates> {
-    return structuredClone(this.heldUpdates.get(sessionId) ?? { held: [], discarded: [] });
+    return structuredClone(
+      this.heldUpdates.get(sessionId) ?? { held: [], discarded: [] },
+    );
   }
 
   private moveHeld(ids: number[], discard: boolean): number {
     let changed = 0;
     for (const [id, h] of this.heldUpdates) {
-      const [from, to] = discard ? [h.held, h.discarded] : [h.discarded, h.held];
+      const [from, to] = discard
+        ? [h.held, h.discarded]
+        : [h.discarded, h.held];
       const moved = from.filter((u) => ids.includes(u.id));
       if (moved.length === 0) continue;
       changed += moved.length;
-      const byAge = (a: HeldUpdate, b: HeldUpdate) => a.created_at.localeCompare(b.created_at) || a.id - b.id;
+      const byAge = (a: HeldUpdate, b: HeldUpdate) =>
+        a.created_at.localeCompare(b.created_at) || a.id - b.id;
       const rest = from.filter((u) => !ids.includes(u.id));
       const next = [...to, ...moved].sort(byAge);
-      this.heldUpdates.set(id, discard ? { held: rest, discarded: next } : { held: next, discarded: rest });
+      this.heldUpdates.set(
+        id,
+        discard
+          ? { held: rest, discarded: next }
+          : { held: next, discarded: rest },
+      );
     }
     return changed;
   }
@@ -1400,7 +1634,9 @@ export class FakeRouterClient implements RouterClient {
   }
 
   /** Reports getSessionReport serves, by session id — tests set entries directly. */
-  readonly sessionReports = new Map<string, SessionReport>(Object.entries(fixtureSessionReports));
+  readonly sessionReports = new Map<string, SessionReport>(
+    Object.entries(fixtureSessionReports),
+  );
 
   async getSessionReport(sessionId: string): Promise<SessionReport> {
     const report = this.sessionReports.get(sessionId);
@@ -1434,7 +1670,9 @@ export class FakeRouterClient implements RouterClient {
     return { mode, ref: "fake-ref" };
   }
 
-  async getTransportMode(sessionId: string): Promise<{ mode: "chat" | "terminal" }> {
+  async getTransportMode(
+    sessionId: string,
+  ): Promise<{ mode: "chat" | "terminal" }> {
     return { mode: this.transportModes.get(sessionId) ?? "chat" };
   }
 
@@ -1447,11 +1685,16 @@ export class FakeRouterClient implements RouterClient {
 
   async listPermissionRequests(): Promise<SessionPermissionRequest[]> {
     return [...this.permissionRequests].flatMap(([session_id, list]) =>
-      list.filter((p) => p.status === "pending").map((p) => ({ ...p, session_id })),
+      list
+        .filter((p) => p.status === "pending")
+        .map((p) => ({ ...p, session_id })),
     );
   }
 
-  async resolvePermissionRequest(sessionId: string, requestId: string): Promise<void> {
+  async resolvePermissionRequest(
+    sessionId: string,
+    requestId: string,
+  ): Promise<void> {
     const list = this.permissionRequests.get(sessionId);
     if (!list) return;
     this.permissionRequests.set(
@@ -1524,7 +1767,10 @@ export class FakeRouterClient implements RouterClient {
    * `queueModelSwitches` rather than a live turn, since the fake has no
    * provider process to be busy.
    */
-  async setSessionModel(id: string, model: string): Promise<SetSessionModelResponse> {
+  async setSessionModel(
+    id: string,
+    model: string,
+  ): Promise<SetSessionModelResponse> {
     const session = this.sessions.get(id);
     if (!session) throw new Error(`fixture session not found: ${id}`);
     session.model = model;
@@ -1546,7 +1792,8 @@ export class FakeRouterClient implements RouterClient {
   }
 
   async deleteSession(id: string): Promise<void> {
-    if (!this.sessions.has(id)) throw new Error(`fixture session not found: ${id}`);
+    if (!this.sessions.has(id))
+      throw new Error(`fixture session not found: ${id}`);
     this.sessions.delete(id);
   }
 
@@ -1600,7 +1847,8 @@ export class FakeRouterClient implements RouterClient {
   }
 
   async updateTask(task: Task): Promise<Task> {
-    if (!this.tasks.has(task.id)) throw new Error(`fixture task not found: ${task.id}`);
+    if (!this.tasks.has(task.id))
+      throw new Error(`fixture task not found: ${task.id}`);
     const updated = { ...task, updated_at: new Date().toISOString() };
     this.tasks.set(task.id, updated);
     return structuredClone(updated);
@@ -1628,7 +1876,9 @@ export class FakeRouterClient implements RouterClient {
   }
 
   async taskCycles(sessionId: string): Promise<string[][]> {
-    const bySession = [...this.tasks.values()].filter((t) => t.session_id === sessionId);
+    const bySession = [...this.tasks.values()].filter(
+      (t) => t.session_id === sessionId,
+    );
     const ids = new Set(bySession.map((t) => t.id));
     const cycles: string[][] = [];
     const visited = new Set<string>();
@@ -1640,8 +1890,12 @@ export class FakeRouterClient implements RouterClient {
       while (cur && !visited.has(cur.id)) {
         onPath.set(cur.id, path.length);
         path.push(cur.id);
-        const depID: string | undefined = cur.dependencies?.find((d) => ids.has(d));
-        const next: Task | undefined = depID ? this.tasks.get(depID) : undefined;
+        const depID: string | undefined = cur.dependencies?.find((d) =>
+          ids.has(d),
+        );
+        const next: Task | undefined = depID
+          ? this.tasks.get(depID)
+          : undefined;
         cur = next;
         if (next && onPath.has(next.id)) {
           cycles.push(path.slice(onPath.get(next.id)));
@@ -1653,7 +1907,10 @@ export class FakeRouterClient implements RouterClient {
     return cycles;
   }
 
-  async addNote(taskId: string, note: { type: NoteType; content: string }): Promise<Note> {
+  async addNote(
+    taskId: string,
+    note: { type: NoteType; content: string },
+  ): Promise<Note> {
     const t = this.tasks.get(taskId);
     if (!t) throw new Error(`fixture task not found: ${taskId}`);
     const n: Note = {
@@ -1735,7 +1992,10 @@ export class FakeRouterClient implements RouterClient {
     return structuredClone(p);
   }
 
-  async getFileChanges(sessionId: string, taskId?: string): Promise<FileChange[]> {
+  async getFileChanges(
+    sessionId: string,
+    taskId?: string,
+  ): Promise<FileChange[]> {
     const changes = this.fileChanges[sessionId] ?? [];
     return taskId ? changes.filter((c) => c.task_id === taskId) : changes;
   }
@@ -1745,49 +2005,243 @@ export class FakeRouterClient implements RouterClient {
   }
 
   /** Every getFileDiff call — tests assert the baseline the Changes tab asked for. */
-  readonly fileDiffCalls: { sessionId: string; path: string; vs?: ChangeBaselineId }[] = [];
+  readonly fileDiffCalls: {
+    sessionId: string;
+    path: string;
+    vs?: ChangeBaselineId;
+  }[] = [];
 
-  async getFileDiff(sessionId: string, path: string, _taskId?: string, vs?: ChangeBaselineId): Promise<FileDiff> {
+  async getFileDiff(
+    sessionId: string,
+    path: string,
+    _taskId?: string,
+    vs?: ChangeBaselineId,
+  ): Promise<FileDiff> {
     this.fileDiffCalls.push({ sessionId, path, vs });
     const diff = this.fileDiffs[path];
     if (!diff) throw new Error(`fixture diff not found: ${path}`);
     return diff;
   }
 
+  // --- Footprint (docs/FOOTPRINT-DESIGN.md): a snapshot a test can replace, plus every call ---
+  /** What getFootprint serves; defaults to an empty, finished scan. */
+  footprint: Footprint = emptyFootprint();
+  /** What getFootprintPlan serves; defaults to no work. */
+  footprintPlan: FootprintPlan = {
+    bags: [],
+    scanned_at: "2026-12-20T00:00:00Z",
+  };
+  /** What listFootprintReceipts serves; defaults to none. */
+  footprintReceipts: FootprintReceipt[] = [];
+  readonly footprintKeepCalls: {
+    repo: string;
+    bagKey: string;
+    keep: boolean;
+  }[] = [];
+  readonly footprintAskCalls: { repo: string; bagKey: string }[] = [];
+  /** Makes askFootprintSession reject (e.g. the 501 until the backend lands). */
+  footprintAskError?: Error;
+  readonly footprintReceiptCalls: (string | undefined)[] = [];
+  readonly footprintUndoCalls: number[] = [];
+  /** Makes undoFootprintReceipt refuse (or, with an Error, throw); undefined lets it succeed. */
+  footprintUndoOutcome?:
+    Extract<FootprintUndoResult, { undone: false }> | Error;
+  /** Cards a Keep took out of the plan, so Undo can put them back. */
+  private readonly keptCards = new Map<string, FootprintBag>();
+  readonly footprintRefreshCalls: boolean[] = [];
+  readonly footprintCompareCalls: { repo: string; a: string; b: string }[] = [];
+  compareOutcome?: (
+    repo: string,
+    a: string,
+    b: string,
+  ) => Promise<FootprintCompare>;
+  readonly footprintCleanupCalls: {
+    plan: boolean;
+    req: FootprintCleanupRequest;
+  }[] = [];
+  footprintPlanOutcome?: FootprintCleanupPlan;
+  footprintCleanupOutcome?: FootprintCleanupResult;
+  footprintArchive: FootprintArchived[] = [];
+  readonly footprintRestoreCalls: { repo: string; ref: string }[] = [];
+
+  async getFootprint(): Promise<Footprint> {
+    return structuredClone(this.footprint);
+  }
+
+  async getFootprintPlan(): Promise<FootprintPlan> {
+    return structuredClone(this.footprintPlan);
+  }
+
+  async keepFootprintWork(repo: string, bagKey: string): Promise<void> {
+    this.footprintKeepCalls.push({ repo, bagKey, keep: true });
+    const bag = this.footprintPlan.bags.find(
+      (b) => b.repo === repo && b.key === bagKey,
+    );
+    if (!bag || bag.tier !== "card") return;
+    this.keptCards.set(`${repo}\u0000${bagKey}`, structuredClone(bag));
+    bag.tier = "absent";
+    bag.absent_reason = "kept by you";
+    delete bag.card;
+  }
+
+  async unkeepFootprintWork(repo: string, bagKey: string): Promise<void> {
+    this.footprintKeepCalls.push({ repo, bagKey, keep: false });
+    const before = this.keptCards.get(`${repo}\u0000${bagKey}`);
+    const i = this.footprintPlan.bags.findIndex(
+      (b) => b.repo === repo && b.key === bagKey,
+    );
+    if (before && i >= 0) this.footprintPlan.bags[i] = before;
+  }
+
+  async askFootprintSession(repo: string, bagKey: string): Promise<void> {
+    this.footprintAskCalls.push({ repo, bagKey });
+    if (this.footprintAskError) throw this.footprintAskError;
+    const bag = this.footprintPlan.bags.find(
+      (b) => b.repo === repo && b.key === bagKey,
+    );
+    if (bag?.card) {
+      bag.card.ask_state = {
+        status: "waiting",
+        session_id: bag.owner.session_id ?? "",
+        asked_at: new Date().toISOString(),
+      };
+    }
+  }
+
+  async listFootprintReceipts(since?: string): Promise<FootprintReceipt[]> {
+    this.footprintReceiptCalls.push(since);
+    return structuredClone(this.footprintReceipts);
+  }
+
+  async undoFootprintReceipt(id: number): Promise<FootprintUndoResult> {
+    this.footprintUndoCalls.push(id);
+    if (this.footprintUndoOutcome instanceof Error)
+      throw this.footprintUndoOutcome;
+    if (this.footprintUndoOutcome) return this.footprintUndoOutcome;
+    const r = this.footprintReceipts.find((x) => x.id === id);
+    if (!r)
+      return {
+        undone: false,
+        reason: "nothing_to_undo",
+        error: "no such receipt",
+      };
+    r.undone_at = new Date().toISOString();
+    return {
+      undone: true,
+      receipt: structuredClone(r),
+      restored: r.archive_refs.map((a) => a.split("/").pop() ?? a),
+    };
+  }
+
+  async refreshFootprint(fetch: boolean): Promise<void> {
+    this.footprintRefreshCalls.push(fetch);
+  }
+
+  async compareFootprint(
+    repo: string,
+    a: string,
+    b: string,
+  ): Promise<FootprintCompare> {
+    this.footprintCompareCalls.push({ repo, a, b });
+    if (this.compareOutcome) return this.compareOutcome(repo, a, b);
+    return { a, b, only_a: 0, only_b: 0, shared: 0 };
+  }
+
+  async planFootprintCleanup(
+    req: FootprintCleanupRequest,
+  ): Promise<FootprintCleanupPlan> {
+    this.footprintCleanupCalls.push({ plan: true, req });
+    if (this.footprintPlanOutcome)
+      return structuredClone(this.footprintPlanOutcome);
+    return {
+      mode: req.mode,
+      actions: [],
+      skipped: [],
+      bytes: 0,
+      folders: 0,
+      branches: 0,
+      discards: 0,
+      repos: 0,
+    };
+  }
+
+  async cleanupFootprint(
+    req: FootprintCleanupRequest,
+  ): Promise<FootprintCleanupResult> {
+    this.footprintCleanupCalls.push({ plan: false, req });
+    if (this.footprintCleanupOutcome)
+      return structuredClone(this.footprintCleanupOutcome);
+    return { done: [], skipped: [], bytes: 0 };
+  }
+
+  async listFootprintArchive(): Promise<FootprintArchived[]> {
+    return structuredClone(this.footprintArchive);
+  }
+
+  async restoreFootprintArchive(
+    repo: string,
+    ref: string,
+  ): Promise<{ branch: string }> {
+    this.footprintRestoreCalls.push({ repo, ref });
+    const hit = this.footprintArchive.find(
+      (a) => a.repo === repo && a.ref === ref,
+    );
+    return { branch: hit?.branch ?? ref.split("/").pop() ?? ref };
+  }
+
   // --- Changes tab / rail: change sets a test can replace, plus every call ---
   /** What getChangeSet serves, by session id; absent reads as an empty set. */
   readonly changeSets = new Map<string, ChangeSet>(
-    Object.entries(fixtureChangeSets).map(([id, cs]) => [id, structuredClone(cs)]),
+    Object.entries(fixtureChangeSets).map(([id, cs]) => [
+      id,
+      structuredClone(cs),
+    ]),
   );
   readonly changeSetCalls: { sessionId: string; vs?: ChangeBaselineId }[] = [];
   /** The signal each getChangeSet call carried, in call order. */
   readonly changeSetSignals: (AbortSignal | undefined)[] = [];
   /** A function lets a test fail or hold back a fetch. An abort rejects the call with an AbortError either way. */
-  changeSetOutcome?: (sessionId: string, vs?: ChangeBaselineId) => Promise<ChangeSet>;
+  changeSetOutcome?: (
+    sessionId: string,
+    vs?: ChangeBaselineId,
+  ) => Promise<ChangeSet>;
   readonly deleteScratchCalls: { sessionId: string; paths: string[] }[] = [];
   /** Undefined deletes every requested path that is scratch in changeSets. */
   deleteScratchOutcome?: DeleteScratchResult;
 
-  async getChangeSet(sessionId: string, vs?: ChangeBaselineId, opts: RequestOptions = {}): Promise<ChangeSet> {
+  async getChangeSet(
+    sessionId: string,
+    vs?: ChangeBaselineId,
+    opts: RequestOptions = {},
+  ): Promise<ChangeSet> {
     this.changeSetCalls.push({ sessionId, vs });
     this.changeSetSignals.push(opts.signal);
-    if (this.changeSetOutcome) return abortable(this.changeSetOutcome(sessionId, vs), opts.signal);
+    if (this.changeSetOutcome)
+      return abortable(this.changeSetOutcome(sessionId, vs), opts.signal);
     const cs = this.changeSets.get(sessionId);
     // As the Router serves it (docs/GIT-STATE-DESIGN.md): with updating,
     // false unless the fixture says otherwise.
     return abortable(
       Promise.resolve(
         cs
-          ? { updating: false, ...structuredClone(cs), baseline: vs ?? cs.baseline }
+          ? {
+              updating: false,
+              ...structuredClone(cs),
+              baseline: vs ?? cs.baseline,
+            }
           : { ...emptyChangeSet(vs), updating: false },
       ),
       opts.signal,
     );
   }
 
-  async deleteScratch(sessionId: string, paths: string[]): Promise<DeleteScratchResult> {
+  async deleteScratch(
+    sessionId: string,
+    paths: string[],
+  ): Promise<DeleteScratchResult> {
     this.deleteScratchCalls.push({ sessionId, paths });
-    if (this.deleteScratchOutcome) return structuredClone(this.deleteScratchOutcome);
+    if (this.deleteScratchOutcome)
+      return structuredClone(this.deleteScratchOutcome);
     const cs = this.changeSets.get(sessionId);
     const result: DeleteScratchResult = { deleted: [], skipped: [] };
     for (const p of paths) {
@@ -1799,9 +2253,14 @@ export class FakeRouterClient implements RouterClient {
     return result;
   }
 
-  async getCommitFileDiff(_sessionId: string, hash: string, path: string): Promise<FileDiff> {
+  async getCommitFileDiff(
+    _sessionId: string,
+    hash: string,
+    path: string,
+  ): Promise<FileDiff> {
     const diff = this.commitFileDiffs[`${hash}:${path}`];
-    if (!diff) throw new Error(`no fixture diff for commit ${hash} path ${path}`);
+    if (!diff)
+      throw new Error(`no fixture diff for commit ${hash} path ${path}`);
     return diff;
   }
 
@@ -1819,14 +2278,24 @@ export class FakeRouterClient implements RouterClient {
    * undefined commits whatever was asked. A function answers per request
    * (one repo committing, another refusing).
    */
-  commitOutcome?: CommitResult | CommitError | ((req: CommitRequest) => CommitResult | CommitError | undefined);
+  commitOutcome?:
+    | CommitResult
+    | CommitError
+    | ((req: CommitRequest) => CommitResult | CommitError | undefined);
   readonly commitCalls: { sessionId: string; req: CommitRequest }[] = [];
   undoOutcome?: UndoCommitResult;
   readonly undoCalls: { sessionId: string; hash: string; repo?: string }[] = [];
-  draftOutcome: CommitDraft | CommitError = { message: "deploy: detect Ubuntu 24.04 runners by codename" };
-  readonly draftCalls: { sessionId: string; paths?: string[]; repo?: string }[] = [];
+  draftOutcome: CommitDraft | CommitError = {
+    message: "deploy: detect Ubuntu 24.04 runners by codename",
+  };
+  readonly draftCalls: {
+    sessionId: string;
+    paths?: string[];
+    repo?: string;
+  }[] = [];
   /** A function answers per request, and lets a test hold the answer back (Landing… stays up until it resolves). */
-  landOutcome: LandResult | ((req: LandRequest) => LandResult | Promise<LandResult>) = {
+  landOutcome:
+    LandResult | ((req: LandRequest) => LandResult | Promise<LandResult>) = {
     outcome: "landed",
     branch: "mads/session/session-isolated",
     base: "main",
@@ -1837,22 +2306,41 @@ export class FakeRouterClient implements RouterClient {
   /** Every landSession request, with its session (landCalls keeps the bare ids older tests read). */
   readonly landRequests: { sessionId: string; req: LandRequest }[] = [];
   /** What getLandPreview answers; a function answers per request (a changed base reloads it). */
-  landPreview: LandPreview | ((opts: { repo?: string; base?: string }) => LandPreview) = structuredClone(fixtureLandPreview);
-  readonly landPreviewCalls: { sessionId: string; repo?: string; base?: string }[] = [];
-  landDraftOutcome: CommitDraft | CommitError = { message: "deploy: detect Ubuntu runners by codename" };
-  readonly landDraftCalls: { sessionId: string; repo?: string; base?: string }[] = [];
+  landPreview:
+    LandPreview | ((opts: { repo?: string; base?: string }) => LandPreview) =
+    structuredClone(fixtureLandPreview);
+  readonly landPreviewCalls: {
+    sessionId: string;
+    repo?: string;
+    base?: string;
+  }[] = [];
+  landDraftOutcome: CommitDraft | CommitError = {
+    message: "deploy: detect Ubuntu runners by codename",
+  };
+  readonly landDraftCalls: {
+    sessionId: string;
+    repo?: string;
+    base?: string;
+  }[] = [];
 
-  async getWorktreeStatus(_sessionId: string, _repo?: string): Promise<WorktreeStatus> {
+  async getWorktreeStatus(
+    _sessionId: string,
+    _repo?: string,
+  ): Promise<WorktreeStatus> {
     return structuredClone(this.worktreeStatus);
   }
 
-  async getCommitPlan(sessionId: string, opts: RequestOptions = {}): Promise<CommitPlan> {
+  async getCommitPlan(
+    sessionId: string,
+    opts: RequestOptions = {},
+  ): Promise<CommitPlan> {
     if (opts.signal?.aborted) throw abortError();
     this.commitPlanCalls.push(sessionId);
     const plan = structuredClone(this.commitPlan ?? this.planFromStatus());
     // The Router lists move targets only when there's something to move;
     // unset, a file can move into any of the plan's repos.
-    if (plan.outside.length > 0) plan.move_targets ??= plan.repos.map((r) => r.root);
+    if (plan.outside.length > 0)
+      plan.move_targets ??= plan.repos.map((r) => r.root);
     else delete plan.move_targets;
     return plan;
   }
@@ -1869,7 +2357,11 @@ export class FakeRouterClient implements RouterClient {
     { path: "ui/" },
     { path: "ui/src/" },
   ];
-  readonly moveFolderCalls: { sessionId: string; repo: string; ext?: string }[] = [];
+  readonly moveFolderCalls: {
+    sessionId: string;
+    repo: string;
+    ext?: string;
+  }[] = [];
 
   /**
    * Moves the file the way the Router records it: gone from the plan's
@@ -1878,14 +2370,24 @@ export class FakeRouterClient implements RouterClient {
    */
   async moveFile(sessionId: string, req: MoveRequest): Promise<MoveResult> {
     this.moveCalls.push({ sessionId, req });
-    const out = typeof this.moveOutcome === "function" ? this.moveOutcome(req) : this.moveOutcome;
+    const out =
+      typeof this.moveOutcome === "function"
+        ? this.moveOutcome(req)
+        : this.moveOutcome;
     if (out) throw new MoveRefusedError(out, out.code === "failed" ? 500 : 409);
     const plan = (this.commitPlan ??= this.planFromStatus());
     const entry = plan.outside.find((f) => f.path === req.path);
-    if (!entry) throw new MoveRefusedError({ code: "missing", error: "That file isn't there any more." }, 404);
+    if (!entry)
+      throw new MoveRefusedError(
+        { code: "missing", error: "That file isn't there any more." },
+        404,
+      );
     plan.outside = plan.outside.filter((f) => f !== entry);
     const name = req.path.slice(req.path.lastIndexOf("/") + 1);
-    const rel = `${(req.dir ?? "").replace(/^\/+|\/+$/g, "")}/${name}`.replace(/^\//, "");
+    const rel = `${(req.dir ?? "").replace(/^\/+|\/+$/g, "")}/${name}`.replace(
+      /^\//,
+      "",
+    );
     let repo = plan.repos.find((r) => r.root === req.repo);
     if (!repo) {
       repo = { root: req.repo, files: [] };
@@ -1897,29 +2399,50 @@ export class FakeRouterClient implements RouterClient {
 
   // --- Push (COMMIT-LAND-PUSH D5) ---
   /** What getPushPreview answers; a function answers per request (a second call after "moved"). */
-  pushPreview: PushPreview | ((opts: { repo?: string; target?: PushTarget }) => PushPreview) =
+  pushPreview:
+    | PushPreview
+    | ((opts: { repo?: string; target?: PushTarget }) => PushPreview) =
     structuredClone(fixturePushPreview);
-  readonly pushPreviewCalls: { sessionId: string; repo?: string; target?: PushTarget }[] = [];
+  readonly pushPreviewCalls: {
+    sessionId: string;
+    repo?: string;
+    target?: PushTarget;
+  }[] = [];
   /** Unset, the push goes through: every commit the preview listed, and the pushed checkout's `ahead` drops to 0. */
   pushOutcome?: PushResult | ((req: PushRequest) => PushResult);
   readonly pushCalls: { sessionId: string; req: PushRequest }[] = [];
 
   async getPushPreview(
     sessionId: string,
-    { signal, ...opts }: { repo?: string; target?: PushTarget } & RequestOptions = {},
+    {
+      signal,
+      ...opts
+    }: { repo?: string; target?: PushTarget } & RequestOptions = {},
   ): Promise<PushPreview> {
     if (signal?.aborted) throw abortError();
     this.pushPreviewCalls.push({ sessionId, ...opts });
-    return structuredClone(typeof this.pushPreview === "function" ? this.pushPreview(opts) : this.pushPreview);
+    return structuredClone(
+      typeof this.pushPreview === "function"
+        ? this.pushPreview(opts)
+        : this.pushPreview,
+    );
   }
 
   async pushSession(sessionId: string, req: PushRequest): Promise<PushResult> {
     this.pushCalls.push({ sessionId, req });
-    const out = typeof this.pushOutcome === "function" ? this.pushOutcome(req) : this.pushOutcome;
+    const out =
+      typeof this.pushOutcome === "function"
+        ? this.pushOutcome(req)
+        : this.pushOutcome;
     if (out) return structuredClone(out);
-    const preview = typeof this.pushPreview === "function" ? this.pushPreview(req) : this.pushPreview;
+    const preview =
+      typeof this.pushPreview === "function"
+        ? this.pushPreview(req)
+        : this.pushPreview;
     const repos = this.sessionRepos[sessionId];
-    const pushed = repos?.find((r) => (req.repo ? r.root === req.repo : r.primary)) ?? repos?.[0];
+    const pushed =
+      repos?.find((r) => (req.repo ? r.root === req.repo : r.primary)) ??
+      repos?.[0];
     if (pushed) {
       const wt = req.target === "base" ? pushed.base_worktree : pushed.worktree;
       if (wt) wt.ahead = 0;
@@ -1946,7 +2469,10 @@ export class FakeRouterClient implements RouterClient {
   /** The signal each getSessionRepos call carried, in call order. */
   readonly sessionReposSignals: (AbortSignal | undefined)[] = [];
 
-  async getSessionRepos(sessionId: string, opts: RequestOptions = {}): Promise<SessionRepoState[]> {
+  async getSessionRepos(
+    sessionId: string,
+    opts: RequestOptions = {},
+  ): Promise<SessionRepoState[]> {
     if (opts.signal?.aborted) throw abortError();
     this.sessionReposCalls.push(sessionId);
     this.sessionReposSignals.push(opts.signal);
@@ -1961,17 +2487,27 @@ export class FakeRouterClient implements RouterClient {
   /** Sessions whose GET /repos omits the git state headers (an older Router). */
   readonly sessionReposLegacy = new Set<string>();
 
-  async getSessionReposState(sessionId: string, opts: RequestOptions = {}): Promise<SessionReposAnswer> {
+  async getSessionReposState(
+    sessionId: string,
+    opts: RequestOptions = {},
+  ): Promise<SessionReposAnswer> {
     // Through getSessionRepos, so a test's spy on it sees every read.
     const repos = await this.getSessionRepos(sessionId, opts);
-    if (this.sessionReposLegacy.has(sessionId)) return { repos, updating: false, gitState: false };
-    return { repos, updating: this.sessionReposUpdating.has(sessionId), computedAt: new Date().toISOString(), gitState: true };
+    if (this.sessionReposLegacy.has(sessionId))
+      return { repos, updating: false, gitState: false };
+    return {
+      repos,
+      updating: this.sessionReposUpdating.has(sessionId),
+      computedAt: new Date().toISOString(),
+      gitState: true,
+    };
   }
 
   async getRepoState(path: string): Promise<RepoWorktree> {
     for (const set of Object.values(this.sessionRepos)) {
       for (const r of set) {
-        for (const wt of [r.worktree, r.base_worktree]) if (wt?.path === path) return structuredClone(wt);
+        for (const wt of [r.worktree, r.base_worktree])
+          if (wt?.path === path) return structuredClone(wt);
       }
     }
     throw new Error(`fixture repo state not found: ${path}`);
@@ -1982,7 +2518,11 @@ export class FakeRouterClient implements RouterClient {
    * bus (tests stub EventSource with FakeEventSource), as the Router does
    * once a repo's ref files settle.
    */
-  static emitRepoChanged(gitDir: string, repo = gitDir.replace(/\/\.git\/?$/, ""), seq = ++repoChangedSeq): void {
+  static emitRepoChanged(
+    gitDir: string,
+    repo = gitDir.replace(/\/\.git\/?$/, ""),
+    seq = ++repoChangedSeq,
+  ): void {
     const data = JSON.stringify({
       seq,
       type: "repo.changed",
@@ -1991,7 +2531,8 @@ export class FakeRouterClient implements RouterClient {
       payload: { repo, git_dir: gitDir },
     });
     for (const source of FakeEventSource.instances) {
-      if (!source.closed && source.url.includes("repo.changed")) source.emit("repo.changed", data);
+      if (!source.closed && source.url.includes("repo.changed"))
+        source.emit("repo.changed", data);
     }
   }
 
@@ -2003,7 +2544,12 @@ export class FakeRouterClient implements RouterClient {
   static emitGitStateUpdated(
     sessionId: string,
     parts: GitStatePart[],
-    opts: { changed?: GitStatePart[]; generation?: number; seq?: number; baseline?: ChangeBaselineId } = {},
+    opts: {
+      changed?: GitStatePart[];
+      generation?: number;
+      seq?: number;
+      baseline?: ChangeBaselineId;
+    } = {},
   ): void {
     const payload: GitStateUpdatedPayload = {
       session_id: sessionId,
@@ -2021,12 +2567,19 @@ export class FakeRouterClient implements RouterClient {
       payload,
     });
     for (const source of FakeEventSource.instances) {
-      if (!source.closed && source.url.includes("session.git_state_updated")) source.emit("session.git_state_updated", data);
+      if (!source.closed && source.url.includes("session.git_state_updated"))
+        source.emit("session.git_state_updated", data);
     }
   }
 
-  async getMoveFolders(sessionId: string, repo: string, ext?: string): Promise<MoveFolder[]> {
-    this.moveFolderCalls.push(ext ? { sessionId, repo, ext } : { sessionId, repo });
+  async getMoveFolders(
+    sessionId: string,
+    repo: string,
+    ext?: string,
+  ): Promise<MoveFolder[]> {
+    this.moveFolderCalls.push(
+      ext ? { sessionId, repo, ext } : { sessionId, repo },
+    );
     return structuredClone(this.moveFolders);
   }
 
@@ -2050,36 +2603,72 @@ export class FakeRouterClient implements RouterClient {
   readonly refreshWorktreeCountsCalls: string[] = [];
   /** A function lets a test hold back or fail a refresh. An abort rejects the call with an AbortError either way. */
   refreshWorktreeCountsOutcome?: (sessionId: string) => Promise<void>;
-  async refreshWorktreeCounts(sessionId: string, opts: RequestOptions = {}): Promise<void> {
+  async refreshWorktreeCounts(
+    sessionId: string,
+    opts: RequestOptions = {},
+  ): Promise<void> {
     this.refreshWorktreeCountsCalls.push(sessionId);
     if (this.refreshWorktreeCountsOutcome) {
-      return abortable(this.refreshWorktreeCountsOutcome(sessionId), opts.signal);
+      return abortable(
+        this.refreshWorktreeCountsOutcome(sessionId),
+        opts.signal,
+      );
     }
     if (opts.signal?.aborted) throw abortError();
   }
 
-  readonly revalidateGitStateCalls: { sessionId: string; req: GitStateRevalidate }[] = [];
+  readonly revalidateGitStateCalls: {
+    sessionId: string;
+    req: GitStateRevalidate;
+  }[] = [];
   /** A function lets a test hold back a revalidate's answer (or announce before it). */
-  revalidateGitStateOutcome?: (sessionId: string, req: GitStateRevalidate) => Promise<void>;
-  async revalidateGitState(sessionId: string, req: GitStateRevalidate, opts: RequestOptions = {}): Promise<void> {
+  revalidateGitStateOutcome?: (
+    sessionId: string,
+    req: GitStateRevalidate,
+  ) => Promise<void>;
+  async revalidateGitState(
+    sessionId: string,
+    req: GitStateRevalidate,
+    opts: RequestOptions = {},
+  ): Promise<void> {
     this.revalidateGitStateCalls.push({ sessionId, req });
-    if (this.revalidateGitStateOutcome) return abortable(this.revalidateGitStateOutcome(sessionId, req), opts.signal);
+    if (this.revalidateGitStateOutcome)
+      return abortable(
+        this.revalidateGitStateOutcome(sessionId, req),
+        opts.signal,
+      );
     if (opts.signal?.aborted) throw abortError();
   }
 
-  async commitSession(sessionId: string, req: CommitRequest): Promise<CommitResult> {
+  async commitSession(
+    sessionId: string,
+    req: CommitRequest,
+  ): Promise<CommitResult> {
     this.commitCalls.push({ sessionId, req });
-    const out = typeof this.commitOutcome === "function" ? this.commitOutcome(req) : this.commitOutcome;
-    if (out && "code" in out) throw new CommitRefusedError(out, out.code === "git_failed" ? 422 : 400);
+    const out =
+      typeof this.commitOutcome === "function"
+        ? this.commitOutcome(req)
+        : this.commitOutcome;
+    if (out && "code" in out)
+      throw new CommitRefusedError(out, out.code === "git_failed" ? 422 : 400);
     if (out) return out;
     const plan = this.commitPlan ?? this.planFromStatus();
-    const repo = req.repo ? plan.repos.find((r) => r.root === req.repo) : (plan.repos.find((r) => r.primary) ?? plan.repos[0]);
+    const repo = req.repo
+      ? plan.repos.find((r) => r.root === req.repo)
+      : (plan.repos.find((r) => r.primary) ?? plan.repos[0]);
     if (req.repo && !repo) {
-      throw new CommitRefusedError({ code: "unknown_repo", error: "That repo isn't one this session works in." }, 400);
+      throw new CommitRefusedError(
+        {
+          code: "unknown_repo",
+          error: "That repo isn't one this session works in.",
+        },
+        400,
+      );
     }
     const paths = req.paths?.length
       ? req.paths
-      : (repo?.files.filter((f) => f.mine).map((f) => f.path) ?? this.worktreeStatus.files.map((f) => f.path));
+      : (repo?.files.filter((f) => f.mine).map((f) => f.path) ??
+        this.worktreeStatus.files.map((f) => f.path));
     return {
       hash: "a41c09e5d2",
       message: req.message || "drafted",
@@ -2089,13 +2678,23 @@ export class FakeRouterClient implements RouterClient {
     };
   }
 
-  async undoCommit(sessionId: string, hash: string, repo?: string): Promise<UndoCommitResult> {
+  async undoCommit(
+    sessionId: string,
+    hash: string,
+    repo?: string,
+  ): Promise<UndoCommitResult> {
     this.undoCalls.push(repo ? { sessionId, hash, repo } : { sessionId, hash });
     return this.undoOutcome ?? { undone: true, hash };
   }
 
-  async draftCommitMessage(sessionId: string, paths?: string[], repo?: string): Promise<CommitDraft> {
-    this.draftCalls.push(repo ? { sessionId, paths, repo } : { sessionId, paths });
+  async draftCommitMessage(
+    sessionId: string,
+    paths?: string[],
+    repo?: string,
+  ): Promise<CommitDraft> {
+    this.draftCalls.push(
+      repo ? { sessionId, paths, repo } : { sessionId, paths },
+    );
     const out = this.draftOutcome;
     if ("code" in out) throw new CommitRefusedError(out, 409);
     return out;
@@ -2114,7 +2713,10 @@ export class FakeRouterClient implements RouterClient {
   ): Promise<LandPreview> {
     if (signal?.aborted) throw abortError();
     this.landPreviewCalls.push({ sessionId, ...opts });
-    const out = typeof this.landPreview === "function" ? this.landPreview(opts) : this.landPreview;
+    const out =
+      typeof this.landPreview === "function"
+        ? this.landPreview(opts)
+        : this.landPreview;
     const preview = structuredClone(out);
     // A base asked for is the one the preview is about, as the Router answers.
     if (opts.base && typeof this.landPreview !== "function") {
@@ -2124,7 +2726,10 @@ export class FakeRouterClient implements RouterClient {
     return preview;
   }
 
-  async draftLandMessage(sessionId: string, opts: { repo?: string; base?: string } = {}): Promise<CommitDraft> {
+  async draftLandMessage(
+    sessionId: string,
+    opts: { repo?: string; base?: string } = {},
+  ): Promise<CommitDraft> {
     this.landDraftCalls.push({ sessionId, ...opts });
     const out = this.landDraftOutcome;
     if ("code" in out) throw new CommitRefusedError(out, 409);
@@ -2164,7 +2769,10 @@ export class FakeRouterClient implements RouterClient {
     this.toolDiffs.set(toolUseId, diff);
   }
 
-  async getToolDiff(_sessionId: string, toolUseId: string): Promise<ToolDiff | null> {
+  async getToolDiff(
+    _sessionId: string,
+    toolUseId: string,
+  ): Promise<ToolDiff | null> {
     return this.toolDiffs.get(toolUseId) ?? null;
   }
 
@@ -2178,7 +2786,9 @@ export class FakeRouterClient implements RouterClient {
   }
 
   // No server rules to run: echoes the payload as an accepted create.
-  async validateSession(payload: CreateSessionPayload): Promise<SessionValidation> {
+  async validateSession(
+    payload: CreateSessionPayload,
+  ): Promise<SessionValidation> {
     return {
       dir: payload.dir ?? "",
       isolation: payload.isolation ?? "worktree",
@@ -2243,7 +2853,10 @@ export class FakeRouterClient implements RouterClient {
   }
 
   async importConversations(): Promise<ConversationImportResult> {
-    return { imported: fixtureConversationImportScan.total, skipped_existing: 0 };
+    return {
+      imported: fixtureConversationImportScan.total,
+      skipped_existing: 0,
+    };
   }
 
   async importCredentials(): Promise<{ imported: string[] }> {
@@ -2272,7 +2885,8 @@ export class FakeRouterClient implements RouterClient {
     const h = fixtureHarnessInventory.harnesses.find((x) => x.id === id);
     if (!h) throw new Error(`unknown harness: "${id}"`);
     const copy = h.copies.find((c) => c.path === path);
-    if (!copy || copy.desktop_app || copy.unusable) throw new Error(`not a usable copy of this harness: ${path}`);
+    if (!copy || copy.desktop_app || copy.unusable)
+      throw new Error(`not a usable copy of this harness: ${path}`);
     this.harnessPins.set(id, path);
     return this.getHarnesses();
   }
@@ -2293,13 +2907,24 @@ export class FakeRouterClient implements RouterClient {
     const h = fixtureHarnessInventory.harnesses.find((x) => x.id === id);
     if (!h?.update?.argv) throw new Error("no update command for this copy");
     const from = h.copies.find((c) => c.chosen)?.version;
-    const job: HarnessUpdateJob = { harness: id, argv: h.update.argv, state: "running", started_at: new Date().toISOString(), from_version: from };
+    const job: HarnessUpdateJob = {
+      harness: id,
+      argv: h.update.argv,
+      state: "running",
+      started_at: new Date().toISOString(),
+      from_version: from,
+    };
     const action = { id: `act-${id}`, version: 1, ended: false, job };
     this.harnessJobs.set(id, {
       ...action,
       version: 2,
       ended: true,
-      job: { ...job, state: "succeeded", to_version: fixtureHarnessLatest[id]?.version ?? from, output: "updated" },
+      job: {
+        ...job,
+        state: "succeeded",
+        to_version: fixtureHarnessLatest[id]?.version ?? from,
+        output: "updated",
+      },
     });
     return action;
   }
@@ -2309,7 +2934,6 @@ export class FakeRouterClient implements RouterClient {
     if (!j) throw new Error("no such action");
     return j;
   }
-
 
   // --- Update (W7.5 §14.3) ---
   async getVersion(): Promise<VersionInfo> {
@@ -2501,7 +3125,9 @@ export class FakeRouterClient implements RouterClient {
 
   // --- Tasks (session-agnostic) ---
   async listAllTasks(status?: TaskStatus): Promise<Task[]> {
-    return [...this.tasks.values()].filter((t) => !status || t.status === status);
+    return [...this.tasks.values()].filter(
+      (t) => !status || t.status === status,
+    );
   }
 
   // --- Retro ---
@@ -2510,7 +3136,8 @@ export class FakeRouterClient implements RouterClient {
   }
 
   async getRetro(id: string): Promise<Retro> {
-    if (id !== fixtureRetro.id) throw new Error(`fixture retro not found: ${id}`);
+    if (id !== fixtureRetro.id)
+      throw new Error(`fixture retro not found: ${id}`);
     return fixtureRetro;
   }
 
@@ -2526,7 +3153,11 @@ export class FakeRouterClient implements RouterClient {
     throw new Error("not fixtured: rejectDpa");
   }
 
-  async createRetroFollowUpSession(): Promise<{ session: Session; addr: string; tasks: Task[] }> {
+  async createRetroFollowUpSession(): Promise<{
+    session: Session;
+    addr: string;
+    tasks: Task[];
+  }> {
     throw new Error("not fixtured: createRetroFollowUpSession");
   }
 
@@ -2570,29 +3201,44 @@ export class FakeRouterClient implements RouterClient {
   }
 
   async getSessionDelegates(sessionId: string): Promise<Delegate[]> {
-    return this.delegates.filter((d) => d.session_id === sessionId).map((d) => structuredClone(d));
+    return this.delegates
+      .filter((d) => d.session_id === sessionId)
+      .map((d) => structuredClone(d));
   }
 
   async listDelegates(state?: DelegateState): Promise<Delegate[]> {
-    return this.delegates.filter((d) => !state || d.state === state).map((d) => structuredClone(d));
+    return this.delegates
+      .filter((d) => !state || d.state === state)
+      .map((d) => structuredClone(d));
   }
 
   async listDelegatesEndedAfter(endedAfter: string): Promise<Delegate[]> {
     const cutoff = Date.parse(endedAfter);
-    return this.delegates
-      // Waiting ones are live, as the store's LiveOrEndedAfter serves them.
-      .filter((d) => isLiveDelegate(d) || (d.ended_at !== undefined && Date.parse(d.ended_at) >= cutoff))
-      .map((d) => structuredClone(d));
+    return (
+      this.delegates
+        // Waiting ones are live, as the store's LiveOrEndedAfter serves them.
+        .filter(
+          (d) =>
+            isLiveDelegate(d) ||
+            (d.ended_at !== undefined && Date.parse(d.ended_at) >= cutoff),
+        )
+        .map((d) => structuredClone(d))
+    );
   }
 
-  async getDelegateTranscript(sessionId: string, harnessId: string): Promise<DelegateTranscript> {
+  async getDelegateTranscript(
+    sessionId: string,
+    harnessId: string,
+  ): Promise<DelegateTranscript> {
     const t = this.delegateTranscripts.get(`${sessionId}/${harnessId}`);
     return t ? structuredClone(t) : { available: false, messages: [] };
   }
 
   async getSessionLinks(sessionId: string): Promise<Link[]> {
     return [...this.links.values()].filter(
-      (l) => l.granting_session_id === sessionId || l.subject_session_id === sessionId,
+      (l) =>
+        l.granting_session_id === sessionId ||
+        l.subject_session_id === sessionId,
     );
   }
 
@@ -2603,13 +3249,18 @@ export class FakeRouterClient implements RouterClient {
     this.listLinksCalls.push([...sessionIds]);
     const ids = new Set(checkLinkSessionIds(sessionIds));
     // Each link once, in insertion order, like getSessionLinks.
-    return [...this.links.values()].filter((l) => ids.has(l.granting_session_id) || ids.has(l.subject_session_id));
+    return [...this.links.values()].filter(
+      (l) => ids.has(l.granting_session_id) || ids.has(l.subject_session_id),
+    );
   }
 
   async createLink(req: LinkRequest): Promise<Link> {
     if (req.granting_session_id === req.subject_session_id) {
       throw new RouterValidationError([
-        { field: "subject_session_id", message: "a session cannot link to itself" },
+        {
+          field: "subject_session_id",
+          message: "a session cannot link to itself",
+        },
       ]);
     }
     const reverse = [...this.links.values()].find(
@@ -2652,7 +3303,9 @@ export class FakeRouterClient implements RouterClient {
     const cur = this.links.get(id);
     const grants = req.grants ?? (req.preset ? PRESET_GRANTS[req.preset] : []);
     if (grants.length === 0) {
-      throw new RouterValidationError([{ field: "grants", message: "must not be empty" }]);
+      throw new RouterValidationError([
+        { field: "grants", message: "must not be empty" },
+      ]);
     }
     const now = new Date().toISOString();
     const link: Link = {
@@ -2692,7 +3345,13 @@ export const fixtureConfig: Config = {
   concurrency_limit: 3,
   synthesis_debounce_ms: 2000,
   log_retention_days: 30,
-  feature_flags: { multi_repo: false, linked_sessions: false, remote_registry: false, developer: false },
+  feature_flags: {
+    multi_repo: false,
+    linked_sessions: false,
+    remote_registry: false,
+    developer: false,
+    footprint_auto_cleanup: true,
+  },
   onboarding_complete: true,
   platform: "linux",
   fallback_dir: "/home/dev/src/mads",
@@ -2868,9 +3527,21 @@ export const fixtureConversationImportScan: ConversationImportScan = {
  */
 /** GET /harnesses/updates for the fixture device: goose and claude are behind, codex current. */
 export const fixtureHarnessLatest: Record<string, HarnessLatest> = {
-  "claude-code": { version: "2.1.334", checked_at: "2026-12-02T09:00:00Z", source: "npm @anthropic-ai/claude-code" },
-  codex: { version: "0.172.0", checked_at: "2026-12-02T09:00:00Z", source: "npm @openai/codex" },
-  goose: { version: "1.61.1", checked_at: "2026-12-02T09:00:00Z", source: "GitHub aaif-goose/goose" },
+  "claude-code": {
+    version: "2.1.334",
+    checked_at: "2026-12-02T09:00:00Z",
+    source: "npm @anthropic-ai/claude-code",
+  },
+  codex: {
+    version: "0.172.0",
+    checked_at: "2026-12-02T09:00:00Z",
+    source: "npm @openai/codex",
+  },
+  goose: {
+    version: "1.61.1",
+    checked_at: "2026-12-02T09:00:00Z",
+    source: "GitHub aaif-goose/goose",
+  },
 };
 
 export const fixtureHarnessInventory: HarnessInventory = {
@@ -2888,8 +3559,25 @@ export const fixtureHarnessInventory: HarnessInventory = {
       auth: [{ file: ".credentials.json", means: "signed_in", found: true }],
       update: { argv: ["/home/u/.local/bin/claude", "update"] },
       copies: [
-        { path: "/home/u/.local/bin/claude", realpath: "/home/u/.local/share/claude/versions/2.1.322", source: "path", channel: "claude-native", size: 1, mod_time: "2026-11-30T10:00:00Z", version: "2.1.322", chosen: true },
-        { path: "/home/u/.config/Claude/claude-code/2.1.215/claude", realpath: "/home/u/.config/Claude/claude-code/2.1.215/claude", source: "copy", role: "claude-desktop", size: 1, mod_time: "2026-10-01T10:00:00Z", version: "2.1.215" },
+        {
+          path: "/home/u/.local/bin/claude",
+          realpath: "/home/u/.local/share/claude/versions/2.1.322",
+          source: "path",
+          channel: "claude-native",
+          size: 1,
+          mod_time: "2026-11-30T10:00:00Z",
+          version: "2.1.322",
+          chosen: true,
+        },
+        {
+          path: "/home/u/.config/Claude/claude-code/2.1.215/claude",
+          realpath: "/home/u/.config/Claude/claude-code/2.1.215/claude",
+          source: "copy",
+          role: "claude-desktop",
+          size: 1,
+          mod_time: "2026-10-01T10:00:00Z",
+          version: "2.1.215",
+        },
       ],
     },
     {
@@ -2903,8 +3591,28 @@ export const fixtureHarnessInventory: HarnessInventory = {
       config_found: true,
       auth: [{ file: "auth.json", means: "signed_in", found: true }],
       copies: [
-        { path: "/home/u/.local/bin/codex", realpath: "/home/u/.codex/packages/standalone/releases/0.172.0/bin/codex", source: "path", channel: "codex-standalone", size: 1, mod_time: "2026-11-30T10:00:00Z", version: "0.172.0", chosen: true },
-        { path: "/home/u/.codex/packages/app-server-daemon/current/bin/codex", realpath: "/home/u/.codex/packages/app-server-daemon/releases/0.173.0/bin/codex", source: "copy", role: "codex-daemon", channel: "codex-daemon", size: 1, mod_time: "2026-12-01T09:00:00Z", version: "0.173.0" },
+        {
+          path: "/home/u/.local/bin/codex",
+          realpath:
+            "/home/u/.codex/packages/standalone/releases/0.172.0/bin/codex",
+          source: "path",
+          channel: "codex-standalone",
+          size: 1,
+          mod_time: "2026-11-30T10:00:00Z",
+          version: "0.172.0",
+          chosen: true,
+        },
+        {
+          path: "/home/u/.codex/packages/app-server-daemon/current/bin/codex",
+          realpath:
+            "/home/u/.codex/packages/app-server-daemon/releases/0.173.0/bin/codex",
+          source: "copy",
+          role: "codex-daemon",
+          channel: "codex-daemon",
+          size: 1,
+          mod_time: "2026-12-01T09:00:00Z",
+          version: "0.173.0",
+        },
       ],
     },
     {
@@ -2918,15 +3626,62 @@ export const fixtureHarnessInventory: HarnessInventory = {
       config_found: true,
       auth: [{ file: "config.yaml", means: "configured", found: true }],
       copies: [
-        { path: "/home/u/.local/bin/goose", realpath: "/home/u/.local/bin/goose", source: "path", channel: "goose-installer", size: 1, mod_time: "2026-06-01T10:00:00Z", version: "1.45.0", chosen: true },
-        { path: "/usr/bin/goose", realpath: "/usr/lib/goose/Goose", source: "path", channel: "goose-desktop", desktop_app: true, size: 1, mod_time: "2026-10-31T10:00:00Z" },
-        { path: "/usr/lib/goose/resources/bin/goose", realpath: "/usr/lib/goose/resources/bin/goose", source: "location", channel: "goose-desktop", size: 1, mod_time: "2026-10-31T10:00:00Z", version: "1.57.1" },
+        {
+          path: "/home/u/.local/bin/goose",
+          realpath: "/home/u/.local/bin/goose",
+          source: "path",
+          channel: "goose-installer",
+          size: 1,
+          mod_time: "2026-06-01T10:00:00Z",
+          version: "1.45.0",
+          chosen: true,
+        },
+        {
+          path: "/usr/bin/goose",
+          realpath: "/usr/lib/goose/Goose",
+          source: "path",
+          channel: "goose-desktop",
+          desktop_app: true,
+          size: 1,
+          mod_time: "2026-10-31T10:00:00Z",
+        },
+        {
+          path: "/usr/lib/goose/resources/bin/goose",
+          realpath: "/usr/lib/goose/resources/bin/goose",
+          source: "location",
+          channel: "goose-desktop",
+          size: 1,
+          mod_time: "2026-10-31T10:00:00Z",
+          version: "1.57.1",
+        },
       ],
-      notices: [{ code: "versions_differ", text: "2 copies at different versions (1.45.0, 1.57.1); mads uses /home/u/.local/bin/goose" }],
+      notices: [
+        {
+          code: "versions_differ",
+          text: "2 copies at different versions (1.45.0, 1.57.1); mads uses /home/u/.local/bin/goose",
+        },
+      ],
       update: { argv: ["/home/u/.local/bin/goose", "update"] },
     },
-    { id: "hermes", display_name: "Hermes Agent", adapter: "hermes", bin: "hermes-acp", copies: [], config_home: "/home/u/.hermes", config_found: false, auth: [{ file: "auth.json", means: "signed_in", found: false }] },
-    { id: "kiro-cli", display_name: "Kiro CLI", adapter: "kiro-cli", bin: "kiro-cli", copies: [], config_home: "/home/u/.kiro", config_found: false },
+    {
+      id: "hermes",
+      display_name: "Hermes Agent",
+      adapter: "hermes",
+      bin: "hermes-acp",
+      copies: [],
+      config_home: "/home/u/.hermes",
+      config_found: false,
+      auth: [{ file: "auth.json", means: "signed_in", found: false }],
+    },
+    {
+      id: "kiro-cli",
+      display_name: "Kiro CLI",
+      adapter: "kiro-cli",
+      bin: "kiro-cli",
+      copies: [],
+      config_home: "/home/u/.kiro",
+      config_found: false,
+    },
     {
       id: "qwen",
       display_name: "Qwen Code",
@@ -2946,13 +3701,21 @@ export const fixtureHarnessInventory: HarnessInventory = {
       copies: [],
       config_home: "/home/u/.copilot",
       config_found: true,
-      notices: [{ code: "config_without_binary", text: "/home/u/.copilot exists but no copilot was found: uninstalled, or installed somewhere mads doesn't look" }],
+      notices: [
+        {
+          code: "config_without_binary",
+          text: "/home/u/.copilot exists but no copilot was found: uninstalled, or installed somewhere mads doesn't look",
+        },
+      ],
     },
   ],
 };
 
 /** The inventory with pins applied the way the Router applies them. */
-export function applyHarnessPins(inv: HarnessInventory, pins: Map<string, string>): HarnessInventory {
+export function applyHarnessPins(
+  inv: HarnessInventory,
+  pins: Map<string, string>,
+): HarnessInventory {
   return {
     ...inv,
     harnesses: inv.harnesses.map((h): Harness => {
@@ -2965,7 +3728,12 @@ export function applyHarnessPins(inv: HarnessInventory, pins: Map<string, string
         chosen_by: "pin",
         copies: h.copies.map((c) => ({ ...c, chosen: c.path === pin })),
         notices: (h.notices ?? []).map((n) =>
-          n.code === "versions_differ" ? { ...n, text: n.text.replace(/mads uses .*$/, `mads uses ${pin}`) } : n,
+          n.code === "versions_differ"
+            ? {
+                ...n,
+                text: n.text.replace(/mads uses .*$/, `mads uses ${pin}`),
+              }
+            : n,
         ),
       };
     }),
@@ -2997,8 +3765,10 @@ export const fixturePreflightChecks: PreflightCheck[] = [
     healthy: false,
     warning: true,
     optional: true,
-    purpose: "Lets Land and pipelines merge code edits that touch the same file automatically.",
-    detail: "not installed — merges use plain git, which stops on any two edits to the same lines or next to each other",
+    purpose:
+      "Lets Land and pipelines merge code edits that touch the same file automatically.",
+    detail:
+      "not installed — merges use plain git, which stops on any two edits to the same lines or next to each other",
     fix_hint:
       "Optional. Install with `brew install mergiraf`, or download the release binary for your system from https://codeberg.org/mergiraf/mergiraf/releases and put it on your PATH.",
     install_url: "https://codeberg.org/mergiraf/mergiraf/releases",
@@ -3006,7 +3776,11 @@ export const fixturePreflightChecks: PreflightCheck[] = [
   },
 ];
 
-export const fixtureVersionInfo: VersionInfo = { version: "0.1.0-dev", dirty: false, stamped: true };
+export const fixtureVersionInfo: VersionInfo = {
+  version: "0.1.0-dev",
+  dirty: false,
+  stamped: true,
+};
 
 export const fixtureUpdateCheckResult: UpdateCheckResult = {
   current_version: "0.1.0-dev",
@@ -3016,7 +3790,8 @@ export const fixtureUpdateCheckResult: UpdateCheckResult = {
 /** GET /update/status for a Router with nothing to update: no check yet, nothing staged, no mads up. */
 export const fixtureUpdateStatus: UpdateStatus = {
   current_version: "0.1.0-dev",
-  manifest_url: "https://github.com/DrewGitsIt/mads/releases/latest/download/manifest.json",
+  manifest_url:
+    "https://github.com/DrewGitsIt/mads/releases/latest/download/manifest.json",
   check: null,
   stage: { phase: "idle", done: 0, total: 0 },
   supervisor: { present: false, switch: null },

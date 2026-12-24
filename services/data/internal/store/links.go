@@ -1129,8 +1129,13 @@ func (l *Links) drain(ctx context.Context, id string, deferred bool) ([]contract
 func (l *Links) DeferredCounts(ctx context.Context) (map[string]int, error) {
 	out := map[string]int{}
 	rows, err := l.log.db.QueryContext(ctx,
-		`SELECT k.granting_session_id, COUNT(*) FROM link_digests d
-		 JOIN links k ON k.id = d.link_id WHERE d.deferred = 1 AND d.discarded_at = '' GROUP BY k.granting_session_id`)
+		`SELECT recipient, COUNT(*) FROM (
+		   SELECT k.granting_session_id AS recipient FROM link_digests d
+		   JOIN links k ON k.id = d.link_id WHERE d.deferred = 1 AND d.discarded_at = ''
+		   UNION ALL
+		   SELECT recipient_session_id FROM link_digests
+		   WHERE link_id IS NULL AND deferred = 1 AND discarded_at = '' AND recipient_session_id != ''
+		 ) GROUP BY recipient`)
 	if err != nil {
 		return nil, err
 	}
@@ -1199,13 +1204,38 @@ func (l *Links) HeldUpdates(ctx context.Context, sessionID string) (contracts.He
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return out, err
 	}
+	// System notes (queued for this session by a mads-system-* sender) have
+	// no link: the source is the name, and the row opens nothing.
+	srows, err := l.log.db.QueryContext(ctx,
+		`SELECT id, source, text, created_at, attribution, discarded_at FROM link_digests
+		 WHERE link_id IS NULL AND recipient_session_id = ? AND deferred = 1 ORDER BY id`, sessionID)
+	if err != nil {
+		return out, err
+	}
+	for srows.Next() {
+		var (
+			r                            row
+			createdAt, attrib, discarded string
+		)
+		if err := srows.Scan(&r.ID, &r.SourceName, &r.Text, &createdAt, &attrib, &discarded); err != nil {
+			_ = srows.Close()
+			return out, err
+		}
+		r.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdAt)
+		r.System, r.Kind = true, systemNoteKind
+		r.discarded = discarded != ""
+		all = append(all, r)
+	}
+	if err := errors.Join(srows.Err(), srows.Close()); err != nil {
+		return out, err
+	}
 	// created_at, not id: a re-queued entry (a failed flush) gets a new id
 	// but keeps when it was pushed. Parsed, since RFC3339Nano text doesn't
 	// sort.
 	sort.SliceStable(all, func(i, j int) bool { return all[i].CreatedAt.Before(all[j].CreatedAt) })
 	names := map[string]string{}
 	for _, r := range all {
-		if r.SourceName == "" {
+		if r.SourceName == "" && !r.System {
 			name, ok := names[r.SourceSessionID]
 			if !ok {
 				if sess, err := l.sessions.Get(ctx, r.SourceSessionID); err == nil {
@@ -1254,8 +1284,9 @@ func (l *Links) setDiscarded(ctx context.Context, ids []int64, discard bool, act
 		for _, id := range ids {
 			var granting, discardedAt string
 			err := tx.QueryRow(
-				`SELECT k.granting_session_id, d.discarded_at FROM link_digests d JOIN links k ON k.id = d.link_id
-				 WHERE d.id = ? AND d.deferred = 1`, id).Scan(&granting, &discardedAt)
+				`SELECT COALESCE(k.granting_session_id, d.recipient_session_id), d.discarded_at
+				 FROM link_digests d LEFT JOIN links k ON k.id = d.link_id
+				 WHERE d.id = ? AND d.deferred = 1 AND (d.link_id IS NULL OR k.id IS NOT NULL)`, id).Scan(&granting, &discardedAt)
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
 			}
@@ -1326,8 +1357,9 @@ func (l *Links) DeleteDigest(ctx context.Context, id int64) (bool, error) {
 			deferred int
 		)
 		err := tx.QueryRow(
-			`SELECT k.granting_session_id, d.deferred FROM link_digests d JOIN links k ON k.id = d.link_id
-			 WHERE d.id = ?`, id).Scan(&granting, &deferred)
+			`SELECT COALESCE(k.granting_session_id, d.recipient_session_id), d.deferred
+			 FROM link_digests d LEFT JOIN links k ON k.id = d.link_id
+			 WHERE d.id = ? AND (d.link_id IS NULL OR k.id IS NOT NULL)`, id).Scan(&granting, &deferred)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

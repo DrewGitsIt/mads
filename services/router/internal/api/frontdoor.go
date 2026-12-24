@@ -14,7 +14,7 @@ var ExemptRoutes = []string{"/", "GET /health"}
 
 // ScopedRoutes are the only patterns a session-scoped token
 // (MADS_ROUTER_TOKEN, D4) reaches: its own session's orchestrate routes,
-// and a message over a link it granted. Each handler is wrapped in
+// a message over a link it granted, and its answer to Footprint's question. Each handler is wrapped in
 // ownSession or ownLink, which hold the token to its own session.
 var ScopedRoutes = []string{
 	"GET /sessions/{id}/orchestrate/subjects",
@@ -23,6 +23,8 @@ var ScopedRoutes = []string{
 	"POST /sessions/{id}/orchestrate/attention",
 	"POST /sessions/{id}/orchestrate/mailbox",
 	"POST /links/{id}/orchestrate/message",
+	// The footprint_reply tool (P10): answering Footprint's question.
+	"POST /sessions/{id}/footprint/reply",
 }
 
 // NewDoor is the Router's front door: the install token on every route but

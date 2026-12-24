@@ -127,7 +127,7 @@ func TestSessionDeleteCascades(t *testing.T) {
 	if _, err := tasks.Get(ctx, task.ID); !errors.Is(err, ErrNotFound) {
 		t.Error("task survived session delete (spec §1: hard delete)")
 	}
-	for _, table := range []string{"file_changes", "commits", "task_leases", "task_deps", "task_notes"} {
+	for _, table := range []string{"task_leases", "task_deps", "task_notes"} {
 		var n int
 		if err := l.db.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&n); err != nil {
 			t.Fatal(err)
@@ -135,6 +135,16 @@ func TestSessionDeleteCascades(t *testing.T) {
 		if n != 0 {
 			t.Errorf("%s: %d rows survived the cascade", table, n)
 		}
+	}
+	// The touch ledger and the commit records are the exceptions: their rows
+	// survive, ownerless.
+	var keptCommits int
+	if err := l.db.QueryRow("SELECT COUNT(*) FROM commits WHERE session_id IS NULL").Scan(&keptCommits); err != nil || keptCommits != 1 {
+		t.Errorf("commits: %d ownerless rows survived, want 1 (err %v)", keptCommits, err)
+	}
+	var kept int
+	if err := l.db.QueryRow("SELECT COUNT(*) FROM file_changes WHERE session_id IS NULL").Scan(&kept); err != nil || kept != 1 {
+		t.Errorf("file_changes: %d ownerless rows survived, want 1 (err %v)", kept, err)
 	}
 	// The event log is append-only: history survives deletion (spec §8).
 	types := eventTypes(t, l, Filter{SessionID: sess.ID, Types: []string{"session.deleted"}})

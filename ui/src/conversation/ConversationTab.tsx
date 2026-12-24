@@ -2417,7 +2417,9 @@ function MissingTranscript({ missing, provider, remote }: { missing: TranscriptM
           <>
             {" "}
             {label ?? "The agent"} deletes transcripts older than its <code>{retention.setting}</code> setting
-            {retention.default_days !== undefined && ` (${retention.default_days} days by default)`}.
+            {retention.days !== undefined
+              ? ` (${retention.days} days${retention.days === retention.default_days ? ", the default" : ""})`
+              : retention.default_days !== undefined && ` (${retention.default_days} days by default)`}.
           </>
         )}
       </p>

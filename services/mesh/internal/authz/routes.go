@@ -114,6 +114,25 @@ var Routes = map[string]Class{
 	// link pills read.
 	"GET /links": View,
 
+	// Footprint (docs/FOOTPRINT-DESIGN.md): this host's repos, branches and
+	// worktree folders, and cleanup that deletes them. Deny over the mesh
+	// until the passive-cleanup redesign settles which of these a paired
+	// device may see or trigger; the user's own UI reaches them locally.
+	"GET /footprint":                      Deny,
+	"POST /footprint/refresh":             Deny,
+	"GET /footprint/plan":                 Deny,
+	"GET /footprint/compare":              Deny,
+	"POST /footprint/cleanup/plan":        Deny,
+	"POST /footprint/cleanup":             Deny,
+	"GET /footprint/archive":              Deny,
+	"POST /footprint/archive/restore":     Deny,
+	"PUT /footprint/keeps":                Deny,
+	"DELETE /footprint/keeps":             Deny,
+	"POST /footprint/ask":                 Deny,
+	"POST /sessions/{id}/footprint/reply": Deny,
+	"GET /footprint/receipts":             Deny,
+	"POST /footprint/receipts/undo":       Deny,
+
 	// Host-scoped reads the conversation view and launchpad make (D3b).
 	"GET /providers":               View,
 	"GET /providers/behaviors":     View,

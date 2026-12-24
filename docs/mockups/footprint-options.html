@@ -1,0 +1,759 @@
+<!doctype html>
+<!--
+  mads — Footprint (local state legibility), options A / B / C
+  ============================================================
+
+  Drew + Claude, 2026-11-09. Answers three questions across every repo:
+    1. Where do I have changes?   (repos, folders, branches)
+    2. What's in main?            (graded verdict with evidence)
+    3. What can I clean up?       (safety, derived from 2 + ownership)
+
+  Scope decisions (Drew, 2026-11-09):
+  - Inventory includes everything in the repos: mads sessions and tasks,
+    harness subagent folders (.claude/worktrees), and folders mads didn't make.
+  - "main" = the repo's central branch (origin/HEAD; typically main).
+  - Artifacts: only logs and test outputs inside the repo's folders. Never /tmp.
+  - Cleanup is in scope. Every delete asks for confirmation (existing precedent).
+  - History rewrites of main are unusual but supported (content checks).
+
+  DATA IS REAL: a prototype scan of ~/repo on 2026-11-09 (143 branches, 9 repos).
+  Agent-triage text in §6 is ILLUSTRATIVE, not produced by an agent.
+
+  Safety colors validated with the dataviz validator against --bg1 (#1c1914):
+  safe #3fa35a / review #e8bb4d / keep #625b50 (+hatch). All-pairs ΔE ≥ 12.7
+  CVD, ≥ 21.4 normal. Keep is < 3:1 vs surface, so it always carries the hatch
+  texture, a text label, and has a table view (option A).
+
+  Tokens: clay / dark (copied from changes-v2.html).
+-->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>mads — Footprint options</title>
+<style>
+  :root {
+    --bg0:#120f0a; --bg1:#1c1914; --bg2:#242019; --bg3:#2f2a23; --bg4:#3c352c;
+    --line:#463e30; --line-soft:#322c23;
+    --text:#ede9df; --text2:#b2aa97; --text3:#8e8674;
+    --accent:#c08552; --accent-soft:rgba(192,133,82,.15); --accent-ink:#241305;
+    --ok:#7cb389; --warn:#d3af5e; --bad:#d2604a; --bad-fg:#dd7a66; --info:#96afc7;
+    /* safety scale (validated, see header) */
+    --safe:#3fa35a; --review:#e8bb4d; --keep:#625b50;
+    --safe-soft:rgba(63,163,90,.16); --review-soft:rgba(232,187,77,.14); --keep-soft:rgba(98,91,80,.28);
+    --hatch:repeating-linear-gradient(135deg, rgba(255,255,255,.13) 0 2px, transparent 2px 6px);
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Ubuntu,Roboto,"Helvetica Neue",sans-serif;
+    --mono:ui-monospace,"SF Mono","Cascadia Code","JetBrains Mono",Menlo,Consolas,monospace;
+    --r:8px; --r-sm:6px; --fs-sm:12px; --fs-body:13px; --fs-ui:14px;
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg0); color:var(--text); font:var(--fs-body)/1.5 var(--sans); }
+  button, select, input { font:inherit; color:inherit; background:none; border:0; }
+  button { cursor:pointer; }
+  code, .mono { font:var(--fs-sm) var(--mono); }
+  code { background:var(--bg2); border-radius:3px; padding:1px 4px; }
+
+  .page { max-width:1440px; margin:0 auto; padding:28px 24px 120px; display:flex; flex-direction:column; gap:28px; }
+  header.intro h1 { font-size:20px; font-weight:650; }
+  header.intro p { color:var(--text2); max-width:110ch; margin-top:8px; }
+  header.intro ul { color:var(--text2); margin:8px 0 0 18px; max-width:110ch; }
+  header.intro li { margin-top:3px; } header.intro b { color:var(--text); }
+  section.block { border:1px solid var(--line-soft); border-radius:var(--r); background:var(--bg1); overflow:hidden; }
+  .block > h2 { font-size:var(--fs-ui); font-weight:650; padding:12px 16px; border-bottom:1px solid var(--line-soft); }
+  .block > h2 .sub { font-weight:500; color:var(--text3); font-size:var(--fs-sm); margin-left:8px; }
+  .note { padding:12px 16px; color:var(--text2); border-top:1px solid var(--line-soft); font-size:var(--fs-sm); }
+  .note li { margin-left:18px; margin-top:3px; } .note b { color:var(--text); }
+  .note .q { color:var(--accent); font-weight:600; }
+
+  /* ---- legend / vocabulary ---- */
+  .vocab { display:grid; grid-template-columns:repeat(3,1fr); gap:0; }
+  .vocab > div { padding:12px 16px; border-right:1px solid var(--line-soft); }
+  .vocab > div:last-child { border-right:0; }
+  .vocab h3 { font-size:var(--fs-sm); color:var(--text3); font-weight:600; text-transform:uppercase; letter-spacing:.04em; margin-bottom:6px; }
+  .vocab dl { display:grid; grid-template-columns:auto 1fr; gap:5px 10px; align-items:baseline; font-size:var(--fs-sm); }
+  .vocab dd { color:var(--text2); }
+
+  /* ---- shared chips ---- */
+  .safety { display:inline-flex; align-items:center; gap:5px; font-size:11.5px; font-weight:600; border-radius:999px; padding:1px 8px 1px 6px; white-space:nowrap; }
+  .safety .ic { font-size:11px; width:12px; text-align:center; }
+  .safety.safe { background:var(--safe-soft); color:#8fd19f; }
+  .safety.review { background:var(--review-soft); color:var(--review); }
+  .safety.keep { background:var(--keep-soft); color:var(--text2); }
+  .safety.primary { background:var(--bg3); color:var(--text3); }
+  .verdict { font-size:11.5px; color:var(--text2); white-space:nowrap; }
+  .verdict b { color:var(--text); font-weight:600; }
+  .owner { display:inline-flex; align-items:center; gap:5px; font-size:11.5px; color:var(--text2); white-space:nowrap; }
+  .og { display:inline-grid; place-items:center; width:18px; height:18px; border-radius:4px; background:var(--bg3); font:600 10px var(--mono); color:var(--text2); flex-shrink:0; }
+  .og.subagent { background:#2b3340; color:var(--info); }
+  .og.session { background:var(--accent-soft); color:var(--accent); }
+  .og.unknown { background:var(--bg3); color:var(--text3); border:1px dashed var(--line); }
+  .og.branch { background:transparent; border:1px solid var(--line); color:var(--text3); }
+  .og.primary { background:var(--bg4); color:var(--text); }
+
+  .btn { border:1px solid var(--line); border-radius:var(--r-sm); padding:3px 10px; font-size:var(--fs-sm); color:var(--text); background:var(--bg2); white-space:nowrap; }
+  .btn:hover { background:var(--bg3); }
+  .btn.primary { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); font-weight:600; }
+  .btn.danger { color:var(--bad-fg); border-color:color-mix(in srgb,var(--bad) 50%,var(--line)); }
+  .btn.ghost { background:none; border-color:transparent; color:var(--text2); }
+  .btn.ghost:hover { background:var(--bg2); color:var(--text); }
+  .link { color:var(--accent); cursor:pointer; } .link:hover { text-decoration:underline; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:var(--r-sm); overflow:hidden; }
+  .seg button { padding:3px 10px; font-size:var(--fs-sm); color:var(--text2); border-right:1px solid var(--line); white-space:nowrap; }
+  .seg button:last-child { border-right:0; }
+  .seg button[aria-pressed=true] { background:var(--bg3); color:var(--text); }
+  .seg .n { color:var(--text3); margin-left:4px; font-variant-numeric:tabular-nums; }
+  .lbl { color:var(--text3); font-size:var(--fs-sm); }
+  .spacer { flex:1; }
+  .num { font-variant-numeric:tabular-nums; }
+
+  /* ---- app frame ---- */
+  .app { display:flex; height:860px; background:var(--bg0); }
+  .iconrail { width:52px; border-right:1px solid var(--line-soft); background:var(--bg1); display:flex; flex-direction:column; align-items:center; padding:10px 0; gap:6px; flex-shrink:0; }
+  .iconrail .it { width:36px; height:36px; border-radius:8px; display:grid; place-items:center; color:var(--text3); font-size:16px; position:relative; }
+  .iconrail .it.on { background:var(--accent-soft); color:var(--accent); }
+  .iconrail .it .badge { position:absolute; right:-3px; bottom:-2px; font:600 9px var(--mono); background:var(--bg3); color:var(--text2); border:1px solid var(--line); border-radius:999px; padding:0 4px; }
+  .iconrail .it .dot { position:absolute; right:3px; top:3px; width:7px; height:7px; border-radius:50%; background:var(--review); box-shadow:0 0 0 2px var(--bg1); }
+  .iconrail .sep { flex:1; }
+  .surface { flex:1; min-width:0; display:flex; flex-direction:column; }
+  .shead { display:flex; align-items:center; gap:12px; padding:12px 16px 10px; border-bottom:1px solid var(--line-soft); }
+  .shead h3 { font-size:16px; font-weight:650; }
+  .shead .meta { color:var(--text3); font-size:var(--fs-sm); }
+
+  /* ---- stat tiles ---- */
+  .tiles { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; padding:12px 16px; border-bottom:1px solid var(--line-soft); }
+  .tile { background:var(--bg1); border:1px solid var(--line-soft); border-radius:var(--r); padding:10px 12px; position:relative; overflow:hidden; }
+  .tile .k { font-size:11.5px; color:var(--text3); display:flex; align-items:center; gap:6px; }
+  .tile .k .sw { width:10px; height:10px; border-radius:3px; }
+  .tile .v { font-size:22px; font-weight:650; margin-top:2px; font-variant-numeric:tabular-nums; }
+  .tile .s { font-size:var(--fs-sm); color:var(--text2); }
+  .sw.safe { background:var(--safe); } .sw.review { background:var(--review); } .sw.keep { background:var(--keep); background-image:var(--hatch); } .sw.primary { background:var(--bg4); }
+
+  /* ---- toolbar ---- */
+  .toolbar { display:flex; align-items:center; gap:10px; padding:8px 16px; border-bottom:1px solid var(--line-soft); flex-wrap:wrap; }
+  .search { background:var(--bg2); border:1px solid var(--line); border-radius:var(--r-sm); padding:3px 8px; width:220px; font-size:var(--fs-sm); color:var(--text); }
+
+  /* ---- option A: ledger ---- */
+  .ledger { flex:1; overflow:auto; position:relative; }
+  .repo { border-bottom:1px solid var(--line-soft); }
+  .rh { display:grid; grid-template-columns:14px minmax(160px,auto) 1fr 220px auto; gap:12px; align-items:center; padding:9px 16px; background:var(--bg1); position:sticky; top:0; z-index:2; cursor:pointer; }
+  .rh .caret { color:var(--text3); font-size:10px; }
+  .rh .name { font-weight:650; font-size:var(--fs-ui); }
+  .rh .central { font-size:var(--fs-sm); color:var(--text3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .rh .central b { color:var(--text2); font-weight:600; font-family:var(--mono); font-size:11.5px; }
+  .rh .central .warnt { color:var(--review); }
+  .stack { display:flex; height:10px; gap:2px; border-radius:3px; overflow:hidden; }
+  .stack span { display:block; height:100%; min-width:2px; }
+  .stack .safe { background:var(--safe); } .stack .review { background:var(--review); } .stack .keep { background:var(--keep); background-image:var(--hatch); }
+  .rh .tot { font-size:var(--fs-sm); color:var(--text2); white-space:nowrap; text-align:right; }
+  .sgrp { display:grid; grid-template-columns:28px 1fr auto; gap:8px; align-items:center; padding:5px 16px 5px 30px; border-top:1px solid var(--line-soft); background:color-mix(in srgb,var(--bg1) 55%,var(--bg0)); cursor:pointer; }
+  .sgrp .t { font-size:var(--fs-sm); font-weight:600; }
+  .sgrp .t .d { color:var(--text3); font-weight:400; margin-left:6px; }
+  .sgrp .r { font-size:var(--fs-sm); color:var(--text2); display:flex; gap:10px; align-items:center; }
+  table.rows { width:100%; border-collapse:collapse; }
+  table.rows td { padding:5px 8px; border-top:1px solid var(--line-soft); vertical-align:middle; font-size:var(--fs-sm); }
+  table.rows tr:hover td { background:var(--bg2); }
+  table.rows tr.sel td { background:var(--accent-soft); }
+  table.rows td.cb { width:34px; padding-left:16px; }
+  table.rows td.cb input { accent-color:var(--accent); }
+  table.rows td.cb input:disabled { opacity:.3; }
+  table.rows td.nm { min-width:0; max-width:420px; }
+  .nm .l1 { color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .nm .l2 { font:11px var(--mono); color:var(--text3); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  td.size { width:150px; }
+  .sz { display:grid; grid-template-columns:70px 1fr; gap:6px; align-items:center; }
+  .sz .bar { height:6px; background:var(--bg3); border-radius:3px; overflow:hidden; }
+  .sz .bar span { display:block; height:100%; background:var(--text3); border-radius:0 3px 3px 0; }
+  .sz .val { font:11px var(--mono); color:var(--text2); text-align:right; }
+  td.date { color:var(--text3); white-space:nowrap; font:11px var(--mono); width:84px; }
+  td.act { width:36px; text-align:right; padding-right:16px; color:var(--text3); }
+  .art { font:11px var(--mono); color:var(--text3); }
+  .art .x { color:var(--accent); cursor:pointer; margin-left:4px; font-family:var(--sans); }
+  .bulk { position:sticky; bottom:0; display:flex; align-items:center; gap:12px; padding:9px 16px; background:var(--bg2); border-top:1px solid var(--line); z-index:3; }
+  .bulk .msg { font-size:var(--fs-sm); color:var(--text2); }
+  .bulk .msg b { color:var(--text); }
+
+  /* ---- option B: map ---- */
+  .mapwrap { flex:1; display:flex; flex-direction:column; min-height:0; padding:12px 16px; gap:12px; }
+  .map { position:relative; flex:1; min-height:0; border-radius:var(--r); overflow:hidden; background:var(--bg0); }
+  .tm { position:absolute; border:1px solid var(--bg0); border-radius:3px; overflow:hidden; cursor:pointer; padding:3px 5px; font-size:11px; line-height:1.25; }
+  .tm:hover { outline:2px solid var(--text); outline-offset:-2px; z-index:2; }
+  .tm.safe { background:var(--safe); color:#06210d; }
+  .tm.review { background:var(--review); color:#2a1d00; }
+  .tm.keep { background:var(--keep); background-image:var(--hatch); color:var(--text); }
+  .tm .a { font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tm .b { opacity:.8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-family:var(--mono); font-size:10px; }
+  .tmrepo { position:absolute; border:2px solid var(--bg0); pointer-events:none; }
+  .tmrepo .lab { position:absolute; left:0; top:0; background:var(--bg0); color:var(--text); font-size:11.5px; font-weight:650; padding:2px 8px 3px 6px; border-bottom-right-radius:6px; }
+  .tmrepo .lab span { color:var(--text3); font-weight:500; margin-left:6px; }
+  .dots { display:flex; flex-direction:column; gap:6px; }
+  .dotrow { display:grid; grid-template-columns:160px 1fr auto; gap:10px; align-items:center; font-size:var(--fs-sm); }
+  .dotrow .rn { color:var(--text2); }
+  .dotrow .ds { display:flex; flex-wrap:wrap; gap:3px; }
+  .dotrow .ds i { width:9px; height:9px; border-radius:2px; display:block; cursor:pointer; }
+  .dotrow .ds i:hover { outline:2px solid var(--text); outline-offset:1px; }
+  .ds i.safe { background:var(--safe); } .ds i.review { background:var(--review); } .ds i.keep { background:var(--keep); background-image:var(--hatch); }
+  .legend { display:flex; gap:14px; align-items:center; font-size:var(--fs-sm); color:var(--text2); }
+  .legend span { display:inline-flex; gap:6px; align-items:center; }
+  .tip { position:fixed; pointer-events:none; z-index:50; background:var(--bg3); border:1px solid var(--line); border-radius:var(--r-sm); padding:7px 9px; font-size:var(--fs-sm); max-width:340px; box-shadow:0 8px 24px rgba(0,0,0,.4); display:none; }
+  .tip .t1 { font-weight:600; } .tip .t2 { font:11px var(--mono); color:var(--text3); } .tip .t3 { color:var(--text2); margin-top:4px; }
+
+  /* ---- option C: triage lanes ---- */
+  .lanes { flex:1; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; padding:12px 16px; min-height:0; }
+  .lane { min-width:0; background:var(--bg1); border:1px solid var(--line-soft); border-radius:var(--r); display:flex; flex-direction:column; min-height:0; }
+  .lane > header { padding:10px 12px; border-bottom:1px solid var(--line-soft); display:flex; flex-direction:column; gap:6px; }
+  .lane > header .t { display:flex; align-items:center; gap:8px; font-weight:650; }
+  .lane > header .t .sz2 { margin-left:auto; font:600 13px var(--mono); color:var(--text2); }
+  .lane > header .d { color:var(--text3); font-size:var(--fs-sm); }
+  .lane .cards { overflow:auto; padding:8px; display:flex; flex-direction:column; gap:6px; }
+  .card { border:1px solid var(--line-soft); border-radius:var(--r-sm); background:var(--bg0); padding:8px 10px; display:flex; flex-direction:column; gap:4px; cursor:pointer; }
+  .card:hover { border-color:var(--line); background:var(--bg2); }
+  .card .c1 { display:flex; gap:8px; align-items:center; }
+  .card .c1 .ttl { font-weight:600; font-size:var(--fs-sm); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
+  .card .c1 .sz2 { font:11px var(--mono); color:var(--text2); }
+  .card .c2 { font-size:11.5px; color:var(--text3); }
+  .card .c2 b { color:var(--text2); font-weight:600; }
+  .card .why { font-size:11.5px; color:var(--text2); }
+  .card .why .r { color:var(--review); }
+  .card .strip { display:flex; height:4px; gap:2px; margin-top:2px; }
+  .card .strip span { background:var(--text3); border-radius:2px; opacity:.6; }
+
+  /* ---- shared: sheet / dialog / states ---- */
+  .shared { display:grid; grid-template-columns:1fr 1fr; gap:0; }
+  .shared > div { padding:16px; border-right:1px solid var(--line-soft); border-bottom:1px solid var(--line-soft); }
+  .shared > div:nth-child(2n) { border-right:0; }
+  .shared h3 { font-size:var(--fs-sm); color:var(--text3); text-transform:uppercase; letter-spacing:.04em; margin-bottom:10px; }
+  .sheet { background:var(--bg1); border:1px solid var(--line); border-radius:var(--r); overflow:hidden; box-shadow:0 12px 36px rgba(0,0,0,.4); }
+  .sheet .sh { padding:12px 14px; border-bottom:1px solid var(--line-soft); display:flex; flex-direction:column; gap:6px; }
+  .sheet .sh .t { font-weight:650; font-size:var(--fs-ui); }
+  .sheet .sh .p { font:11px var(--mono); color:var(--text3); }
+  .sheet .sec { padding:10px 14px; border-bottom:1px solid var(--line-soft); }
+  .sheet .sec h4 { font-size:11.5px; color:var(--text3); font-weight:600; margin-bottom:6px; }
+  .ladder { display:flex; flex-direction:column; gap:4px; font-size:var(--fs-sm); }
+  .ladder .st { display:grid; grid-template-columns:18px 1fr; gap:6px; }
+  .ladder .st .m { text-align:center; font-weight:700; }
+  .ladder .st.no .m { color:var(--text3); } .ladder .st.yes .m { color:var(--safe); } .ladder .st.half .m { color:var(--review); }
+  .ladder .st .e { color:var(--text3); font-size:11.5px; }
+  .ladder .res { margin-top:6px; padding:6px 8px; border-radius:var(--r-sm); background:var(--review-soft); color:var(--text); font-size:var(--fs-sm); }
+  .ladder .res.safe { background:var(--safe-soft); }
+  .kv { display:grid; grid-template-columns:110px 1fr; gap:4px 10px; font-size:var(--fs-sm); }
+  .kv dt { color:var(--text3); } .kv dd { color:var(--text2); }
+  .files { font:11px var(--mono); color:var(--text2); line-height:1.6; }
+  .sheet .foot { display:flex; gap:8px; padding:10px 14px; background:var(--bg2); flex-wrap:wrap; }
+  .dialog { background:var(--bg1); border:1px solid var(--line); border-radius:10px; max-width:560px; box-shadow:0 16px 48px rgba(0,0,0,.5); }
+  .dialog .dh { padding:14px 16px 6px; font-weight:650; font-size:15px; }
+  .dialog .db { padding:4px 16px 12px; color:var(--text2); font-size:var(--fs-body); display:flex; flex-direction:column; gap:10px; }
+  .dialog .db ul { margin-left:18px; } .dialog .db li { margin-top:2px; }
+  .dialog .db b { color:var(--text); }
+  .dialog .callout { border-left:3px solid var(--review); background:var(--review-soft); padding:7px 10px; border-radius:0 var(--r-sm) var(--r-sm) 0; font-size:var(--fs-sm); color:var(--text); }
+  .dialog .df { display:flex; gap:8px; justify-content:flex-end; padding:10px 16px; border-top:1px solid var(--line-soft); }
+  .states { display:flex; flex-direction:column; gap:8px; }
+  .state { border:1px solid var(--line-soft); border-radius:var(--r-sm); padding:8px 10px; background:var(--bg0); font-size:var(--fs-sm); }
+  .state .h { display:flex; gap:10px; align-items:baseline; }
+  .state .h b { font-family:var(--mono); font-size:12px; }
+  .state .h .w { color:var(--text3); }
+  .state .x { color:var(--text2); margin-top:3px; }
+  .state .x .warnt { color:var(--review); }
+  .finding { border:1px solid var(--line-soft); border-radius:var(--r-sm); padding:8px 10px; background:var(--bg0); font-size:var(--fs-sm); display:flex; flex-direction:column; gap:4px; }
+  .finding .fh { display:flex; gap:8px; align-items:center; }
+  .finding .fh .ttl { font-weight:600; flex:1; }
+  .finding .ev { color:var(--text2); font-size:11.5px; }
+  .finding .ev code { font-size:11px; }
+  .illus { font-size:10.5px; color:var(--text3); border:1px dashed var(--line); border-radius:4px; padding:0 5px; }
+  .sessrow { display:grid; grid-template-columns:1fr auto; gap:6px; padding:8px 10px; border:1px solid var(--line-soft); border-radius:var(--r-sm); background:var(--bg0); font-size:var(--fs-sm); max-width:340px; }
+  .sessrow .s2 { color:var(--text3); font-size:11.5px; grid-column:1/-1; display:flex; gap:6px; align-items:center; }
+  .chipfp { display:inline-flex; gap:4px; align-items:center; font-size:11px; border:1px solid var(--line); border-radius:999px; padding:0 7px; color:var(--text2); }
+  .chipfp i { width:7px; height:7px; border-radius:2px; display:inline-block; }
+  .qs li { margin-top:6px; }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header class="intro">
+  <h1>Footprint: what agents left on this machine, and what's safe to clean up</h1>
+  <p>Working name <b>Footprint</b>. A new surface beside Sessions/Library/Dashboard. It answers three questions across every repo:
+    <b>where do I have changes</b>, <b>what's in main</b>, and <b>what can I clean up</b>. Three layout options (A Ledger, B Map, C Triage) share
+    one data model and the pieces in §5–§8. Pick a layout; the shared pieces apply to any of them.</p>
+  <ul>
+    <li><b>The data is real</b>: a prototype scan of <code>~/repo</code> on 2026-11-09. 9 repos, 143 branches, 68 extra folders (plus the 9 main checkouts).
+      Agent-triage text (§8) is <span class="illus">illustrative</span>.</li>
+    <li><b>Inventory = everything in the repo</b>, labelled by who made it: a mads session, a subagent (harness folder, traced to its session through delegate records), a folder mads didn't make, or a branch without a folder.</li>
+    <li><b>"main" = the central branch</b> (<code>origin/HEAD</code>, typically <code>main</code>). Being in main and being safe to delete are separate questions:
+      22 of learnanywhere's subagent branches aren't in main, but all of them are already in <code>ios-port</code>.</li>
+    <li><b>Artifacts</b> = logs and test outputs inside the repo's folders (<code>test-results/</code>, <code>playwright-report/</code>, <code>coverage/</code>, <code>*.log</code>). Never <code>/tmp</code>.</li>
+  </ul>
+</header>
+
+<!-- ============================================================ vocabulary -->
+<section class="block">
+  <h2>1 · Vocabulary <span class="sub">the same three columns in every layout</span></h2>
+  <div class="vocab">
+    <div>
+      <h3>Safety (what you can do)</h3>
+      <dl>
+        <dt><span class="safety safe"><span class="ic">✓</span>Safe</span></dt><dd>The work is kept somewhere else (main, or another branch you're keeping), the folder is clean, and nothing is running in it.</dd>
+        <dt><span class="safety review"><span class="ic">?</span>Look first</span></dt><dd>It isn't anywhere else, but main has since moved past it (diverged). Probably replaced; a person or an agent decides.</dd>
+        <dt><span class="safety keep"><span class="ic">■</span>Keep</span></dt><dd>Uncommitted files, unlanded work that would still apply cleanly, a locked folder, or a live session. Never in bulk cleanup.</dd>
+        <dt><span class="safety primary"><span class="ic">⌂</span>Checkout</span></dt><dd>The repo's own folder. Never removed; only its artifacts can be cleared.</dd>
+      </dl>
+    </div>
+    <div>
+      <h3>Verdict vs main (the evidence)</h3>
+      <dl>
+        <dt class="verdict"><b>In main</b></dt><dd>An ancestor of main, or mads recorded a Land.</dd>
+        <dt class="verdict"><b>In main</b> · as other commits</dt><dd>Same patches (patch-id) or merging adds nothing (<code>merge-tree</code>). Catches squash, rebase, cherry-pick and history rewrites.</dd>
+        <dt class="verdict"><b>In <code>ios-port</code></b></dt><dd>Not in main, but an ancestor of another branch. Safe only while that branch is kept.</dd>
+        <dt class="verdict"><b>Diverged</b></dt><dd>Merging would conflict with main.</dd>
+        <dt class="verdict"><b>Not in main</b></dt><dd>Merging would cleanly change main: real work.</dd>
+      </dl>
+    </div>
+    <div>
+      <h3>Who made it</h3>
+      <dl>
+        <dt class="owner"><span class="og session">S</span>Session</dt><dd>A mads session's folder (isolated or in place); links to the session.</dd>
+        <dt class="owner"><span class="og subagent">A</span>Subagent</dt><dd>A harness folder (<code>.claude/worktrees</code>, <code>.worktrees/subagent-*</code>), named after its parent session when a delegate record links it.</dd>
+        <dt class="owner"><span class="og unknown">?</span>Not mads</dt><dd>A folder mads didn't create (e.g. <code>~/repo/mads-auth</code>). Fully listed; cleanup asks the same way.</dd>
+        <dt class="owner"><span class="og branch">⑂</span>Branch</dt><dd>A branch without a folder. No disk cost, but it's clutter.</dd>
+      </dl>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ option A -->
+<section class="block">
+  <h2>2 · Option A — Ledger <span class="sub">table, grouped by repo then by origin session; the most precise, best for bulk work</span></h2>
+  <div class="app">
+    <nav class="iconrail" aria-label="mads">
+      <div class="it" title="Sessions">◧</div><div class="it" title="Retro">↺</div><div class="it" title="Library">▤</div><div class="it" title="Dashboard">▦</div>
+      <div class="it on" title="Footprint">⑂<span class="dot"></span><span class="badge" id="railBadge"></span></div>
+      <div class="sep"></div><div class="it" title="Settings">⚙</div>
+    </nav>
+    <div class="surface">
+      <div class="shead"><h3>Footprint</h3><span class="meta" id="aMeta"></span><span class="spacer"></span><button class="btn ghost">↻ Rescan</button><button class="btn ghost">Fetch all remotes</button></div>
+      <div class="tiles" id="aTiles"></div>
+      <div class="toolbar">
+        <span class="lbl">Show</span>
+        <div class="seg" id="aFilter"></div>
+        <span class="lbl" style="margin-left:6px">Group</span>
+        <div class="seg" id="aGroup"><button aria-pressed="true" data-g="repo">Repo › Session</button><button data-g="safety" aria-pressed="false">Safety</button></div>
+        <span class="spacer"></span>
+        <input class="search" placeholder="Filter branches, folders, sessions…" />
+      </div>
+      <div class="ledger" id="ledger"></div>
+      <div class="bulk" id="bulk"></div>
+    </div>
+  </div>
+  <div class="note"><ul>
+    <li><b>Repo header</b>: central branch and its state (fetched when, local main ahead/behind), a stacked bar of reclaimable / look-first / keep by disk, and totals. Collapsing a repo keeps the bar.</li>
+    <li><b>Session sub-groups</b> collapse an explosion into units people remember: "20 subagent folders from <i>Android to iOS port</i>, all in <code>ios-port</code>, 17.1 GB". The group checkbox picks every Safe row in it.</li>
+    <li><b>Rows</b>: owner glyph · name (session name or last commit subject, then branch / folder) · safety · verdict · last commit · size (bar is relative to the largest folder; <code>node_modules</code> share in the tooltip) · ⋯ (Open folder, Show evidence, Ask an agent, Clean up…).</li>
+    <li><b>Checkboxes only on Safe and Look-first rows.</b> Keep rows can't be selected; the reason is in the row. Default filter is "Needs a decision" (Safe + Look first).</li>
+    <li>Artifacts appear under the row that holds them with a <span class="link">Clear</span> link. They're the only thing a checkout row can lose.</li>
+  </ul></div>
+</section>
+
+<!-- ============================================================ option B -->
+<section class="block">
+  <h2>3 · Option B — Map <span class="sub">treemap of disk by repo, colored by safety; the fastest "where's my state?" read</span></h2>
+  <div class="app">
+    <nav class="iconrail"><div class="it">◧</div><div class="it">↺</div><div class="it">▤</div><div class="it">▦</div><div class="it on">⑂<span class="dot"></span></div><div class="sep"></div><div class="it">⚙</div></nav>
+    <div class="surface">
+      <div class="shead"><h3>Footprint</h3><span class="meta" id="bMeta"></span><span class="spacer"></span>
+        <div class="legend"><span><i class="sw safe" style="width:10px;height:10px;border-radius:3px;display:inline-block"></i>Safe</span><span><i class="sw review" style="width:10px;height:10px;border-radius:3px;display:inline-block"></i>Look first</span><span><i class="sw keep" style="width:10px;height:10px;border-radius:3px;display:inline-block"></i>Keep</span></div>
+        <div class="seg"><button aria-pressed="true">Size by disk</button><button aria-pressed="false">Count</button></div>
+      </div>
+      <div class="mapwrap">
+        <div class="map" id="map"></div>
+        <div>
+          <div class="lbl" style="margin-bottom:6px">Branches without folders (no disk cost), one square each</div>
+          <div class="dots" id="dots"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="note"><ul>
+    <li>Area = folder size; color = safety (Keep is hatched). Main checkouts are left out: they never shrink, and they'd dwarf everything (goose-trace alone is 18 GB of data).</li>
+    <li>Hover shows the row; click opens the evidence sheet (§5). Lasso or shift-click to select, then the same bulk bar as A.</li>
+    <li><b>Weakness</b>: branches without folders and small folders are nearly invisible, so the square strip carries them. It's a view to find things, not to work through them. Best as a <b>header view above A</b> rather than on its own.</li>
+  </ul></div>
+</section>
+
+<!-- ============================================================ option C -->
+<section class="block">
+  <h2>4 · Option C — Triage <span class="sub">three lanes by safety, cards per origin session; built around getting to "clean"</span></h2>
+  <div class="app">
+    <nav class="iconrail"><div class="it">◧</div><div class="it">↺</div><div class="it">▤</div><div class="it">▦</div><div class="it on">⑂<span class="dot"></span></div><div class="sep"></div><div class="it">⚙</div></nav>
+    <div class="surface">
+      <div class="shead"><h3>Footprint</h3><span class="meta" id="cMeta"></span><span class="spacer"></span><select class="btn"><option>All repos</option></select></div>
+      <div class="lanes" id="lanes"></div>
+    </div>
+  </div>
+  <div class="note"><ul>
+    <li>Each lane is a queue: <b>Safe</b> ends in one button, <b>Look first</b> ends in "Ask an agent" (findings appear on the cards, §8), and <b>Keep</b> explains why and links to the session that owns the work.</li>
+    <li>Cards are a repo × origin unit (session, "Not mads", "Branches"). Opening a card lists its rows in A's table format.</li>
+    <li><b>Weakness</b>: it hides the per-repo picture, so "what do I have in learnanywhere?" takes a filter. It's strongest as an inbox you can empty.</li>
+  </ul></div>
+</section>
+
+<!-- ============================================================ shared -->
+<section class="block">
+  <h2>5–8 · Shared pieces <span class="sub">used by whichever layout wins</span></h2>
+  <div class="shared">
+    <div>
+      <h3>5 · Evidence sheet (a Look-first row)</h3>
+      <div class="sheet">
+        <div class="sh">
+          <div style="display:flex;gap:8px;align-items:center"><span class="og subagent">A</span><span class="t">tasks: metro line and grouped run list</span></div>
+          <div class="p">mads · worktree-agent-a0fe16715644e2961 · ~/repo/mads/.claude/worktrees/agent-a0fe16715644e2961</div>
+          <div style="display:flex;gap:8px;align-items:center"><span class="safety review"><span class="ic">?</span>Look first</span><span class="verdict"><b>Diverged</b> from origin/main</span></div>
+        </div>
+        <div class="sec"><h4>Is the work in main? Each check, in order</h4>
+          <div class="ladder">
+            <div class="st no"><span class="m">✗</span><div>Ancestor of <code>origin/main</code><div class="e">No shared history: main was rewritten on 2026-10-22, so this check can't apply.</div></div></div>
+            <div class="st no"><span class="m">✗</span><div>Landed by mads<div class="e">No Land or <code>merge.completed</code> recorded for this branch.</div></div></div>
+            <div class="st no"><span class="m">✗</span><div>Same patches in main (patch-id)<div class="e">0 of the branch's commits match.</div></div></div>
+            <div class="st no"><span class="m">✗</span><div>Merging its last commit adds nothing<div class="e">It conflicts in 9 files under <code>ui/src/tasks/</code>.</div></div></div>
+            <div class="st no"><span class="m">✗</span><div>Kept by another branch<div class="e">No other branch contains it.</div></div></div>
+            <div class="res">main has moved past this work; it may have been replaced. <span class="link">Ask an agent</span> to compare it with main's <code>ui/src/tasks/</code>.</div>
+          </div>
+        </div>
+        <div class="sec"><h4>What cleanup would remove</h4>
+          <dl class="kv">
+            <dt>Folder</dt><dd>349 MB — 333 MB is <code>node_modules</code> (rebuildable)</dd>
+            <dt>Uncommitted</dt><dd>none</dd>
+            <dt>Artifacts</dt><dd>none</dd>
+            <dt>Branch</dt><dd>tip saved as <code>refs/mads/archive/2026-11-09/worktree-agent-a0fe…</code>, so it can be restored</dd>
+            <dt>Made by</dt><dd>Subagent of <span class="link">Pipeline UX overhaul &amp; conversation UX refactor</span> (inactive) · last commit 2026-10-19</dd>
+          </dl>
+          <div class="files" style="margin-top:6px">Conflicting with main: ui/src/tasks/Metro/MetroMap.tsx · metroLayout.ts · metroLayout.test.ts · MetroMap.module.css · RunList/RunTaskList.tsx · … 4 more</div>
+        </div>
+        <div class="foot"><button class="btn">Open folder</button><button class="btn">Ask an agent</button><span class="spacer"></span><button class="btn danger">Clean up…</button></div>
+      </div>
+    </div>
+
+    <div>
+      <h3>6 · Cleanup confirmation (the existing precedent: every delete asks)</h3>
+      <div class="dialog">
+        <div id="bulkDialog"></div>
+      </div>
+      <div class="dialog" style="margin-top:14px">
+        <div class="dh">Clean up <code>held-updates</code>?</div>
+        <div class="db">
+          <div>This is <b>Look first</b>: <b>1 commit isn't in main</b> or any other branch. Removing the folder and branch discards them from your branches. The tip is still saved under <code>refs/mads/archive/</code>.</div>
+        </div>
+        <div class="df"><button class="btn">Cancel</button><button class="btn danger">Discard 1 commit and clean up</button></div>
+      </div>
+    </div>
+
+    <div>
+      <h3>7 · Central branch states (repo header line)</h3>
+      <div class="states">
+        <div class="state"><div class="h"><b>mads</b><span class="w">main = origin/main · fetched 4 days ago</span></div>
+          <div class="x"><span class="warnt">Local main has 17 unpushed commits and is 8 behind.</span> Verdicts use origin/main, so work landed only in local main shows as "In <code>main</code>" (kept), not "In main". <span class="link">Fetch</span></div></div>
+        <div class="state"><div class="h"><b>twinctl</b><span class="w">main = origin/main · fetched 33 days ago</span></div>
+          <div class="x">2 branches are "In <code>main</code>" (local only; main is 6 ahead of origin). <span class="link">Fetch</span></div></div>
+        <div class="state"><div class="h"><b>signal-twin</b><span class="w">main · guessed</span></div>
+          <div class="x">The remote has no default branch set (<code>origin/HEAD</code> missing). Using local <code>main</code>. <span class="link">Change…</span></div></div>
+        <div class="state"><div class="h"><b>murphy-agent</b><span class="w">main · local only</span></div>
+          <div class="x">No remote. "In main" means in local main.</div></div>
+        <div class="state"><div class="h"><b>chromaconscious</b><span class="w">checkout only</span></div>
+          <div class="x">Artifacts: <code>playwright-report/</code>, <code>test-results/</code> · 44 MB <span class="link">Clear</span></div></div>
+      </div>
+    </div>
+
+    <div>
+      <h3>8 · "Ask an agent" findings on Look-first rows <span class="illus">illustrative</span></h3>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div class="lbl">A delegate gets the rows as JSON (diff, conflicts, main's history for those paths) and returns one finding per row. It reports and recommends; it doesn't delete. The contract is the same as the Changes plug-ins.</div>
+        <div class="finding"><div class="fh"><span class="safety safe"><span class="ic">✓</span>Replaced</span><span class="ttl">tasks: metro line and grouped run list</span><span class="lbl">high</span></div>
+          <div class="ev">main's <code>ui/src/tasks/Metro/</code> has the same components under the post-rewrite history (<code>MetroMap.tsx</code> matches 94% by line). Recommends: clean up.</div>
+          <div><button class="btn">Accept &amp; mark Safe</button> <button class="btn ghost">Show comparison</button></div></div>
+        <div class="finding"><div class="fh"><span class="safety review"><span class="ic">?</span>Partly in main</span><span class="ttl">Held link updates: Sleeping status…</span><span class="lbl">medium</span></div>
+          <div class="ev">The Sleeping status is in main; "attach held updates on wake" isn't. Its 1 commit is the unique part. Recommends: keep, or hand to a session to land.</div>
+          <div><button class="btn">Open in a new session</button> <button class="btn ghost">Keep</button></div></div>
+      </div>
+      <h3 style="margin-top:16px">Entry points</h3>
+      <div style="display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap">
+        <div class="sessrow"><span>Android to iOS port</span><span class="lbl">2h</span>
+          <div class="s2"><span class="chipfp"><i style="background:var(--safe)"></i>20 folders · 17.1 GB to clean</span><span class="link">Footprint ›</span></div></div>
+        <div class="lbl" style="max-width:340px">Session rail rows get a quiet chip when the session (or its subagents) leaves Safe folders behind. The icon rail shows an amber dot only when there are Look-first items, never a count that changes all the time. Session Delete (D7) keeps its own dialog and links here for subagent folders it doesn't cover.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ questions -->
+<section class="block">
+  <h2>9 · Open questions for review</h2>
+  <div class="note"><ol class="qs" style="margin-left:18px">
+    <li><span class="q">Layout.</span> My recommendation is <b>A as the surface, with B's treemap as a collapsible header</b> (the visual "where" at a glance) and <b>C's lanes as A's "Group: Safety"</b>, not a separate mode. Agree, or does one of the others win on its own?</li>
+    <li><span class="q">Name.</span> Footprint / Workbench / Local state / Tidy?</li>
+    <li><span class="q">Archive retention.</span> <code>refs/mads/archive/*</code> keeps the objects (cheap, but a <code>git gc</code> won't reclaim them). Keep them 30 days, keep them until you empty History by hand, or keep them forever?</li>
+    <li><span class="q">Build outputs.</span> learnanywhere subagent folders are ~500 MB each, mostly Android <code>app/build</code>. These aren't logs, so today they're only removed with the folder. Should "Clear rebuildables" (<code>node_modules</code>, <code>build/</code>) be offered for folders you keep?</li>
+    <li><span class="q">Stacked branches.</span> 35 old mads branches are kept only by <code>c1-acp-keys</code>. Treat "kept by a branch that's itself Look-first" as Safe (as mocked), or downgrade it to Look first?</li>
+    <li><span class="q">Auto-fetch.</span> Verdicts are only as fresh as the last fetch (mads: 4 days). Fetch on open, on a timer, or only on click?</li>
+  </ol></div>
+</section>
+
+</div>
+<div class="tip" id="tip"></div>
+
+<script>
+const ROWS = [{"repo":"mads","branch":"auth-signin","path":"~/repo/mads-auth","date":"2026-11-02","subj":"auth: Sign in only on the latest send","verdict":"in_main","ahead":0,"dirty":0,"kb":425264,"nm_kb":340864,"art_kb":24,"arts":"ui/test-results/,","locked":false,"owner":"unknown","session":"","klass":"safe","kept_by":null},{"repo":"mads","branch":"background-reveal","path":"~/repo/mads-bgreveal","date":"2026-10-24","subj":"conversation: a subagent's pinned process opens its stream in the dock","verdict":"diverged","ahead":2,"dirty":1,"kb":19968,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"unknown","session":"","klass":"keep","kept_by":null},{"repo":"mads","branch":"backup/delegates-record-pre-rebase","path":"","date":"2026-10-08","subj":"rail: count running delegates from their records, past the parent's turn","verdict":"diverged","ahead":886,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"backup/delegates-ux-pre-rebase"},{"repo":"mads","branch":"backup/delegates-ux-pre-rebase","path":"","date":"2026-10-09","subj":"delegates: capability checks — matrix defaults, run-time evidence per delegate","verdict":"diverged","ahead":889,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"review","kept_by":null},{"repo":"mads","branch":"backup/subagent-delegates-pre-rebase","path":"","date":"2026-10-08","subj":"docs: delegates — stream-json probe results and the #1 decisions' inputs","verdict":"diverged","ahead":882,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"backup/delegates-ux-pre-rebase"},{"repo":"mads","branch":"bg-idle","path":"","date":"2026-10-12","subj":"rail: \"Waiting on N processes\" instead of Idle while background work runs","verdict":"diverged","ahead":962,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"c1-acp-keys","path":"","date":"2026-10-21","subj":"kiro: no stable keys, and the derivation that would apply","verdict":"diverged","ahead":1112,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"usage-account-limits"},{"repo":"mads","branch":"c1-claude-keys","path":"","date":"2026-10-21","subj":"claudecode: keep the empty interrupt error consumers have always seen","verdict":"equivalent","ahead":1109,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":"usage-account-limits"},{"repo":"mads","branch":"c1-codex-keys","path":"","date":"2026-10-21","subj":"codex: stable conversation keys from item ids, settle hints, incremental reads","verdict":"diverged","ahead":1108,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"usage-account-limits"},{"repo":"mads","branch":"c1-provider-keys","path":"","date":"2026-10-21","subj":"hermes: a full Transcript holds back the gap, like TranscriptSince","verdict":"diverged","ahead":1125,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"usage-account-limits"},{"repo":"mads","branch":"changes-tab","path":"","date":"2026-10-19","subj":"tasks: during a live run the Tasks badge counts only the run's own tasks","verdict":"equivalent","ahead":1037,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"chat-find","path":"","date":"2026-10-12","subj":"conversation: find bar on Cmd/Ctrl+F","verdict":"diverged","ahead":961,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"bg-idle"},{"repo":"mads","branch":"commit-multirepo","path":"~/repo/mads-commit-push","date":"2026-11-05","subj":"docs: implementation notes for slice 5","verdict":"not_in_main","ahead":17,"dirty":0,"kb":364028,"nm_kb":340864,"art_kb":24,"arts":"ui/test-results/,","locked":false,"owner":"unknown","session":"","klass":"safe_contained","kept_by":"main"},{"repo":"mads","branch":"delegate-dock","path":"","date":"2026-10-11","subj":"delegate view: a read-only dock with its context, type, model and branch","verdict":"diverged","ahead":935,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"bg-idle"},{"repo":"mads","branch":"delegates-record","path":"","date":"2026-10-09","subj":"rail: count running delegates from their records, past the parent's turn","verdict":"diverged","ahead":894,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"bg-idle"},{"repo":"mads","branch":"delegates-ux","path":"","date":"2026-10-09","subj":"conversation: show running background processes with a live clock","verdict":"diverged","ahead":912,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"bg-idle"},{"repo":"mads","branch":"find-perf","path":"~/repo/mads-find-perf","date":"2026-11-04","subj":"find: render search results as transitions","verdict":"in_main","ahead":0,"dirty":0,"kb":363616,"nm_kb":340864,"art_kb":24,"arts":"ui/test-results/,","locked":false,"owner":"unknown","session":"","klass":"safe","kept_by":null},{"repo":"mads","branch":"fix/mcp-hotset-launch-server","path":"","date":"2026-10-19","subj":"links: restart, don't skip, when a launch-time MCP server changes","verdict":"diverged","ahead":978,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"follower-placeholder","path":"","date":"2026-10-20","subj":"conversation: /new-follower can start without a goal; the new session's name is editable","verdict":"diverged","ahead":1054,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"held-updates","path":"~/repo/mads-held","date":"2026-11-05","subj":"Held link updates: Sleeping status, attach held updates to the next send","verdict":"diverged","ahead":1,"dirty":0,"kb":425488,"nm_kb":340872,"art_kb":24,"arts":"ui/test-results/,","locked":false,"owner":"unknown","session":"","klass":"review","kept_by":null},{"repo":"mads","branch":"launchpad-pills","path":"~/repo/mads-pills","date":"2026-11-05","subj":"launchpad: isolation lives in the folder pill","verdict":"not_in_main","ahead":2,"dirty":0,"kb":363588,"nm_kb":340864,"art_kb":24,"arts":"ui/test-results/,","locked":false,"owner":"unknown","session":"","klass":"keep","kept_by":null},{"repo":"mads","branch":"links-delivery","path":"~/repo/mads/.claude/worktrees/agent-a9e3d738de2658f5d","date":"2026-10-20","subj":"links: wake sleeping recipients for action, defer informational pushes and flush them on start","verdict":"diverged","ahead":1054,"dirty":0,"kb":358600,"nm_kb":340896,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"MADS Message Visibility Bug","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"links-handraiser-noop","path":"","date":"2026-10-19","subj":"links: a pipeline's own hand-raiser gets NOOP on every task signal but blocked","verdict":"diverged","ahead":986,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"links-inbound-backend","path":"~/repo/mads/.claude/worktrees/agent-a3f1a27045cd38c05","date":"2026-10-19","subj":"links: messages from outside mads are first-class inbound conversation items","verdict":"diverged","ahead":987,"dirty":0,"kb":16160,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"MADS Message Visibility Bug","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"links-inbound-ui","path":"~/repo/mads/.claude/worktrees/agent-a1ef641e85d192707","date":"2026-10-19","subj":"conversation: render messages from outside MADS as inbound rows","verdict":"diverged","ahead":987,"dirty":0,"kb":356908,"nm_kb":340872,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"MADS Message Visibility Bug","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"links-int4","path":"/private/tmp/mads-int4","date":"2026-10-20","subj":"links: a flush keeps each update's label; wrapped bodies can't forge blocks","verdict":"diverged","ahead":1057,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"unknown","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"links-on-signal","path":"~/repo/mads/.claude/worktrees/agent-ab034f975701de7e8","date":"2026-10-19","subj":"links: on_signal digests never wake; task wakes on done/blocked/wont_do/needs_review, NOOP only for done","verdict":"diverged","ahead":982,"dirty":0,"kb":15976,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"MADS Message Visibility Bug","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"links-pills","path":"~/repo/mads/.claude/worktrees/agent-aa20571e3a18320fc","date":"2026-10-20","subj":"ui: quiet-update pills say what they hold; folding into one eases instead of jumping","verdict":"diverged","ahead":1058,"dirty":0,"kb":358672,"nm_kb":340896,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"MADS Message Visibility Bug","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"links-tools-redesign","path":"~/repo/mads/.claude/worktrees/agent-a9578b46ed99d0a66","date":"2026-10-19","subj":"links: the link tools say what they're for","verdict":"diverged","ahead":979,"dirty":0,"kb":15960,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"MADS Message Visibility Bug","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"links-tools-ui","path":"~/repo/mads/.claude/worktrees/agent-a94fa3a47b7323611","date":"2026-10-19","subj":"ui: readable titles for MADS link tool calls","verdict":"diverged","ahead":979,"dirty":0,"kb":356848,"nm_kb":340896,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"MADS Message Visibility Bug","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"links-turns-transcript","path":"~/repo/mads/.claude/worktrees/agent-a93514eebe1158b8f","date":"2026-10-19","subj":"links: get_session_turns reads the subject's transcript","verdict":"diverged","ahead":982,"dirty":0,"kb":16004,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"MADS Message Visibility Bug","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"links-wrapper","path":"~/repo/mads/.claude/worktrees/agent-aa6d5f859b2b443e7","date":"2026-10-20","subj":"links: label injected messages in the text itself, not in runner memory","verdict":"diverged","ahead":1054,"dirty":0,"kb":358600,"nm_kb":340896,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"MADS Message Visibility Bug","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"main","path":"~/repo/mads","date":"2026-11-05","subj":"docs: implementation notes for slice 5","verdict":"not_in_main","ahead":17,"dirty":14,"kb":1184768,"nm_kb":0,"art_kb":24,"arts":"ui/test-results/,","locked":false,"owner":"primary","session":"","klass":"primary","kept_by":"commit-multirepo"},{"repo":"mads","branch":"menu-fixes","path":"","date":"2026-10-13","subj":"composer: Enter runs a command, Tab completes it; the menu scrolls and fits descriptions","verdict":"diverged","ahead":971,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"nested-delegates","path":"~/repo/mads-nested","date":"2026-11-05","subj":"docs: implementation notes for slice 5","verdict":"not_in_main","ahead":17,"dirty":1,"kb":20888,"nm_kb":340864,"art_kb":0,"arts":"","locked":false,"owner":"unknown","session":"","klass":"keep","kept_by":"commit-multirepo"},{"repo":"mads","branch":"p2-integration","path":"","date":"2026-10-20","subj":"Merge branch 'p2c-hermes-adapter' into p2-integration","verdict":"equivalent","ahead":1095,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"p2a-goose-150","path":"","date":"2026-10-20","subj":"goose: prove the adapter against goose 1.50.1","verdict":"diverged","ahead":1052,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"p2b-claude-queued-prompt","path":"","date":"2026-10-20","subj":"claudecode: pin how a linked-session inject reads back, chat and PTY","verdict":"diverged","ahead":1053,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"p2c-hermes-adapter","path":"","date":"2026-10-20","subj":"preflight: the hung-probe test cancels once the probe's child exists","verdict":"equivalent","ahead":1063,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"p2d-codex-adapter","path":"","date":"2026-10-20","subj":"codex: the smoke runs in a scratch CODEX_HOME by default","verdict":"diverged","ahead":1066,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"p2e-hermetic-agent-bins","path":"","date":"2026-10-20","subj":"e2e: settings journey shows All palettes before picking Space","verdict":"equivalent","ahead":1057,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"palettes","path":"~/repo/mads-palettes","date":"2026-10-13","subj":"tokens: 15 palettes generated from ChromaConscious exports","verdict":"diverged","ahead":968,"dirty":0,"kb":358472,"nm_kb":340896,"art_kb":264,"arts":"ui/test-results/,","locked":false,"owner":"unknown","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"palettes-vivid","path":"~/repo/mads-vivid","date":"2026-10-13","subj":"tokens: tinted backgrounds for nine palettes","verdict":"equivalent","ahead":972,"dirty":0,"kb":15908,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"unknown","session":"","klass":"safe","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"pinned-stack","path":"~/repo/mads-delegates","date":"2026-10-13","subj":"conversation: fold many running subagents and processes into one pinned row","verdict":"diverged","ahead":967,"dirty":1,"kb":419488,"nm_kb":340864,"art_kb":8,"arts":"ui/test-results/,","locked":false,"owner":"unknown","session":"","klass":"keep","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"rail-delegates-gutter","path":"~/repo/mads-rail-gutter","date":"2026-10-11","subj":"rail: one gutter for subagents and linked sessions","verdict":"diverged","ahead":932,"dirty":0,"kb":14612,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"unknown","session":"","klass":"safe_contained","kept_by":"bg-idle"},{"repo":"mads","branch":"session-commands","path":"","date":"2026-10-13","subj":"conversation: session commands — /task, /compact, /usage, /new*, /export","verdict":"diverged","ahead":969,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"settings-ux","path":"","date":"2026-10-13","subj":"conversation: a just-sent message's bubble survives a stale end-of-turn refetch","verdict":"diverged","ahead":970,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"subagent-delegates","path":"","date":"2026-10-10","subj":"Merge branch 'feat/dock-copy-path'","verdict":"equivalent","ahead":914,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":"bg-idle"},{"repo":"mads","branch":"synth-label","path":"~/repo/mads/.claude/worktrees/agent-a23849a04d1fac354","date":"2026-10-17","subj":"stream-eval label: blind only pre-labeled items; agreement with and without corrections","verdict":"diverged","ahead":1069,"dirty":0,"kb":75448,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Rearchitecting MADS task synthesis","klass":"safe_contained","kept_by":"synth-stream"},{"repo":"mads","branch":"synth-label2","path":"~/repo/mads/.claude/worktrees/agent-ab7970b26e8d87112","date":"2026-10-17","subj":"stream-eval: reply-cards (v0 inventory), reply-prelabel, ab385965 pilot set","verdict":"diverged","ahead":1071,"dirty":0,"kb":76840,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Rearchitecting MADS task synthesis","klass":"safe_contained","kept_by":"synth-stream"},{"repo":"mads","branch":"synth-q","path":"~/repo/mads/.claude/worktrees/agent-ae9cbb4250956561f","date":"2026-10-18","subj":"stream-eval: one-question cards (q1..q4), per-question Opus prompts, ab385965 pilot sets","verdict":"diverged","ahead":1072,"dirty":0,"kb":82200,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Rearchitecting MADS task synthesis","klass":"safe_contained","kept_by":"synth-stream"},{"repo":"mads","branch":"synth-stream","path":"~/repo/mads-synth","date":"2026-10-18","subj":"Merge synth-q: one-question cards and prompts","verdict":"diverged","ahead":1074,"dirty":1,"kb":569684,"nm_kb":340892,"art_kb":4,"arts":"ui/test-results/,","locked":false,"owner":"session_inplace","session":"Rearchitecting MADS task synthesis","klass":"keep","kept_by":null},{"repo":"mads","branch":"synth-stream-gold","path":"~/repo/mads/.claude/worktrees/agent-a27f011d03c560a9e","date":"2026-10-15","subj":"Merge branch 'synth-stream' into synth-stream-gold","verdict":"not_in_main","ahead":1040,"dirty":0,"kb":64360,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Rearchitecting MADS task synthesis","klass":"safe_contained","kept_by":"synth-label"},{"repo":"mads","branch":"synth-stream-replay","path":"~/repo/mads/.claude/worktrees/agent-a5da82a2c2faecaa0","date":"2026-10-15","subj":"stream-eval: baseline runs (none, user-lines, all test sessions), one v57 run on f34032e3, hand-made gold fixture","verdict":"diverged","ahead":1046,"dirty":0,"kb":65844,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Rearchitecting MADS task synthesis","klass":"safe_contained","kept_by":"synth-label"},{"repo":"mads","branch":"synth-stream-score","path":"~/repo/mads/.claude/worktrees/agent-a18621a4e85d49e57","date":"2026-10-15","subj":"synthstream/score: alignment, grid cells, M1–M7 and trust metrics, bootstrap, report","verdict":"not_in_main","ahead":1036,"dirty":0,"kb":61444,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Rearchitecting MADS task synthesis","klass":"safe_contained","kept_by":"synth-label"},{"repo":"mads","branch":"synth-stream-view","path":"~/repo/mads/.claude/worktrees/agent-a20909d61f8c53938","date":"2026-10-15","subj":"stream-eval view: gold review viewer; gold-tag, gold-show","verdict":"not_in_main","ahead":1046,"dirty":0,"kb":65552,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Rearchitecting MADS task synthesis","klass":"safe_contained","kept_by":"synth-label"},{"repo":"mads","branch":"synth-stream-view2","path":"~/repo/mads/.claude/worktrees/agent-a20c904ddecd40453","date":"2026-10-15","subj":"stream-eval: AlignWith variants (line, msg, hybrid, MinPhi); match-review and match-score","verdict":"diverged","ahead":1057,"dirty":0,"kb":70452,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Rearchitecting MADS task synthesis","klass":"safe_contained","kept_by":"synth-label"},{"repo":"mads","branch":"synth-threads","path":"~/repo/mads/.claude/worktrees/agent-a4a324ca3cc5a1402","date":"2026-10-17","subj":"stream-eval: reconvert sessions with subagent threads; migrate stored line ids","verdict":"diverged","ahead":1067,"dirty":0,"kb":75176,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Rearchitecting MADS task synthesis","klass":"safe_contained","kept_by":"synth-label"},{"repo":"mads","branch":"task-synthesis","path":"","date":"2026-10-15","subj":"synth-eval: RESEARCH-classifiers, four surveys on precise small line classifiers with a synthesis and phased plan","verdict":"not_in_main","ahead":1032,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"synth-label"},{"repo":"mads","branch":"usage-account-limits","path":"~/repo/mads-cmds","date":"2026-10-22","subj":"usage: plan limits are the login's — every session shows the newest reading","verdict":"diverged","ahead":1163,"dirty":2,"kb":22104,"nm_kb":0,"art_kb":24,"arts":"ui/test-results/,","locked":false,"owner":"unknown","session":"","klass":"keep","kept_by":null},{"repo":"mads","branch":"vitest-orphan-guard","path":"~/repo/mads-vitest-guard","date":"2026-10-20","subj":"ui tests: vitest workers die with the main process instead of running on as orphans","verdict":"not_in_main","ahead":1055,"dirty":0,"kb":358544,"nm_kb":340896,"art_kb":0,"arts":"","locked":false,"owner":"unknown","session":"","klass":"keep","kept_by":null},{"repo":"mads","branch":"worktree-agent-a0fe16715644e2961","path":"~/repo/mads/.claude/worktrees/agent-a0fe16715644e2961","date":"2026-10-19","subj":"tasks: metro line and grouped run list","verdict":"diverged","ahead":996,"dirty":0,"kb":357776,"nm_kb":340868,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Pipeline UX overhaul & conversation UX refactor","klass":"review","kept_by":null},{"repo":"mads","branch":"worktree-agent-a110cb1f0ce14a3bd","path":"","date":"2026-10-19","subj":"router: mark runs lost to a reboot or an unwatched death at startup","verdict":"equivalent","ahead":1022,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-a118310b60adca76a","path":"","date":"2026-10-19","subj":"tasks: during a live run the Tasks badge counts only the run's own tasks","verdict":"equivalent","ahead":1037,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-a18621a4e85d49e57","path":"","date":"2026-10-14","subj":"conversation: Stop asks first while subagents or processes run","verdict":"diverged","ahead":977,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-a1ef641e85d192707","path":"","date":"2026-10-19","subj":"tasks: during a live run the Tasks badge counts only the run's own tasks","verdict":"equivalent","ahead":1037,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-a20909d61f8c53938","path":"","date":"2026-10-15","subj":"score: M1 evaluates at changes on either side, weighted by |G ∪ S|; synthstream.Run record","verdict":"diverged","ahead":1044,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"synth-label"},{"repo":"mads","branch":"worktree-agent-a20c904ddecd40453","path":"","date":"2026-10-15","subj":"stream-eval: gold A and B for the 5 long sessions; AGREE over all 10","verdict":"diverged","ahead":1055,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"synth-label"},{"repo":"mads","branch":"worktree-agent-a23849a04d1fac354","path":"","date":"2026-10-14","subj":"conversation: Stop asks first while subagents or processes run","verdict":"diverged","ahead":977,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-a27cdc6bb64bc251d","path":"","date":"2026-10-19","subj":"e2e: the pipeline runs inside the Tasks tab","verdict":"diverged","ahead":1006,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-a27f011d03c560a9e","path":"","date":"2026-10-15","subj":"stream-eval: command skeleton with a subcommand registry","verdict":"not_in_main","ahead":1035,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"synth-label"},{"repo":"mads","branch":"worktree-agent-a2c0abd0b71447db8","path":"","date":"2026-10-19","subj":"docs: Interrupted and Stop in the Tasks tab vocabulary","verdict":"diverged","ahead":1030,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-a3025016fd9469943","path":"~/repo/mads/.claude/worktrees/agent-a3025016fd9469943","date":"2026-10-19","subj":"tasks: the task lens; detail sheet locks while the pipeline works","verdict":"diverged","ahead":996,"dirty":0,"kb":357740,"nm_kb":340872,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Pipeline UX overhaul & conversation UX refactor","klass":"review","kept_by":null},{"repo":"mads","branch":"worktree-agent-a34065d74408312af","path":"","date":"2026-10-19","subj":"pipeline: a run with explicitly left-out tasks reads completed","verdict":"diverged","ahead":1007,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-a38294f28341a9b9e","path":"~/repo/mads/.claude/worktrees/agent-a38294f28341a9b9e","date":"2026-10-19","subj":"tasks: lens timeline dots, focus-column fit, themed graph controls","verdict":"diverged","ahead":1001,"dirty":0,"kb":364988,"nm_kb":348000,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Pipeline UX overhaul & conversation UX refactor","klass":"review","kept_by":null},{"repo":"mads","branch":"worktree-agent-a3f1a27045cd38c05","path":"","date":"2026-10-19","subj":"tasks: during a live run the Tasks badge counts only the run's own tasks","verdict":"equivalent","ahead":1037,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-a4a324ca3cc5a1402","path":"","date":"2026-10-14","subj":"conversation: Stop asks first while subagents or processes run","verdict":"diverged","ahead":977,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-a5da82a2c2faecaa0","path":"","date":"2026-10-15","subj":"score: M1 evaluates at changes on either side, weighted by |G ∪ S|; synthstream.Run record","verdict":"diverged","ahead":1044,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"synth-label"},{"repo":"mads","branch":"worktree-agent-a7a83052757a6948a","path":"~/repo/mads/.claude/worktrees/agent-a7a83052757a6948a","date":"2026-10-15","subj":"stream-eval: converted test sessions and anchored window gold (297/297 ops anchored)","verdict":"not_in_main","ahead":1037,"dirty":0,"kb":65000,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Rearchitecting MADS task synthesis","klass":"safe_contained","kept_by":"synth-label"},{"repo":"mads","branch":"worktree-agent-a7cb5377553e35742","path":"","date":"2026-10-19","subj":"tasks: graph run cards get a slot tall enough that they never overlap","verdict":"equivalent","ahead":1011,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-a91557d3d151abab3","path":"~/repo/mads/.claude/worktrees/agent-a91557d3d151abab3","date":"2026-10-19","subj":"pipeline: leave chosen tasks out of a run; excluded_task_ids on pipeline.started","verdict":"diverged","ahead":978,"dirty":0,"kb":15936,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Pipeline UX overhaul & conversation UX refactor","klass":"review","kept_by":null},{"repo":"mads","branch":"worktree-agent-a93514eebe1158b8f","path":"","date":"2026-10-19","subj":"docs: Tasks-tab pipeline redesign shipped","verdict":"equivalent","ahead":1012,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-a94fa3a47b7323611","path":"","date":"2026-10-14","subj":"conversation: Stop asks first while subagents or processes run","verdict":"diverged","ahead":977,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-a9578b46ed99d0a66","path":"","date":"2026-10-14","subj":"conversation: Stop asks first while subagents or processes run","verdict":"diverged","ahead":977,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-a979debe233ec8f16","path":"","date":"2026-10-19","subj":"tasks: the lens says No output. when an attempt's log ends empty","verdict":"diverged","ahead":1009,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"review","kept_by":null},{"repo":"mads","branch":"worktree-agent-a990ba4098fce5786","path":"","date":"2026-10-19","subj":"tasks: graph run cards get a slot tall enough that they never overlap","verdict":"equivalent","ahead":1011,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":null},{"repo":"mads","branch":"worktree-agent-a9d8a940805feaac8","path":"","date":"2026-10-19","subj":"pipeline: only tasks the pipeline started can be Interrupted","verdict":"diverged","ahead":1025,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-a9e3d738de2658f5d","path":"","date":"2026-10-20","subj":"rail: ✓ strikes then folds to Done; bring-back lifts then folds; >_ types in","verdict":"equivalent","ahead":1055,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-aa07fc0d85dd32a7a","path":"","date":"2026-10-19","subj":"providers: one-shot invocations can resume a previous session","verdict":"diverged","ahead":1016,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-aa20571e3a18320fc","path":"","date":"2026-10-20","subj":"docs: chat stream design, revised against four providers","verdict":"diverged","ahead":1100,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-aa6d5f859b2b443e7","path":"","date":"2026-10-20","subj":"rail: ✓ strikes then folds to Done; bring-back lifts then folds; >_ types in","verdict":"equivalent","ahead":1055,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-aa810a31d83191d0f","path":"~/repo/mads/.claude/worktrees/agent-aa810a31d83191d0f","date":"2026-10-19","subj":"pipeline: client and run fold for runs in the Tasks tab","verdict":"diverged","ahead":978,"dirty":0,"kb":356852,"nm_kb":340896,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Pipeline UX overhaul & conversation UX refactor","klass":"review","kept_by":null},{"repo":"mads","branch":"worktree-agent-aaece5d53d4a870e5","path":"","date":"2026-10-19","subj":"data: lease tokens, per-run holders, and lease loss that changes no status","verdict":"diverged","ahead":1016,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"review","kept_by":null},{"repo":"mads","branch":"worktree-agent-ab034f975701de7e8","path":"","date":"2026-10-19","subj":"docs: Tasks-tab pipeline redesign shipped","verdict":"equivalent","ahead":1012,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-ab7970b26e8d87112","path":"","date":"2026-10-14","subj":"conversation: Stop asks first while subagents or processes run","verdict":"diverged","ahead":977,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-ab99a3e0d79a9d7cc","path":"~/repo/mads/.claude/worktrees/agent-ab99a3e0d79a9d7cc","date":"2026-10-19","subj":"tasks: run bar for the Tasks tab","verdict":"diverged","ahead":996,"dirty":0,"kb":357728,"nm_kb":340868,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Pipeline UX overhaul & conversation UX refactor","klass":"review","kept_by":null},{"repo":"mads","branch":"worktree-agent-abaa3b77f17f6fabf","path":"","date":"2026-10-19","subj":"router: release a pipeline run's leases by its pipeline:<runID> holder","verdict":"equivalent","ahead":1019,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-ad412b75aab57317b","path":"~/repo/mads/.claude/worktrees/agent-ad412b75aab57317b","date":"2026-10-19","subj":"tasks: one Tasks tab runs the pipeline; the Pipeline tab is gone","verdict":"diverged","ahead":1000,"dirty":0,"kb":364988,"nm_kb":348000,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Pipeline UX overhaul & conversation UX refactor","klass":"review","kept_by":null},{"repo":"mads","branch":"worktree-agent-ad5819678ade927f2","path":"~/repo/mads/.claude/worktrees/agent-ad5819678ade927f2","date":"2026-10-19","subj":"tasks: graph view shows a run — waves, zoom levels, focus","verdict":"diverged","ahead":996,"dirty":0,"kb":357780,"nm_kb":340868,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Pipeline UX overhaul & conversation UX refactor","klass":"review","kept_by":null},{"repo":"mads","branch":"worktree-agent-ae7f2589f00fd46f2","path":"~/repo/mads/.claude/worktrees/agent-ae7f2589f00fd46f2","date":"2026-10-19","subj":"pipeline: read a task's output by run, stage and attempt","verdict":"diverged","ahead":978,"dirty":0,"kb":15940,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Pipeline UX overhaul & conversation UX refactor","klass":"review","kept_by":null},{"repo":"mads","branch":"worktree-agent-ae9cbb4250956561f","path":"","date":"2026-10-14","subj":"conversation: Stop asks first while subagents or processes run","verdict":"diverged","ahead":977,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-aebdc1cf52795d021","path":"","date":"2026-10-19","subj":"e2e: the pipeline runs inside the Tasks tab","verdict":"diverged","ahead":1006,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"c1-acp-keys"},{"repo":"mads","branch":"worktree-agent-af7c0f3ce072868ef","path":"~/repo/mads/.claude/worktrees/agent-af7c0f3ce072868ef","date":"2026-10-19","subj":"docs: pipeline leases implemented; spec §15 leases and Interrupted pickup","verdict":"equivalent","ahead":1035,"dirty":0,"kb":360404,"nm_kb":340864,"art_kb":24,"arts":"ui/test-results/,","locked":false,"owner":"subagent","session":"Pipeline UX overhaul & conversation UX refactor","klass":"safe","kept_by":"c1-acp-keys"},{"repo":"learnanywhere","branch":"backup-pre-hprof-rewrite","path":"","date":"2026-09-22","subj":"README: drop framework name-check, say 'no agent framework'","verdict":"diverged","ahead":42,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"review","kept_by":null},{"repo":"learnanywhere","branch":"ci-pipeline","path":"~/repo/learnanywhere-ci","date":"2026-10-26","subj":"docs: mobile release-engineering research for the CI/release pipeline","verdict":"not_in_main","ahead":21,"dirty":0,"kb":1644,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"unknown","session":"","klass":"keep","kept_by":null},{"repo":"learnanywhere","branch":"ios-port","path":"~/repo/learnanywhere","date":"2026-11-09","subj":"DESIGN §3.5: point to the shared listen pipeline (§12)","verdict":"not_in_main","ahead":82,"dirty":2,"kb":6881284,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"primary","session":"","klass":"primary","kept_by":"worktree-agent-a8cd28ca04ffbd221"},{"repo":"learnanywhere","branch":"main","path":"","date":"2026-09-24","subj":"failover: bench the model even when this turn can't switch","verdict":"in_main","ahead":0,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":null},{"repo":"learnanywhere","branch":"t1-library-structure","path":"~/repo/learnanywhere/.claude/worktrees/agent-aaa95740395926574","date":"2026-11-08","subj":"T1: shared library document model, locators, glyph contract; Python goldens","verdict":"not_in_main","ahead":40,"dirty":0,"kb":523800,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ios-port"},{"repo":"learnanywhere","branch":"worktree-agent-a10c4c3b487118a68","path":"~/repo/learnanywhere/.claude/worktrees/agent-a10c4c3b487118a68","date":"2026-11-08","subj":"T10: library mode on Android (Claude + library tools via SharedAgent)","verdict":"not_in_main","ahead":73,"dirty":0,"kb":695752,"nm_kb":0,"art_kb":0,"arts":"","locked":true,"owner":"subagent","session":"Android to iOS port","klass":"keep","kept_by":"ios-port"},{"repo":"learnanywhere","branch":"worktree-agent-a28bf7deaa09fe8a8","path":"~/repo/learnanywhere/.claude/worktrees/agent-a28bf7deaa09fe8a8","date":"2026-10-26","subj":"voice: on-device CommandParser, WakePhrase, Confirmation, ActionCatalog","verdict":"not_in_main","ahead":5,"dirty":0,"kb":496956,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ci-pipeline"},{"repo":"learnanywhere","branch":"worktree-agent-a2a228be364fdfa75","path":"~/repo/learnanywhere/.claude/worktrees/agent-a2a228be364fdfa75","date":"2026-11-08","subj":"E2: pure-Kotlin PDF font layer, exact port of pdfminer.six 20260107 PDFFont","verdict":"not_in_main","ahead":68,"dirty":0,"kb":582632,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ios-port"},{"repo":"learnanywhere","branch":"worktree-agent-a3247a2eeeb92305a","path":"~/repo/learnanywhere/.claude/worktrees/agent-a3247a2eeeb92305a","date":"2026-10-26","subj":"iOS app: SwiftUI screens, AppController with full AppAction coverage, local data","verdict":"not_in_main","ahead":5,"dirty":0,"kb":475588,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ci-pipeline"},{"repo":"learnanywhere","branch":"worktree-agent-a4053c5ad39df1643","path":"~/repo/learnanywhere/.claude/worktrees/agent-a4053c5ad39df1643","date":"2026-11-08","subj":"iOS wake: short pre-roll (0.5 s Bookworm / 0.7 s Hey Teacher) + DEBUG latency probe","verdict":"not_in_main","ahead":75,"dirty":0,"kb":1902568,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ios-port"},{"repo":"learnanywhere","branch":"worktree-agent-a4314b239a3bf21e1","path":"~/repo/learnanywhere/.claude/worktrees/agent-a4314b239a3bf21e1","date":"2026-11-08","subj":"T7: shared speech cleaner + citation-tag stripping on both platforms","verdict":"not_in_main","ahead":40,"dirty":1,"kb":1048048,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"keep","kept_by":"ios-port"},{"repo":"learnanywhere","branch":"worktree-agent-a53928edbdcf8bc28","path":"~/repo/learnanywhere/.claude/worktrees/agent-a53928edbdcf8bc28","date":"2026-11-08","subj":"T8: activity log, budgeted catalog and library_catalog (Python reference + shared Kotlin, golden parity)","verdict":"not_in_main","ahead":49,"dirty":0,"kb":1074232,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ios-port"},{"repo":"learnanywhere","branch":"worktree-agent-a569f35ab42635975","path":"~/repo/learnanywhere/.claude/worktrees/agent-a569f35ab42635975","date":"2026-11-08","subj":"E4: PDF differential corpus + reference export, glyph_diff, structure check (T4 option A)","verdict":"not_in_main","ahead":53,"dirty":0,"kb":3880,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ios-port"},{"repo":"learnanywhere","branch":"worktree-agent-a6ec0b699dbbd9cc3","path":"~/repo/learnanywhere/.claude/worktrees/agent-a6ec0b699dbbd9cc3","date":"2026-11-08","subj":"T3: structure extractor ported to shared Kotlin (glyph stream -> PaperStructure)","verdict":"not_in_main","ahead":45,"dirty":0,"kb":546532,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ios-port"},{"repo":"learnanywhere","branch":"worktree-agent-a6f78254807aa4a05","path":"~/repo/learnanywhere/.claude/worktrees/agent-a6f78254807aa4a05","date":"2026-11-08","subj":"T9: library mode on iOS (Claude + library tools), shared app seam for T10","verdict":"not_in_main","ahead":66,"dirty":0,"kb":1713052,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ios-port"},{"repo":"learnanywhere","branch":"worktree-agent-a8cd28ca04ffbd221","path":"~/repo/learnanywhere/.claude/worktrees/agent-a8cd28ca04ffbd221","date":"2026-11-09","subj":"DESIGN §3.5: point to the shared listen pipeline (§12)","verdict":"not_in_main","ahead":82,"dirty":0,"kb":2867436,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ios-port"},{"repo":"learnanywhere","branch":"worktree-agent-a93359e71ae9e7102","path":"~/repo/learnanywhere/.claude/worktrees/agent-a93359e71ae9e7102","date":"2026-11-08","subj":"T1b: locator fixes in Python reference + Kotlin port, parity kept","verdict":"not_in_main","ahead":41,"dirty":0,"kb":48356,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ios-port"},{"repo":"learnanywhere","branch":"worktree-agent-a953692ad743abc70","path":"~/repo/learnanywhere/.claude/worktrees/agent-a953692ad743abc70","date":"2026-11-08","subj":"E1: pure-Kotlin PDF engine core (lexer, objects, xref/repair, filters, encryption, pages, outline)","verdict":"not_in_main","ahead":59,"dirty":0,"kb":559516,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ios-port"},{"repo":"learnanywhere","branch":"worktree-agent-aaa95740395926574","path":"","date":"2026-11-08","subj":"DESIGN §11.6: retrieval build decided — model, grounding contract, structure port, scope, tasks","verdict":"not_in_main","ahead":39,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"ios-port"},{"repo":"learnanywhere","branch":"worktree-agent-aafd18fcbef33cb02","path":"~/repo/learnanywhere/.claude/worktrees/agent-aafd18fcbef33cb02","date":"2026-11-08","subj":"T5: library_view page/region rendering on iOS and Android; parity vs Python render_png","verdict":"not_in_main","ahead":41,"dirty":0,"kb":1305440,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ios-port"},{"repo":"learnanywhere","branch":"worktree-agent-ad0290bf79dac2386","path":"~/repo/learnanywhere/.claude/worktrees/agent-ad0290bf79dac2386","date":"2026-11-08","subj":"E3: PDF content-stream interpreter -> GlyphDocument (pdfminer.six 20260107 / pdfplumber 0.11.10 port)","verdict":"not_in_main","ahead":63,"dirty":0,"kb":560056,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ios-port"},{"repo":"learnanywhere","branch":"worktree-agent-ad4154231ae48bf34","path":"~/repo/learnanywhere/.claude/worktrees/agent-ad4154231ae48bf34","date":"2026-11-08","subj":"Grounding lint: hand-written scanners (K/N ~5000x faster), lint off the reply path","verdict":"not_in_main","ahead":59,"dirty":0,"kb":548588,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ios-port"},{"repo":"learnanywhere","branch":"worktree-agent-ae151fcdc12a72451","path":"~/repo/learnanywhere/.claude/worktrees/agent-ae151fcdc12a72451","date":"2026-11-08","subj":"Library dedupe + captions with the answer engine + accurate model errors","verdict":"not_in_main","ahead":75,"dirty":0,"kb":1158788,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ios-port"},{"repo":"learnanywhere","branch":"worktree-agent-aed02a3baa7a8444e","path":"~/repo/learnanywhere/.claude/worktrees/agent-aed02a3baa7a8444e","date":"2026-11-08","subj":"T6: provider-neutral library agent loop (Claude SSE + Gemini), library_jump, citations, provenance lint","verdict":"not_in_main","ahead":49,"dirty":0,"kb":1225964,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ios-port"},{"repo":"learnanywhere","branch":"worktree-agent-af108475f8711463e","path":"~/repo/learnanywhere/.claude/worktrees/agent-af108475f8711463e","date":"2026-11-08","subj":"T2: library tools in shared Kotlin, byte-exact parity with library_tools.py","verdict":"not_in_main","ahead":45,"dirty":0,"kb":531188,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ios-port"},{"repo":"learnanywhere","branch":"worktree-agent-af8fca7164e9c15d4","path":"~/repo/learnanywhere/.claude/worktrees/agent-af8fca7164e9c15d4","date":"2026-10-26","subj":"iOS speech stack: \"Hey Teacher\" KWS, streaming ASR, VAD barge-in, Piper TTS","verdict":"not_in_main","ahead":5,"dirty":0,"kb":1272264,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ci-pipeline"},{"repo":"learnanywhere","branch":"worktree-agent-af928236980bd8512","path":"~/repo/learnanywhere/.claude/worktrees/agent-af928236980bd8512","date":"2026-10-26","subj":"shared/agent: KMP port of the Gemini agent (Ktor), Swift-friendly facade","verdict":"not_in_main","ahead":5,"dirty":0,"kb":576164,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"subagent","session":"Android to iOS port","klass":"safe_contained","kept_by":"ci-pipeline"},{"repo":"goose-trace","branch":"demo/agent-trace","path":"~/repo/goose-trace","date":"2026-10-27","subj":"chore(release): bump version to 1.57.0 (minor) (#13161)","verdict":"in_main","ahead":0,"dirty":6,"kb":18727612,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"primary","session":"","klass":"primary","kept_by":null},{"repo":"goose-trace","branch":"demo/flying-goose-target","path":"~/repo/goose-demo-target","date":"2026-10-27","subj":"chore(release): bump version to 1.57.0 (minor) (#13161)","verdict":"in_main","ahead":0,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"unknown","session":"","klass":"safe","kept_by":null},{"repo":"goose-trace","branch":"main","path":"","date":"2026-10-27","subj":"chore(release): bump version to 1.57.0 (minor) (#13161)","verdict":"in_main","ahead":0,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":null},{"repo":"twinctl","branch":"calib-nonresponse-guard","path":"","date":"2026-10-08","subj":"calibrate: non-response guard (stall a knob whose target stops answering)","verdict":"not_in_main","ahead":1,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"main"},{"repo":"twinctl","branch":"main","path":"~/repo/twinctl","date":"2026-10-08","subj":"HANDOFF: forward note on the am world's eb_7146 refused-demand queue","verdict":"not_in_main","ahead":6,"dirty":0,"kb":4432,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"primary","session":"","klass":"primary","kept_by":null},{"repo":"twinctl","branch":"migrate-twincore","path":"","date":"2026-10-05","subj":"README: the two layers, and the archival record that outlives the move","verdict":"in_main","ahead":0,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":null},{"repo":"twinctl","branch":"traffic-adapter-port","path":"","date":"2026-10-08","subj":"twincore: port the State St traffic adapter onto core","verdict":"not_in_main","ahead":1,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe_contained","kept_by":"main"},{"repo":"twinctl","branch":"worktree-agent-a4cd9635ce9643fcf","path":"","date":"2026-10-05","subj":"HANDOFF.md and design-dialogue V41: the context-transfer record","verdict":"in_main","ahead":0,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":null},{"repo":"twinctl","branch":"worktree-agent-a6d58b3bf15e23863","path":"","date":"2026-10-05","subj":"HANDOFF.md and design-dialogue V41: the context-transfer record","verdict":"in_main","ahead":0,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":null},{"repo":"signal-twin","branch":"main","path":"~/repo/signal-twin","date":"2026-10-10","subj":"e11-stress: flaw-detection breakdown explainer","verdict":"in_main","ahead":0,"dirty":69,"kb":10094628,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"primary","session":"","klass":"primary","kept_by":null},{"repo":"chromaconscious","branch":"corners-font-export-and-magazine","path":"","date":"2026-10-20","subj":"mockups: the app dashboard, redesigned; disabled buttons you can read","verdict":"in_main","ahead":0,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":null},{"repo":"chromaconscious","branch":"main","path":"~/repo/chromaconscious","date":"2026-10-21","subj":"minor readme update","verdict":"in_main","ahead":0,"dirty":1,"kb":634964,"nm_kb":0,"art_kb":44580,"arts":"playwright-report/,test-results/,","locked":false,"owner":"primary","session":"","klass":"primary","kept_by":null},{"repo":"drewkidwell-website","branch":"main","path":"","date":"2026-10-15","subj":"updated chromaconsciou desc","verdict":"in_main","ahead":0,"dirty":0,"kb":0,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"branch_only","session":"","klass":"safe","kept_by":null},{"repo":"drewkidwell-website","branch":"talks/agent-0.01x","path":"~/repo/drewkidwell-website","date":"2026-11-01","subj":"talks: label the Tools layer \"Goose extensions\"","verdict":"not_in_main","ahead":7,"dirty":1,"kb":300720,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"primary","session":"","klass":"primary","kept_by":null},{"repo":"mads-research-program","branch":"main","path":"~/repo/mads-research-program","date":"2026-11-09","subj":"e-harness: stage 5 match = top-3 by similarity, no threshold (leader; named stub); decisions 1-2 pending Drew","verdict":"in_main","ahead":0,"dirty":61,"kb":11499412,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"primary","session":"","klass":"primary","kept_by":null},{"repo":"murphy-agent","branch":"main","path":"~/repo/murphy-agent","date":"2026-09-12","subj":"initial commit","verdict":"in_main","ahead":0,"dirty":0,"kb":2184,"nm_kb":0,"art_kb":0,"arts":"","locked":false,"owner":"primary","session":"","klass":"primary","kept_by":null}];
+const REPOS = {"mads":{"repo":"mads","central":"origin/main","local":"main","aheadBehind":"17 8","fetched":"2026-11-05 19:12","checkedOut":"main","remote":"origin"},"learnanywhere":{"repo":"learnanywhere","central":"origin/main","local":"main","aheadBehind":"0 0","fetched":"2026-11-08 14:38","checkedOut":"ios-port","remote":"origin"},"goose-trace":{"repo":"goose-trace","central":"origin/main","local":"main","aheadBehind":"0 0","fetched":"","checkedOut":"demo/agent-trace","remote":"origin"},"twinctl":{"repo":"twinctl","central":"origin/main","local":"main","aheadBehind":"6 0","fetched":"2026-10-07 17:15","checkedOut":"main","remote":"origin"},"signal-twin":{"repo":"signal-twin","central":"","local":"main","aheadBehind":"","fetched":"","checkedOut":"main","remote":"origin"},"chromaconscious":{"repo":"chromaconscious","central":"origin/main","local":"main","aheadBehind":"0 0","fetched":"2026-10-20 22:28","checkedOut":"main","remote":"origin"},"drewkidwell-website":{"repo":"drewkidwell-website","central":"origin/main","local":"main","aheadBehind":"0 0","fetched":"","checkedOut":"talks/agent-0.01x","remote":"origin"},"mads-research-program":{"repo":"mads-research-program","central":"","local":"main","aheadBehind":"","fetched":"","checkedOut":"main","remote":""},"murphy-agent":{"repo":"murphy-agent","central":"","local":"main","aheadBehind":"","fetched":"","checkedOut":"main","remote":""}};
+
+/* The repo's own central branch is the reference, never a cleanup candidate. */
+for (let i = ROWS.length - 1; i >= 0; i--) { const r = ROWS[i]; if (r.owner !== "primary" && r.branch === REPOS[r.repo]?.local) ROWS.splice(i, 1); }
+
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmt = kb => kb <= 0 ? "—" : kb < 1024 ? kb + " KB" : kb < 1048576 ? (kb/1024).toFixed(kb < 10240 ? 1 : 0) + " MB" : (kb/1048576).toFixed(1) + " GB";
+const SAFETY = { safe:["safe","✓","Safe"], safe_contained:["safe","✓","Safe"], review:["review","?","Look first"], keep:["keep","■","Keep"], primary:["primary","⌂","Checkout"] };
+const sk = r => SAFETY[r.klass][0];
+const chip = r => { const [c,i,l] = SAFETY[r.klass]; return `<span class="safety ${c}"><span class="ic">${i}</span>${l}</span>`; };
+function verdict(r) {
+  if (r.klass === "primary") return `<span class="verdict">checked out: <b>${esc(REPOS[r.repo]?.checkedOut)}</b></span>`;
+  if (r.verdict === "in_main") return `<span class="verdict"><b>In main</b></span>`;
+  if (r.verdict === "equivalent") return `<span class="verdict"><b>In main</b> · as other commits</span>`;
+  if (r.kept_by) return `<span class="verdict"><b>In <code>${esc(r.kept_by)}</code></b>${r.verdict === "diverged" ? " · diverged from main" : ""}</span>`;
+  if (r.verdict === "diverged") return `<span class="verdict"><b>Diverged</b> from main</span>`;
+  return `<span class="verdict"><b>Not in main</b> · ${r.ahead} commits</span>`;
+}
+function why(r) {
+  const w = [];
+  if (r.dirty) w.push(`${r.dirty} uncommitted`);
+  if (r.locked) w.push("folder locked");
+  if (r.klass === "keep" && !r.dirty && !r.locked) w.push(r.verdict === "diverged" ? "unlanded work" : "unlanded, applies cleanly");
+  return w.join(" · ");
+}
+const ownerKey = r => r.owner === "primary" ? "primary" : r.owner === "subagent" ? "subagent" : r.owner.startsWith("session") ? "session" : r.owner === "branch_only" ? "branch" : "unknown";
+const OG = { primary:"⌂", subagent:"A", session:"S", unknown:"?", branch:"⑂" };
+const og = r => `<span class="og ${ownerKey(r)}" title="${ownerKey(r)}">${OG[ownerKey(r)]}</span>`;
+const label = r => r.owner === "primary" ? `${r.repo} checkout` : (r.subj || r.branch);
+const originOf = r => r.session ? (r.owner === "subagent" ? `Subagents of “${r.session}”` : `Session “${r.session}”`) :
+  r.owner === "primary" ? "Checkout" : r.owner === "branch_only" ? "Branches without folders" : r.owner === "subagent" ? "Subagent folders (no session record)" : "Folders mads didn't make";
+const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);
+const removable = r => r.klass !== "primary";
+const repoOrder = [...new Set(ROWS.map(r => r.repo))].sort((a,b) => sum(ROWS.filter(r=>r.repo===b&&removable(r)),r=>r.kb) - sum(ROWS.filter(r=>r.repo===a&&removable(r)),r=>r.kb));
+const tot = k => ROWS.filter(r => sk(r) === k);
+const folders = ROWS.filter(r => r.path && r.owner !== "primary");
+const metaLine = `${repoOrder.length} repos · ${ROWS.length} branches · ${folders.length} folders + ${ROWS.filter(r=>r.owner==="primary").length} checkouts · scanned 2 min ago`;
+["#aMeta","#bMeta","#cMeta"].forEach(s => $(s).textContent = metaLine);
+
+/* tooltip */
+const tip = $("#tip");
+function showTip(e, r) {
+  tip.innerHTML = `<div class="t1">${esc(label(r))}</div><div class="t2">${esc(r.repo)} · ${esc(r.branch)}</div>
+    <div class="t3">${chip(r)} ${verdict(r)}</div>
+    <div class="t3">${fmt(r.kb)}${r.nm_kb ? ` · node_modules ${fmt(r.nm_kb)}` : ""}${why(r) ? " · " + why(r) : ""} · last commit ${r.date}</div>`;
+  tip.style.display = "block"; moveTip(e);
+}
+function moveTip(e) { tip.style.left = Math.min(e.clientX + 14, innerWidth - 360) + "px"; tip.style.top = (e.clientY + 14) + "px"; }
+const hideTip = () => tip.style.display = "none";
+
+/* ---------- tiles ---------- */
+function tiles() {
+  const t = [
+    ["safe", "Safe to clean up", tot("safe")],
+    ["review", "Look first", tot("review")],
+    ["keep", "Keep", tot("keep")],
+    ["primary", "Checkouts (never removed)", tot("primary")],
+  ];
+  $("#aTiles").innerHTML = t.map(([k, name, rs]) => `<div class="tile"><div class="k"><span class="sw ${k}"></span>${name}</div>
+    <div class="v">${fmt(sum(rs, r => r.kb))}</div>
+    <div class="s">${k === "primary" ? `${rs.length} repos` : `${rs.filter(r=>r.path).length} folders · ${rs.length} branches`}</div></div>`).join("");
+  $("#railBadge").textContent = Math.round(sum(tot("safe"), r => r.kb) / 1048576) + "G";
+}
+
+/* ---------- option A ---------- */
+let aFilter = "decide", aGroup = "repo";
+const selected = new Set(ROWS.filter(r => sk(r) === "safe").map(r => r.repo + ":" + r.branch));
+const FILTERS = [["decide","Needs a decision", r => ["safe","review"].includes(sk(r))], ["all","All", r => true], ["safe","Safe", r => sk(r)==="safe"], ["review","Look first", r => sk(r)==="review"], ["keep","Keep", r => sk(r)==="keep"]];
+function renderFilter() {
+  $("#aFilter").innerHTML = FILTERS.map(([k, l, f]) => `<button data-f="${k}" aria-pressed="${k===aFilter}">${l}<span class="n">${ROWS.filter(r=>f(r) && r.klass!=="primary").length}</span></button>`).join("");
+  $("#aFilter").querySelectorAll("button").forEach(b => b.onclick = () => { aFilter = b.dataset.f; renderFilter(); renderLedger(); });
+  $("#aGroup").querySelectorAll("button").forEach(b => b.onclick = () => { aGroup = b.dataset.g; $("#aGroup").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); renderLedger(); });
+}
+const maxKb = Math.max(...folders.map(r => r.kb));
+function rowHtml(r) {
+  const id = r.repo + ":" + r.branch, can = ["safe","review"].includes(sk(r)), sel = selected.has(id);
+  const arts = r.arts ? `<div class="art">${esc(r.arts.replace(/,$/, "").replace(/,/g, ", "))} · ${fmt(r.art_kb)} <span class="x">Clear</span></div>` : "";
+  const w = why(r);
+  return `<tr class="${sel ? "sel" : ""}" data-id="${esc(id)}">
+    <td class="cb"><input type="checkbox" ${sel ? "checked" : ""} ${can ? "" : "disabled title=\"Keep items can't be selected\""} /></td>
+    <td style="width:24px">${og(r)}</td>
+    <td class="nm"><div class="l1">${esc(label(r))}</div><div class="l2">${esc(r.branch)}${r.path ? " · " + esc(r.path) : ""}</div>${arts}</td>
+    <td style="width:104px">${chip(r)}</td>
+    <td>${verdict(r)}${w ? `<div class="art" style="color:var(--review)">${w}</div>` : ""}</td>
+    <td class="date">${r.date}</td>
+    <td class="size"><div class="sz"><span class="val">${r.path && r.owner !== "primary" ? fmt(r.kb) : r.owner === "primary" ? "" : "no folder"}</span><div class="bar">${r.path && r.owner !== "primary" ? `<span style="width:${Math.max(2, r.kb / maxKb * 100)}%"></span>` : ""}</div></div></td>
+    <td class="act">⋯</td></tr>`;
+}
+function stackBar(rs) {
+  const parts = ["safe","review","keep"].map(k => [k, sum(rs.filter(r => sk(r) === k), r => r.kb)]), all = sum(parts, p => p[1]) || 1;
+  return `<div class="stack" title="${parts.map(([k,v]) => `${SAFETY[k][2]} ${fmt(v)}`).join(" · ")}">${parts.filter(p => p[1] > 0).map(([k, v]) => `<span class="${k}" style="flex:${v / all}"></span>`).join("")}</div>`;
+}
+function centralLine(repo) {
+  const m = REPOS[repo]; if (!m) return "";
+  if (!m.remote) return `<b>main</b> · local only`;
+  if (!m.central) return `<b>main</b> · guessed (no origin/HEAD)`;
+  const [a, b] = (m.aheadBehind || "0 0").split(" ").map(Number);
+  const age = m.fetched ? `fetched ${m.fetched.slice(5, 10)}` : "never fetched";
+  return `<b>${m.central}</b> · ${age}${a || b ? ` · <span class="warnt">local main +${a} −${b}</span>` : ""}`;
+}
+const collapsed = new Set(["chromaconscious","drewkidwell-website","goose-trace","murphy-agent","signal-twin","mads-research-program","twinctl"]);
+const subCollapsed = new Set();
+function renderLedger() {
+  const f = FILTERS.find(x => x[0] === aFilter)[2];
+  let html = "";
+  if (aGroup === "repo") {
+    for (const repo of repoOrder) {
+      const all = ROWS.filter(r => r.repo === repo), vis = all.filter(r => f(r) || (r.owner === "primary" && aFilter === "all"));
+      const removableKb = sum(all.filter(removable), r => r.kb), safeKb = sum(all.filter(r => sk(r) === "safe"), r => r.kb);
+      const open = !collapsed.has(repo);
+      html += `<div class="repo"><div class="rh" data-repo="${repo}"><span class="caret">${open ? "▾" : "▸"}</span><span class="name">${repo}</span>
+        <span class="central">${centralLine(repo)}</span>${stackBar(all.filter(removable))}
+        <span class="tot num">${all.filter(r=>r.path&&removable(r)).length} folders · ${all.length} branches · ${fmt(removableKb)}${safeKb ? ` · <span style="color:#8fd19f">${fmt(safeKb)} safe</span>` : ""}</span></div>`;
+      if (open) {
+        const groups = new Map();
+        vis.forEach(r => { const g = originOf(r); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(r); });
+        const order = [...groups.entries()].sort((a, b) => sum(b[1], r => r.kb) - sum(a[1], r => r.kb));
+        for (const [g, rs] of order) {
+          const key = repo + "|" + g, sopen = !subCollapsed.has(key) && !(rs.length > 8 && !subCollapsed.has("!" + key));
+          const keptBy = [...new Set(rs.map(r => r.kept_by).filter(Boolean))];
+          const desc = rs.every(r => sk(r) === "safe") && keptBy.length === 1 ? `all in ${keptBy[0]}` : ["safe","review","keep"].map(k => [k, rs.filter(r => sk(r) === k).length]).filter(x => x[1]).map(([k, n]) => `${n} ${SAFETY[k][2].toLowerCase()}`).join(" · ");
+          html += `<div class="sgrp" data-sub="${esc(key)}"><span class="caret" style="color:var(--text3);font-size:10px">${sopen ? "▾" : "▸"}</span>
+            <span class="t">${esc(g)}<span class="d">${rs.length} · ${esc(desc)}</span></span>
+            <span class="r"><span class="num">${fmt(sum(rs, r => r.kb))}</span>${rs.some(r => sk(r) === "safe") ? `<span class="link">Select safe</span>` : ""}</span></div>`;
+          if (sopen) html += `<table class="rows">${rs.sort((a, b) => b.kb - a.kb || b.date.localeCompare(a.date)).map(rowHtml).join("")}</table>`;
+        }
+      }
+      html += `</div>`;
+    }
+  } else {
+    for (const k of ["safe","review","keep"]) {
+      const rs = ROWS.filter(r => sk(r) === k && f(r)); if (!rs.length) continue;
+      html += `<div class="repo"><div class="rh"><span class="caret">▾</span><span class="name">${chip(rs[0])}</span><span class="central">${rs.length} branches</span>${stackBar(rs)}<span class="tot">${fmt(sum(rs, r => r.kb))}</span></div>
+        <table class="rows">${rs.sort((a, b) => b.kb - a.kb).map(rowHtml).join("")}</table></div>`;
+    }
+  }
+  $("#ledger").innerHTML = html;
+  $("#ledger").querySelectorAll(".rh[data-repo]").forEach(h => h.onclick = () => { const r = h.dataset.repo; collapsed.has(r) ? collapsed.delete(r) : collapsed.add(r); renderLedger(); });
+  $("#ledger").querySelectorAll(".sgrp").forEach(h => h.onclick = e => {
+    const k = h.dataset.sub;
+    if (e.target.classList.contains("link")) { ROWS.filter(r => r.repo + "|" + originOf(r) === k && sk(r) === "safe").forEach(r => selected.add(r.repo + ":" + r.branch)); renderLedger(); return; }
+    const big = !subCollapsed.has("!" + k) && h.nextElementSibling?.tagName !== "TABLE";
+    if (big) subCollapsed.add("!" + k); else if (subCollapsed.has(k)) subCollapsed.delete(k); else subCollapsed.add(k);
+    renderLedger();
+  });
+  $("#ledger").querySelectorAll("tr[data-id]").forEach(tr => {
+    const r = ROWS.find(x => x.repo + ":" + x.branch === tr.dataset.id);
+    tr.onmousemove = e => showTip(e, r); tr.onmouseleave = hideTip;
+    const cb = tr.querySelector("input");
+    cb.onchange = () => { cb.checked ? selected.add(tr.dataset.id) : selected.delete(tr.dataset.id); renderLedger(); };
+  });
+  renderBulk();
+}
+function renderBulk() {
+  const rs = ROWS.filter(r => selected.has(r.repo + ":" + r.branch));
+  const rev = rs.filter(r => sk(r) === "review").length;
+  $("#bulk").innerHTML = rs.length ? `<span class="msg"><b>${rs.length} selected</b> · ${rs.filter(r => r.path).length} folders · ${fmt(sum(rs, r => r.kb))}${rev ? ` · <span style="color:var(--review)">${rev} look first</span>` : ""}</span>
+    <span class="spacer"></span><button class="btn ghost" id="clr">Clear selection</button>${rev ? `<button class="btn">Ask an agent about ${rev}</button>` : ""}<button class="btn primary">Clean up ${rs.length}…</button>`
+    : `<span class="msg">Nothing selected.</span><span class="spacer"></span><button class="btn" id="selSafe">Select all safe (${tot("safe").length})</button>`;
+  const c = $("#clr"); if (c) c.onclick = () => { selected.clear(); renderLedger(); };
+  const s = $("#selSafe"); if (s) s.onclick = () => { tot("safe").forEach(r => selected.add(r.repo + ":" + r.branch)); renderLedger(); };
+}
+
+/* ---------- option B: squarified treemap ---------- */
+function squarify(items, x, y, w, h) {
+  const out = [], total = sum(items, i => i.v); if (!total) return out;
+  const scale = (w * h) / total; let rest = items.map(i => ({ ...i, a: i.v * scale }));
+  while (rest.length) {
+    const short = Math.min(w, h); let row = [], worst = Infinity;
+    for (const it of rest) {
+      const cand = [...row, it], s = sum(cand, c => c.a), mx = Math.max(...cand.map(c => c.a)), mn = Math.min(...cand.map(c => c.a));
+      const wr = Math.max(short * short * mx / (s * s), (s * s) / (short * short * mn));
+      if (wr > worst) break; row = cand; worst = wr;
+    }
+    const s = sum(row, c => c.a), thick = s / short; let off = 0;
+    for (const it of row) { const len = it.a / thick;
+      out.push(w >= h ? { ...it, x, y: y + off, w: thick, h: len } : { ...it, x: x + off, y, w: len, h: thick }); off += len; }
+    if (w >= h) { x += thick; w -= thick; } else { y += thick; h -= thick; }
+    rest = rest.slice(row.length);
+  }
+  return out;
+}
+function renderMap() {
+  const el = $("#map"), W = el.clientWidth, H = el.clientHeight;
+  const repos = repoOrder.map(repo => ({ repo, v: sum(folders.filter(r => r.repo === repo), r => r.kb) })).filter(r => r.v > 0);
+  let html = "";
+  for (const R of squarify(repos, 0, 0, W, H)) {
+    const items = folders.filter(r => r.repo === R.repo).sort((a, b) => b.kb - a.kb).map(r => ({ r, v: r.kb }));
+    const pad = 22;
+    for (const t of squarify(items, R.x + 2, R.y + pad, R.w - 4, R.h - pad - 2)) {
+      const big = t.w > 80 && t.h > 34;
+      html += `<div class="tm ${sk(t.r)}" data-id="${esc(t.r.repo + ":" + t.r.branch)}" style="left:${t.x}px;top:${t.y}px;width:${t.w}px;height:${t.h}px">${big ? `<div class="a">${esc(t.r.session && t.r.owner === "subagent" ? t.r.subj : label(t.r))}</div><div class="b">${fmt(t.r.kb)}</div>` : ""}</div>`;
+    }
+    const safe = sum(folders.filter(r => r.repo === R.repo && sk(r) === "safe"), r => r.kb);
+    html += `<div class="tmrepo" style="left:${R.x}px;top:${R.y}px;width:${R.w}px;height:${R.h}px"><div class="lab">${R.repo}<span>${fmt(R.v)} · ${fmt(safe)} safe</span></div></div>`;
+  }
+  el.innerHTML = html;
+  el.querySelectorAll(".tm").forEach(d => { const r = ROWS.find(x => x.repo + ":" + x.branch === d.dataset.id); d.onmousemove = e => showTip(e, r); d.onmouseleave = hideTip; });
+  $("#dots").innerHTML = repoOrder.map(repo => {
+    const rs = ROWS.filter(r => r.repo === repo && !r.path); if (!rs.length) return "";
+    return `<div class="dotrow"><span class="rn">${repo}</span><span class="ds">${rs.sort((a, b) => ["safe","review","keep"].indexOf(sk(a)) - ["safe","review","keep"].indexOf(sk(b))).map(r => `<i class="${sk(r)}" data-id="${esc(r.repo + ":" + r.branch)}"></i>`).join("")}</span><span class="lbl">${rs.length}</span></div>`;
+  }).join("");
+  $("#dots").querySelectorAll("i").forEach(d => { const r = ROWS.find(x => x.repo + ":" + x.branch === d.dataset.id); d.onmousemove = e => showTip(e, r); d.onmouseleave = hideTip; });
+}
+
+/* ---------- option C: lanes ---------- */
+function renderLanes() {
+  const LANES = [
+    ["safe", "Safe to clean up", "The work is kept elsewhere and the folder is clean.", `<button class="btn primary">Clean up all ${tot("safe").length}…</button>`],
+    ["review", "Look first", "Not kept anywhere, but main has moved past it.", `<button class="btn">Ask an agent about ${tot("review").length}</button>`],
+    ["keep", "Keep", "Uncommitted, unlanded, locked or live. Not cleanable in bulk.", ""],
+  ];
+  $("#lanes").innerHTML = LANES.map(([k, t, d, cta]) => {
+    const rs = tot(k), cards = new Map();
+    rs.forEach(r => { const key = r.repo + "|" + originOf(r); if (!cards.has(key)) cards.set(key, []); cards.get(key).push(r); });
+    const list = [...cards.entries()].sort((a, b) => sum(b[1], r => r.kb) - sum(a[1], r => r.kb));
+    return `<div class="lane"><header><div class="t"><span class="sw ${k}" style="width:10px;height:10px;border-radius:3px"></span>${t}<span class="sz2">${fmt(sum(rs, r => r.kb))}</span></div>
+      <div class="d">${d} ${rs.length} branches, ${rs.filter(r => r.path).length} folders.</div>${cta ? `<div>${cta}</div>` : ""}</header>
+      <div class="cards">${list.map(([key, cs]) => {
+        const [repo, origin] = key.split("|"); const one = cs.length === 1 ? cs[0] : null;
+        const keptBy = [...new Set(cs.map(r => r.kept_by).filter(Boolean))];
+        const sub = one ? verdict(one) : (k === "safe" ? (keptBy.length ? `kept by <b>${esc(keptBy.slice(0, 2).join(", "))}</b>${keptBy.length > 2 ? ` +${keptBy.length - 2}` : ""}` : "<b>in main</b>") : [...new Set(cs.map(r => r.verdict === "diverged" ? "diverged from main" : "not in main"))].join(" · "));
+        const whys = [...new Set(cs.map(why).filter(Boolean))];
+        const mx = Math.max(...cs.map(r => r.kb), 1);
+        return `<div class="card"><div class="c1">${og(cs[0])}<span class="ttl">${esc(one ? label(one) : origin)}</span><span class="sz2">${fmt(sum(cs, r => r.kb))}</span></div>
+          <div class="c2">${esc(repo)} · ${cs.length > 1 ? `${cs.length} branches · ${cs.filter(r => r.path).length} folders · ` : ""}${sub}</div>
+          ${whys.length ? `<div class="why"><span class="r">${esc(whys.slice(0, 2).join("; "))}</span></div>` : ""}
+          ${cs.length > 1 && cs.some(r => r.kb) ? `<div class="strip">${cs.filter(r => r.kb).sort((a, b) => b.kb - a.kb).slice(0, 24).map(r => `<span style="flex:${r.kb / mx}"></span>`).join("")}</div>` : ""}</div>`;
+      }).join("")}</div></div>`;
+  }).join("");
+}
+
+function renderDialog() {
+  const rs = tot("safe"), fs = rs.filter(r => r.path), repos = new Set(rs.map(r => r.repo));
+  const big = [...rs.reduce((m, r) => r.session && r.path ? m.set(r.session, (m.get(r.session) || 0) + 1) : m, new Map())].sort((a, b) => b[1] - a[1])[0];
+  const kept = rs.filter(r => r.klass === "safe_contained"), keepers = [...kept.reduce((m, r) => m.set(r.kept_by, (m.get(r.kept_by) || 0) + 1), new Map())].sort((a, b) => b[1] - a[1]);
+  const arts = fs.filter(r => r.arts);
+  $("#bulkDialog").innerHTML = `<div class="dh">Clean up ${rs.length} items in ${repos.size} repos?</div>
+    <div class="db">
+      <div>This frees <b>${fmt(sum(rs, r => r.kb))}</b>. Everything selected is <b>Safe</b>: the work is kept in main or in another branch.</div>
+      <ul>
+        <li><b>Remove ${fs.length} folders</b> (git worktrees).${big ? ` <span style="color:var(--text3)">Includes ${big[1]} subagent folders from <i>${esc(big[0])}</i>.</span>` : ""}</li>
+        <li><b>Delete ${rs.length} branches.</b> Each tip is saved under <code>refs/mads/archive/2026-11-09/</code>; restore from <span class="link">History</span>.</li>
+        ${arts.length ? `<li><b>Clear artifacts</b> in those folders: <code>ui/test-results/</code> ×${arts.length}.</li>` : ""}
+      </ul>
+      <div class="callout">${kept.length} of these branches aren't in main; they're kept by branches you aren't deleting (${keepers.slice(0, 3).map(k => `<code>${esc(k[0])}</code> ${k[1]}`).join(", ")}…). They stay safe while those branches exist, and the archive refs keep them either way.</div>
+      <div style="font-size:var(--fs-sm);color:var(--text3)">Not included: ${tot("review").length} Look-first and ${tot("keep").length} Keep items. A folder that gets new changes or a running process before you confirm is skipped and reported.</div>
+    </div>
+    <div class="df"><button class="btn">Cancel</button><button class="btn">Review list</button><button class="btn primary">Clean up ${rs.length}</button></div>`;
+}
+tiles(); renderDialog(); renderFilter(); renderLedger(); renderMap(); renderLanes();
+addEventListener("resize", renderMap);
+</script>
+</body>
+</html>

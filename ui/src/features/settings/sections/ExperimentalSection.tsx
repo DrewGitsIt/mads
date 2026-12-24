@@ -24,6 +24,12 @@ const TOGGLES: Array<{ key: keyof FeatureFlags; label: string; description: stri
     description: "Browse and install agents, capabilities and templates from a remote registry.",
   },
   {
+    key: "footprint_auto_cleanup",
+    label: "Footprint auto-cleanup",
+    description:
+      "Clean up after agents by itself: clear rebuildable folders and remove work already in main. Each cleanup shows under Cleaned up, with Undo for 30 days.",
+  },
+  {
     key: "developer",
     label: "Developer options",
     description: "Show settings for testing mads itself, like the update manifest URL.",
@@ -35,7 +41,8 @@ export interface ExperimentalSectionProps {
 }
 
 /**
- * Feature flag toggles: multi-repo, linked-sessions, remote-registry, developer
+ * Feature flag toggles: multi-repo, linked-sessions, remote-registry,
+ * footprint auto-cleanup, developer
  * (HANDOFF §9). feature_flags applies live — it's not in
  * RESTART_REQUIRED_FIELDS (pkg/contracts/config.go's canonical set), so no
  * restart badge here.

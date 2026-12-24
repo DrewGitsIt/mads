@@ -44,6 +44,16 @@ import type {
   ChangeBaselineId,
   GitStatePart,
   ChangeSet,
+  Footprint,
+  FootprintArchived,
+  FootprintCleanupPlan,
+  FootprintCleanupRequest,
+  FootprintCleanupResult,
+  FootprintCompare,
+  FootprintPlan,
+  FootprintReceipt,
+  FootprintUndoResult,
+  FootprintUndoReason,
   DeleteScratchResult,
   GenerateAgentBody,
   HeldUpdates,
@@ -110,8 +120,14 @@ import type {
  * events.go and ui/src/files/HANDOFF.md §3).
  */
 export interface SessionEventSource {
-  addEventListener(type: string, listener: (ev: MessageEvent<string>) => void): void;
-  removeEventListener(type: string, listener: (ev: MessageEvent<string>) => void): void;
+  addEventListener(
+    type: string,
+    listener: (ev: MessageEvent<string>) => void,
+  ): void;
+  removeEventListener(
+    type: string,
+    listener: (ev: MessageEvent<string>) => void,
+  ): void;
   close(): void;
 }
 
@@ -156,7 +172,10 @@ export interface RouterClient {
    * ones). Every row carries `key`; stored thinking comes as role
    * "thinking" rows. A call and its result are never split across pages.
    */
-  getTranscriptPage(sessionId: string, page: { before?: string; limit: number }): Promise<TranscriptPage>;
+  getTranscriptPage(
+    sessionId: string,
+    page: { before?: string; limit: number },
+  ): Promise<TranscriptPage>;
   streamSession(sessionId: string): SessionEventSource;
   /**
    * The keyed chat stream (`/output?v=2`, docs/CHAT-STREAM-DESIGN.md §2):
@@ -179,18 +198,31 @@ export interface RouterClient {
    */
   sendMessage(
     sessionId: string,
-    body: { text: string; mentions?: string[]; queue?: boolean; attachments?: string[] },
+    body: {
+      text: string;
+      mentions?: string[];
+      queue?: boolean;
+      attachments?: string[];
+    },
   ): Promise<SendResult>;
   /**
    * Streams a pasted, dropped or picked file to the Router's attachment
    * store (services/router/internal/attachments). A message names it by id
    * (`sendMessage`'s `attachments`) and the agent is handed its path.
    */
-  uploadAttachment(owner: AttachmentOwner, file: Blob, name: string): Promise<Attachment>;
+  uploadAttachment(
+    owner: AttachmentOwner,
+    file: Blob,
+    name: string,
+  ): Promise<Attachment>;
   /** Drops an attachment that was staged but never sent. */
   deleteAttachment(owner: AttachmentOwner, attachmentId: string): Promise<void>;
   /** Where the original file, or its thumbnail, is served. */
-  attachmentUrl(owner: AttachmentOwner, attachmentId: string, variant?: "thumbnail"): string;
+  attachmentUrl(
+    owner: AttachmentOwner,
+    attachmentId: string,
+    variant?: "thumbnail",
+  ): string;
   /**
    * Where the session's whole conversation downloads from: the Router sends
    * it as an attachment (<name>_<date>.md|json), so navigating or clicking an
@@ -223,9 +255,18 @@ export interface RouterClient {
    */
   startSignIn(sessionId: string): Promise<SignIn>;
   /** The sign-in once its version is past `after`, long-polled by the Router. */
-  getSignIn(sessionId: string, signInId: string, after: number, signal?: AbortSignal): Promise<SignIn>;
+  getSignIn(
+    sessionId: string,
+    signInId: string,
+    after: number,
+    signal?: AbortSignal,
+  ): Promise<SignIn>;
   /** A code the provider's page showed, for the CLI. A refused code throws SignInRefusedError. */
-  pasteSignInCode(sessionId: string, signInId: string, code: string): Promise<void>;
+  pasteSignInCode(
+    sessionId: string,
+    signInId: string,
+    code: string,
+  ): Promise<void>;
   cancelSignIn(sessionId: string, signInId: string): Promise<void>;
   /** This device listens for a remote sign-in's loopback. In use: SignInRefusedError "port_in_use". */
   openSignInForward(req: SignInForwardRequest): Promise<void>;
@@ -282,8 +323,15 @@ export interface RouterClient {
   taskCycles(sessionId: string): Promise<string[][]>;
   // Draft-chip source for the task editor (pkg/capinfer, call site A) — never
   // persists, caller must confirm into Task.required_capabilities via updateTask.
-  suggestTaskCapabilities(title: string, description: string, workspace?: string): Promise<string[]>;
-  addNote(taskId: string, note: { type: NoteType; content: string }): Promise<Note>;
+  suggestTaskCapabilities(
+    title: string,
+    description: string,
+    workspace?: string,
+  ): Promise<string[]>;
+  addNote(
+    taskId: string,
+    note: { type: NoteType; content: string },
+  ): Promise<Note>;
   confirmNote(taskId: string, noteId: number): Promise<void>;
   discardNote(taskId: string, noteId: number): Promise<void>;
   getSessionChanges(sessionId: string): Promise<FileChange[]>;
@@ -299,13 +347,67 @@ export interface RouterClient {
   getFileChanges(sessionId: string, taskId?: string): Promise<FileChange[]>;
   getCommits(sessionId: string): Promise<Commit[]>;
   /** Working diff for one file; `vs` picks the Changes tab's baseline (the server defaults to "start"). */
-  getFileDiff(sessionId: string, path: string, taskId?: string, vs?: ChangeBaselineId): Promise<FileDiff>;
+  getFileDiff(
+    sessionId: string,
+    path: string,
+    taskId?: string,
+    vs?: ChangeBaselineId,
+  ): Promise<FileDiff>;
   /** Changes tab / rail (docs/CHANGES-DESIGN.md): everything the session changed against one baseline. */
-  getChangeSet(sessionId: string, vs?: ChangeBaselineId, opts?: RequestOptions): Promise<ChangeSet>;
+  getChangeSet(
+    sessionId: string,
+    vs?: ChangeBaselineId,
+    opts?: RequestOptions,
+  ): Promise<ChangeSet>;
   /** Deletes scratch files; the server re-classifies each path and skips anything no longer scratch. */
-  deleteScratch(sessionId: string, paths: string[]): Promise<DeleteScratchResult>;
+  deleteScratch(
+    sessionId: string,
+    paths: string[],
+  ): Promise<DeleteScratchResult>;
 
-  getCommitFileDiff(sessionId: string, hash: string, path: string): Promise<FileDiff>;
+  getCommitFileDiff(
+    sessionId: string,
+    hash: string,
+    path: string,
+  ): Promise<FileDiff>;
+
+  // Footprint (docs/FOOTPRINT-DESIGN.md): every repo's branches, folders and
+  // in-repo test output, with verdicts and cleanup.
+  /** Last snapshot, instantly; `scanning` while a refresh runs (footprint.updated follows). */
+  getFootprint(): Promise<Footprint>;
+  /** Fetch remotes (when `fetch`) and rescan in the background; resolves once accepted. */
+  refreshFootprint(fetch: boolean): Promise<void>;
+  /** What passive cleanup would do and ask, from the last snapshot (read-only; docs/FOOTPRINT-DESIGN.md). */
+  getFootprintPlan(): Promise<FootprintPlan>;
+  /** Records "Keep" for a piece of work: not asked about again until one of its branch tips moves. */
+  keepFootprintWork(repo: string, bagKey: string): Promise<void>;
+  /** Takes a Keep back: the work is asked about again. */
+  unkeepFootprintWork(repo: string, bagKey: string): Promise<void>;
+  /** Ask the session that made a work whether it still matters. Rejects with a 501 until the backend lands. */
+  askFootprintSession(repo: string, bagKey: string): Promise<void>;
+  /** What was cleaned up since `since` (RFC 3339); the overview's Cleaned up. */
+  listFootprintReceipts(since?: string): Promise<FootprintReceipt[]>;
+  /** Undoes a Cleaned up row: restores every archived tip or none. Resolves for a refusal too (undone: false, with its reason); only an unexpected failure throws. */
+  undoFootprintReceipt(id: number): Promise<FootprintUndoResult>;
+  /** Commits only in A / only in B / shared, excluding the central branch. */
+  compareFootprint(
+    repo: string,
+    a: string,
+    b: string,
+  ): Promise<FootprintCompare>;
+  /** What a cleanup would do, re-verified against a fresh scan (drives the confirm dialog). */
+  planFootprintCleanup(
+    req: FootprintCleanupRequest,
+  ): Promise<FootprintCleanupPlan>;
+  cleanupFootprint(
+    req: FootprintCleanupRequest,
+  ): Promise<FootprintCleanupResult>;
+  listFootprintArchive(): Promise<FootprintArchived[]>;
+  /** Recreates the archived branch (no folder); resolves to the branch name. */
+  restoreFootprintArchive(
+    repo: string,
+    ref: string,
+  ): Promise<{ branch: string }>;
   /**
    * One mutating tool call's historically-accurate before/after from the
    * shadow store (docs/SHADOW-GIT-DIFFS-ADR.md). Resolves null on 404 —
@@ -320,40 +422,74 @@ export interface RouterClient {
   /** What the Commit dialog lists, across the session's repos (COMMIT-LAND-PUSH D2). Runs git: fetch when the dialog opens. */
   getCommitPlan(sessionId: string, opts?: RequestOptions): Promise<CommitPlan>;
   /** Asks for the header's Commit/Land counts to be recounted: 202 at once (204 from an older Router), the counts arriving on the session record. */
-  refreshWorktreeCounts(sessionId: string, opts?: RequestOptions): Promise<void>;
+  refreshWorktreeCounts(
+    sessionId: string,
+    opts?: RequestOptions,
+  ): Promise<void>;
   /**
    * Asks the Router to recompute some of the session's git state
    * (docs/GIT-STATE-DESIGN.md): POST /worktree/refresh with a body naming
    * the parts. 202 at once; the end comes as session.git_state_updated. An
    * older Router ignores the body and recounts.
    */
-  revalidateGitState(sessionId: string, req: GitStateRevalidate, opts?: RequestOptions): Promise<void>;
+  revalidateGitState(
+    sessionId: string,
+    req: GitStateRevalidate,
+    opts?: RequestOptions,
+  ): Promise<void>;
   /** Throws CommitRefusedError for a structured refusal (invalid_paths, git_failed, …). */
   commitSession(sessionId: string, req: CommitRequest): Promise<CommitResult>;
   /** Resolves for a refusal too (undone: false, with its reason) — only an unexpected failure throws. */
-  undoCommit(sessionId: string, hash: string, repo?: string): Promise<UndoCommitResult>;
+  undoCommit(
+    sessionId: string,
+    hash: string,
+    repo?: string,
+  ): Promise<UndoCommitResult>;
   /** Throws CommitRefusedError (no_fast_model, draft_failed, …). `repo` as CommitRequest.repo. */
-  draftCommitMessage(sessionId: string, paths?: string[], repo?: string): Promise<CommitDraft>;
+  draftCommitMessage(
+    sessionId: string,
+    paths?: string[],
+    repo?: string,
+  ): Promise<CommitDraft>;
   /** Landed, conflicted and refused all resolve — each is a card. */
   landSession(sessionId: string, req: LandRequest): Promise<LandResult>;
   /** What the Land confirmation shows (COMMIT-LAND-PUSH D12): the base and where it came from, the commits to squash, why it can't run. */
-  getLandPreview(sessionId: string, opts?: { repo?: string; base?: string } & RequestOptions): Promise<LandPreview>;
+  getLandPreview(
+    sessionId: string,
+    opts?: { repo?: string; base?: string } & RequestOptions,
+  ): Promise<LandPreview>;
   /** A Fast Model draft of the landing message. Throws CommitRefusedError (no_fast_model, draft_failed, …). */
-  draftLandMessage(sessionId: string, opts?: { repo?: string; base?: string }): Promise<CommitDraft>;
+  draftLandMessage(
+    sessionId: string,
+    opts?: { repo?: string; base?: string },
+  ): Promise<CommitDraft>;
   /** Moves a file from the commit plan's `outside` into a repo (COMMIT-LAND-PUSH D4). Throws MoveRefusedError for a refusal (exists, ignored, …). */
   moveFile(sessionId: string, req: MoveRequest): Promise<MoveResult>;
   /** Folders in `repo` a file could move into, those already holding `ext` files first. Runs git: fetch once per picker. */
-  getMoveFolders(sessionId: string, repo: string, ext?: string): Promise<MoveFolder[]>;
+  getMoveFolders(
+    sessionId: string,
+    repo: string,
+    ext?: string,
+  ): Promise<MoveFolder[]>;
   /** What a Push would send (COMMIT-LAND-PUSH D5). Fetches the remote first: call when the confirmation opens. */
-  getPushPreview(sessionId: string, opts?: { repo?: string; target?: PushTarget } & RequestOptions): Promise<PushPreview>;
+  getPushPreview(
+    sessionId: string,
+    opts?: { repo?: string; target?: PushTarget } & RequestOptions,
+  ): Promise<PushPreview>;
   /** Every repo in the session's set with its branch facts (COMMIT-LAND-PUSH D10). Served from the Router's cache; read through router/repoStateStore. */
-  getSessionRepos(sessionId: string, opts?: RequestOptions): Promise<SessionRepoState[]>;
+  getSessionRepos(
+    sessionId: string,
+    opts?: RequestOptions,
+  ): Promise<SessionRepoState[]>;
   /**
    * getSessionRepos with how current the answer is (docs/GIT-STATE-DESIGN.md):
    * X-Mads-Updating and X-Mads-Computed-At. A Router (or mesh peer) that
    * omits the headers computes per request: `gitState` false, not updating.
    */
-  getSessionReposState(sessionId: string, opts?: RequestOptions): Promise<SessionReposAnswer>;
+  getSessionReposState(
+    sessionId: string,
+    opts?: RequestOptions,
+  ): Promise<SessionReposAnswer>;
   /** One checkout's branch facts, by any path inside it. */
   getRepoState(path: string): Promise<RepoWorktree>;
   /** Pushed, refused and conflicted all resolve; only an unexpected failure throws. */
@@ -362,7 +498,11 @@ export interface RouterClient {
   // Batch (non-streaming) read of GET /events — a plain fetch (no explicit
   // Accept header) takes the Router's JSON branch instead of the SSE branch
   // (pipeline HANDOFF.md §2/§3). Used to replay historical pipeline runs.
-  getEvents(filter: { sessionId: string; since?: number; types?: string[] }): Promise<Envelope[]>;
+  getEvents(filter: {
+    sessionId: string;
+    since?: number;
+    types?: string[];
+  }): Promise<Envelope[]>;
 
   // --- Sessions (session-agnostic) ---
   /** `scope: "all"` adds every visible mesh peer's sessions, each tagged with `host`. */
@@ -412,7 +552,11 @@ export interface RouterClient {
   /** Runs the chosen copy's update command: always an explicit user action. */
   startHarnessUpdate(id: string): Promise<HarnessUpdateAction>;
   /** Long-polls the starter's own update action until its version passes `after`. */
-  getHarnessUpdate(id: string, action: string, after: number): Promise<HarnessUpdateAction>;
+  getHarnessUpdate(
+    id: string,
+    action: string,
+    after: number,
+  ): Promise<HarnessUpdateAction>;
 
   // --- Update (W7.5 §14.3) ---
   getVersion(): Promise<VersionInfo>;
@@ -473,7 +617,11 @@ export interface RouterClient {
 
   // --- Session defaults (Launchpad preview) ---
   /** provider: a staged provider, so trust and model resolve for it rather than for Config's. */
-  getSessionDefaults(workspace?: string, dir?: string, provider?: string): Promise<SessionDefaults>;
+  getSessionDefaults(
+    workspace?: string,
+    dir?: string,
+    provider?: string,
+  ): Promise<SessionDefaults>;
   /**
    * GET /fs/dirs — folder completions for a typed prefix ("/abs/pa", "~/re",
    * or a bare name looked up beside recent and workspace folders), best
@@ -527,7 +675,10 @@ export interface RouterClient {
   ): Promise<{ run_id: string }>;
   cancelPipelineRun(runId: string): Promise<void>;
   /** The session's Interrupted tasks and where a run of `templateId` would pick each up. */
-  pipelinePickup(sessionId: string, templateId: string): Promise<PipelinePickup>;
+  pipelinePickup(
+    sessionId: string,
+    templateId: string,
+  ): Promise<PipelinePickup>;
   retryTask(taskId: string): Promise<Task>;
 
   // --- Registry (Library, flag-gated — W7.6) ---
@@ -542,7 +693,9 @@ export interface RouterClient {
     name: string,
     version?: string,
   ): Promise<{ job_id: string }>;
-  publishRegistryItems(items: RegistryPublishItem[]): Promise<{ job_id: string }>;
+  publishRegistryItems(
+    items: RegistryPublishItem[],
+  ): Promise<{ job_id: string }>;
 
   // --- Delegates (docs/DELEGATES-DESIGN.md) ---
   /** Every session's delegates, only those in `state` when given — the rail's cold read is "running". */
@@ -552,7 +705,10 @@ export interface RouterClient {
   /** One session's delegates, oldest first. */
   getSessionDelegates(sessionId: string): Promise<Delegate[]>;
   /** One delegate's own transcript, read from its harness's store. */
-  getDelegateTranscript(sessionId: string, harnessId: string): Promise<DelegateTranscript>;
+  getDelegateTranscript(
+    sessionId: string,
+    harnessId: string,
+  ): Promise<DelegateTranscript>;
 
   // --- Linked sessions (flag-gated, docs/LINKED-SESSIONS-DESIGN.md) ---
   getSessionLinks(sessionId: string): Promise<Link[]>;
@@ -620,8 +776,20 @@ async function readSignIn<T>(res: Response): Promise<T> {
     const body = (await res
       .clone()
       .json()
-      .catch(() => null)) as { code?: string; error?: string; holder?: string; holder_is_host?: boolean } | null;
-    if (body?.code) throw new SignInRefusedError(res.status, body.code, body.error ?? body.code, body.holder, body.holder_is_host);
+      .catch(() => null)) as {
+      code?: string;
+      error?: string;
+      holder?: string;
+      holder_is_host?: boolean;
+    } | null;
+    if (body?.code)
+      throw new SignInRefusedError(
+        res.status,
+        body.code,
+        body.error ?? body.code,
+        body.holder,
+        body.holder_is_host,
+      );
   }
   return readJSON<T>(res);
 }
@@ -693,7 +861,11 @@ async function readWakeError(res: Response): Promise<SessionWakeError | null> {
   const errBody = (await res
     .clone()
     .json()
-    .catch(() => null)) as { error?: string; code?: string; retryable?: boolean } | null;
+    .catch(() => null)) as {
+    error?: string;
+    code?: string;
+    retryable?: boolean;
+  } | null;
   if (!errBody?.code) return null;
   return new SessionWakeError(
     errBody.error ?? `router request failed: ${res.status}`,
@@ -751,9 +923,12 @@ export const MAX_LINK_SESSION_IDS = 200;
  */
 export function checkLinkSessionIds(sessionIds: string[]): string[] {
   const ids = [...new Set(sessionIds)];
-  if (ids.length === 0) throw new Error("listLinks needs at least one session id");
+  if (ids.length === 0)
+    throw new Error("listLinks needs at least one session id");
   if (ids.length > MAX_LINK_SESSION_IDS) {
-    throw new Error(`listLinks takes at most ${MAX_LINK_SESSION_IDS} session ids, got ${ids.length}`);
+    throw new Error(
+      `listLinks takes at most ${MAX_LINK_SESSION_IDS} session ids, got ${ids.length}`,
+    );
   }
   return ids;
 }
@@ -780,7 +955,9 @@ async function readJSON<T>(res: Response): Promise<T> {
     const body = (await res
       .clone()
       .json()
-      .catch(() => null)) as { errors?: { field: string; message: string }[] } | null;
+      .catch(() => null)) as {
+      errors?: { field: string; message: string }[];
+    } | null;
     if (body?.errors) throw new RouterValidationError(body.errors);
     throw new RouterHTTPError(res.status, await res.text());
   }
@@ -795,7 +972,8 @@ function buildUrl(
 ): string {
   if (!params) return `${baseUrl}${path}`;
   const qs = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) if (v !== undefined) qs.set(k, v);
+  for (const [k, v] of Object.entries(params))
+    if (v !== undefined) qs.set(k, v);
   const s = qs.toString();
   return s ? `${baseUrl}${path}?${s}` : `${baseUrl}${path}`;
 }
@@ -855,7 +1033,10 @@ export interface SessionReposAnswer {
 }
 
 /** A SessionReposAnswer from a body and its headers. */
-export function reposAnswer(repos: SessionRepoState[], headers: Headers | undefined): SessionReposAnswer {
+export function reposAnswer(
+  repos: SessionRepoState[],
+  headers: Headers | undefined,
+): SessionReposAnswer {
   const flag = headers?.get("X-Mads-Updating") ?? null;
   const at = headers?.get("X-Mads-Computed-At") ?? null;
   return {
@@ -866,7 +1047,12 @@ export function reposAnswer(repos: SessionRepoState[], headers: Headers | undefi
   };
 }
 
-async function routerPost<T>(baseUrl: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function routerPost<T>(
+  baseUrl: string,
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
   const res = await fetch(`${baseUrl}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -876,7 +1062,12 @@ async function routerPost<T>(baseUrl: string, path: string, body?: unknown, sign
   return readJSON<T>(res);
 }
 
-async function routerPut<T>(baseUrl: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function routerPut<T>(
+  baseUrl: string,
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
   const res = await fetch(`${baseUrl}${path}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -886,8 +1077,15 @@ async function routerPut<T>(baseUrl: string, path: string, body?: unknown, signa
   return readJSON<T>(res);
 }
 
-async function routerDelete<T>(baseUrl: string, path: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(`${baseUrl}${path}`, { method: "DELETE", ...(signal ? { signal } : {}) });
+async function routerDelete<T>(
+  baseUrl: string,
+  path: string,
+  signal?: AbortSignal,
+): Promise<T> {
+  const res = await fetch(`${baseUrl}${path}`, {
+    method: "DELETE",
+    ...(signal ? { signal } : {}),
+  });
   return readJSON<T>(res);
 }
 
@@ -905,7 +1103,10 @@ export class FetchRouterClient implements RouterClient {
     return routerGet(this.baseUrl, `/sessions/${id}`);
   }
 
-  async getTranscriptPage(sessionId: string, page: { before?: string; limit: number }): Promise<TranscriptPage> {
+  async getTranscriptPage(
+    sessionId: string,
+    page: { before?: string; limit: number },
+  ): Promise<TranscriptPage> {
     return routerGet(this.baseUrl, `/sessions/${sessionId}/transcript`, {
       v: "2",
       limit: String(page.limit),
@@ -915,7 +1116,9 @@ export class FetchRouterClient implements RouterClient {
 
   streamSessionV2(sessionId: string, after?: string): SessionEventSource {
     const q = after ? `&after=${encodeURIComponent(after)}` : "";
-    return new EventSource(`${this.baseUrl}/sessions/${sessionId}/output?v=2${q}`);
+    return new EventSource(
+      `${this.baseUrl}/sessions/${sessionId}/output?v=2${q}`,
+    );
   }
 
   // The child's live data-plane event feed (services/session's
@@ -937,7 +1140,12 @@ export class FetchRouterClient implements RouterClient {
 
   async sendMessage(
     sessionId: string,
-    body: { text: string; mentions?: string[]; queue?: boolean; attachments?: string[] },
+    body: {
+      text: string;
+      mentions?: string[];
+      queue?: boolean;
+      attachments?: string[];
+    },
   ): Promise<SendResult> {
     const res = await fetch(`${this.baseUrl}/sessions/${sessionId}/messages`, {
       method: "POST",
@@ -963,28 +1171,47 @@ export class FetchRouterClient implements RouterClient {
       : { status: "accepted" };
   }
 
-  async uploadAttachment(owner: AttachmentOwner, file: Blob, name: string): Promise<Attachment> {
+  async uploadAttachment(
+    owner: AttachmentOwner,
+    file: Blob,
+    name: string,
+  ): Promise<Attachment> {
     // The raw file is the body — never a base64 or multipart envelope — so
     // the browser streams it from its own blob storage and the Router
     // writes it straight to disk.
-    const res = await fetch(buildUrl(this.baseUrl, attachmentsPath(owner), { name }), {
-      method: "POST",
-      headers: { "Content-Type": "application/octet-stream" },
-      body: file,
-    });
+    const res = await fetch(
+      buildUrl(this.baseUrl, attachmentsPath(owner), { name }),
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file,
+      },
+    );
     return readJSON<Attachment>(res);
   }
 
-  async deleteAttachment(owner: AttachmentOwner, attachmentId: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}${attachmentsPath(owner)}/${attachmentId}`, {
-      method: "DELETE",
-    });
+  async deleteAttachment(
+    owner: AttachmentOwner,
+    attachmentId: string,
+  ): Promise<void> {
+    const res = await fetch(
+      `${this.baseUrl}${attachmentsPath(owner)}/${attachmentId}`,
+      {
+        method: "DELETE",
+      },
+    );
     if (!res.ok && res.status !== 404) {
-      throw new Error(`router request failed: ${res.status} ${await res.text()}`);
+      throw new Error(
+        `router request failed: ${res.status} ${await res.text()}`,
+      );
     }
   }
 
-  attachmentUrl(owner: AttachmentOwner, attachmentId: string, variant?: "thumbnail"): string {
+  attachmentUrl(
+    owner: AttachmentOwner,
+    attachmentId: string,
+    variant?: "thumbnail",
+  ): string {
     const base = `${this.baseUrl}${attachmentsPath(owner)}/${attachmentId}`;
     return variant ? `${base}/${variant}` : base;
   }
@@ -994,17 +1221,28 @@ export class FetchRouterClient implements RouterClient {
   }
 
   async getQueue(sessionId: string): Promise<QueuedMessage[]> {
-    const res = await routerGet<{ queued?: QueuedMessage[] | null }>(this.baseUrl, `/sessions/${sessionId}/queue`);
+    const res = await routerGet<{ queued?: QueuedMessage[] | null }>(
+      this.baseUrl,
+      `/sessions/${sessionId}/queue`,
+    );
     return res?.queued ?? [];
   }
 
-  async cancelQueuedMessage(sessionId: string, queuedId: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/sessions/${sessionId}/queue/${queuedId}`, {
-      method: "DELETE",
-    });
+  async cancelQueuedMessage(
+    sessionId: string,
+    queuedId: string,
+  ): Promise<void> {
+    const res = await fetch(
+      `${this.baseUrl}/sessions/${sessionId}/queue/${queuedId}`,
+      {
+        method: "DELETE",
+      },
+    );
     // 404: already delivered (or the session stopped) — nothing left to cancel.
     if (!res.ok && res.status !== 404) {
-      throw new Error(`router request failed: ${res.status} ${await res.text()}`);
+      throw new Error(
+        `router request failed: ${res.status} ${await res.text()}`,
+      );
     }
   }
 
@@ -1012,9 +1250,16 @@ export class FetchRouterClient implements RouterClient {
     return routerPost(this.baseUrl, `/sessions/${sessionId}/interrupt`);
   }
 
-  async compactSession(sessionId: string, instructions?: string): Promise<void> {
+  async compactSession(
+    sessionId: string,
+    instructions?: string,
+  ): Promise<void> {
     const focus = instructions?.trim();
-    return routerPost(this.baseUrl, `/sessions/${sessionId}/compact`, focus ? { instructions: focus } : undefined);
+    return routerPost(
+      this.baseUrl,
+      `/sessions/${sessionId}/compact`,
+      focus ? { instructions: focus } : undefined,
+    );
   }
 
   async getSessionReport(sessionId: string): Promise<SessionReport> {
@@ -1030,26 +1275,47 @@ export class FetchRouterClient implements RouterClient {
   }
 
   async startSignIn(sessionId: string): Promise<SignIn> {
-    return readSignIn(await fetch(`${this.baseUrl}/sessions/${sessionId}/auth/sign-in`, { method: "POST" }));
-  }
-
-  async getSignIn(sessionId: string, signInId: string, after: number, signal?: AbortSignal): Promise<SignIn> {
-    const url = `${this.baseUrl}/sessions/${sessionId}/auth/sign-in/${signInId}?after=${after}`;
-    return readSignIn(await (signal ? fetch(url, { signal }) : fetch(url)));
-  }
-
-  async pasteSignInCode(sessionId: string, signInId: string, code: string): Promise<void> {
     return readSignIn(
-      await fetch(`${this.baseUrl}/sessions/${sessionId}/auth/sign-in/${signInId}/code`, {
+      await fetch(`${this.baseUrl}/sessions/${sessionId}/auth/sign-in`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code }),
       }),
     );
   }
 
+  async getSignIn(
+    sessionId: string,
+    signInId: string,
+    after: number,
+    signal?: AbortSignal,
+  ): Promise<SignIn> {
+    const url = `${this.baseUrl}/sessions/${sessionId}/auth/sign-in/${signInId}?after=${after}`;
+    return readSignIn(await (signal ? fetch(url, { signal }) : fetch(url)));
+  }
+
+  async pasteSignInCode(
+    sessionId: string,
+    signInId: string,
+    code: string,
+  ): Promise<void> {
+    return readSignIn(
+      await fetch(
+        `${this.baseUrl}/sessions/${sessionId}/auth/sign-in/${signInId}/code`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code }),
+        },
+      ),
+    );
+  }
+
   async cancelSignIn(sessionId: string, signInId: string): Promise<void> {
-    return readSignIn(await fetch(`${this.baseUrl}/sessions/${sessionId}/auth/sign-in/${signInId}`, { method: "DELETE" }));
+    return readSignIn(
+      await fetch(
+        `${this.baseUrl}/sessions/${sessionId}/auth/sign-in/${signInId}`,
+        { method: "DELETE" },
+      ),
+    );
   }
 
   async openSignInForward(req: SignInForwardRequest): Promise<void> {
@@ -1090,12 +1356,17 @@ export class FetchRouterClient implements RouterClient {
     return (await res.json()) as { mode: string; ref: string };
   }
 
-  async getTransportMode(sessionId: string): Promise<{ mode: "chat" | "terminal" }> {
+  async getTransportMode(
+    sessionId: string,
+  ): Promise<{ mode: "chat" | "terminal" }> {
     return routerGet(this.baseUrl, `/sessions/${sessionId}/transport`);
   }
 
   async getPermissionRequests(sessionId: string): Promise<PermissionRequest[]> {
-    return routerGet(this.baseUrl, `/sessions/${sessionId}/permission-requests`);
+    return routerGet(
+      this.baseUrl,
+      `/sessions/${sessionId}/permission-requests`,
+    );
   }
 
   async listPermissionRequests(): Promise<SessionPermissionRequest[]> {
@@ -1124,8 +1395,15 @@ export class FetchRouterClient implements RouterClient {
     await readJSON(res);
   }
 
-  async terminalResize(sessionId: string, cols: number, rows: number): Promise<void> {
-    return routerPost(this.baseUrl, `/sessions/${sessionId}/resize`, { cols, rows });
+  async terminalResize(
+    sessionId: string,
+    cols: number,
+    rows: number,
+  ): Promise<void> {
+    return routerPost(this.baseUrl, `/sessions/${sessionId}/resize`, {
+      cols,
+      rows,
+    });
   }
 
   async closeSession(sessionId: string): Promise<void> {
@@ -1159,7 +1437,10 @@ export class FetchRouterClient implements RouterClient {
     return routerPost(this.baseUrl, `/sessions/${id}/trust`, { trust });
   }
 
-  async setSessionModel(id: string, model: string): Promise<SetSessionModelResponse> {
+  async setSessionModel(
+    id: string,
+    model: string,
+  ): Promise<SetSessionModelResponse> {
     // Unlike trust this never bounces the session: the Router persists the
     // model, then the child cycles its provider process in place (same ref,
     // conversation intact) — or queues the cycle behind an in-flight turn and
@@ -1178,12 +1459,18 @@ export class FetchRouterClient implements RouterClient {
   }
 
   async getMentionables(query: string): Promise<Mentionable[]> {
-    return routerGet(this.baseUrl, `/mentionables?q=${encodeURIComponent(query)}`);
+    return routerGet(
+      this.baseUrl,
+      `/mentionables?q=${encodeURIComponent(query)}`,
+    );
   }
 
   async getSkillCapabilities(agentId?: string): Promise<CapabilitySummary[]> {
     if (agentId) {
-      return routerGet(this.baseUrl, `/capabilities?agent=${encodeURIComponent(agentId)}`);
+      return routerGet(
+        this.baseUrl,
+        `/capabilities?agent=${encodeURIComponent(agentId)}`,
+      );
     }
     return routerGet(this.baseUrl, "/capabilities");
   }
@@ -1214,14 +1501,22 @@ export class FetchRouterClient implements RouterClient {
   }
 
   async importTasks(tasks: Partial<Task>[]): Promise<Task[]> {
-    const body = await routerPost<{ tasks: Task[] }>(this.baseUrl, "/tasks/import", { tasks });
+    const body = await routerPost<{ tasks: Task[] }>(
+      this.baseUrl,
+      "/tasks/import",
+      { tasks },
+    );
     return body.tasks;
   }
 
   async taskCycles(sessionId: string): Promise<string[][]> {
-    const body = await routerGet<{ cycles: string[][] }>(this.baseUrl, "/tasks/cycles", {
-      session_id: sessionId,
-    });
+    const body = await routerGet<{ cycles: string[][] }>(
+      this.baseUrl,
+      "/tasks/cycles",
+      {
+        session_id: sessionId,
+      },
+    );
     return body.cycles;
   }
 
@@ -1238,7 +1533,10 @@ export class FetchRouterClient implements RouterClient {
     return body.capabilities;
   }
 
-  async addNote(taskId: string, note: { type: NoteType; content: string }): Promise<Note> {
+  async addNote(
+    taskId: string,
+    note: { type: NoteType; content: string },
+  ): Promise<Note> {
     return routerPost(this.baseUrl, `/tasks/${taskId}/notes`, note);
   }
 
@@ -1270,8 +1568,13 @@ export class FetchRouterClient implements RouterClient {
   // Files tab (W6.5) — see ui/src/files/HANDOFF.md §1/§3
   // for which of these are real Router routes today vs.
   // documented-but-unimplemented contracts this client is built ahead of.
-  async getFileChanges(sessionId: string, taskId?: string): Promise<FileChange[]> {
-    return routerGet(this.baseUrl, `/sessions/${sessionId}/files`, { task_id: taskId });
+  async getFileChanges(
+    sessionId: string,
+    taskId?: string,
+  ): Promise<FileChange[]> {
+    return routerGet(this.baseUrl, `/sessions/${sessionId}/files`, {
+      task_id: taskId,
+    });
   }
 
   async getCommits(sessionId: string): Promise<Commit[]> {
@@ -1286,24 +1589,156 @@ export class FetchRouterClient implements RouterClient {
     taskId?: string,
     vs?: ChangeBaselineId,
   ): Promise<FileDiff> {
-    return routerGet(this.baseUrl, `/sessions/${sessionId}/changes`, { path, task_id: taskId, vs });
+    return routerGet(this.baseUrl, `/sessions/${sessionId}/changes`, {
+      path,
+      task_id: taskId,
+      vs,
+    });
   }
 
-  async getChangeSet(sessionId: string, vs?: ChangeBaselineId, opts: RequestOptions = {}): Promise<ChangeSet> {
-    return routerGet(this.baseUrl, `/sessions/${sessionId}/changeset`, { vs }, opts.signal);
+  async getChangeSet(
+    sessionId: string,
+    vs?: ChangeBaselineId,
+    opts: RequestOptions = {},
+  ): Promise<ChangeSet> {
+    return routerGet(
+      this.baseUrl,
+      `/sessions/${sessionId}/changeset`,
+      { vs },
+      opts.signal,
+    );
   }
 
-  async deleteScratch(sessionId: string, paths: string[]): Promise<DeleteScratchResult> {
-    return routerPost(this.baseUrl, `/sessions/${sessionId}/changeset/delete-scratch`, { paths });
+  async deleteScratch(
+    sessionId: string,
+    paths: string[],
+  ): Promise<DeleteScratchResult> {
+    return routerPost(
+      this.baseUrl,
+      `/sessions/${sessionId}/changeset/delete-scratch`,
+      { paths },
+    );
   }
 
-  async getCommitFileDiff(sessionId: string, hash: string, path: string): Promise<FileDiff> {
-    return routerGet(this.baseUrl, `/sessions/${sessionId}/commits/${hash}/diff`, { path });
+  async getFootprint(): Promise<Footprint> {
+    return routerGet(this.baseUrl, "/footprint");
   }
 
-  async getToolDiff(sessionId: string, toolUseId: string): Promise<ToolDiff | null> {
+  async getFootprintPlan(): Promise<FootprintPlan> {
+    return routerGet(this.baseUrl, "/footprint/plan");
+  }
+
+  async keepFootprintWork(repo: string, bagKey: string): Promise<void> {
+    await routerPut(this.baseUrl, "/footprint/keeps", {
+      repo,
+      bag_key: bagKey,
+    });
+  }
+
+  async unkeepFootprintWork(repo: string, bagKey: string): Promise<void> {
+    await routerDelete(
+      this.baseUrl,
+      `/footprint/keeps?repo=${encodeURIComponent(repo)}&bag_key=${encodeURIComponent(bagKey)}`,
+    );
+  }
+
+  async askFootprintSession(repo: string, bagKey: string): Promise<void> {
+    await routerPost(this.baseUrl, "/footprint/ask", { repo, bag_key: bagKey });
+  }
+
+  async listFootprintReceipts(since?: string): Promise<FootprintReceipt[]> {
+    return routerGet(this.baseUrl, "/footprint/receipts", { since });
+  }
+
+  async undoFootprintReceipt(id: number): Promise<FootprintUndoResult> {
+    const res = await fetch(`${this.baseUrl}/footprint/receipts/undo`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    // A refusal is a 409 {error, reason, branches?}.
+    if (res.status === 409) {
+      const body = (await res
+        .clone()
+        .json()
+        .catch(() => null)) as {
+        error?: string;
+        reason?: FootprintUndoReason;
+        branches?: string[];
+      } | null;
+      if (body?.reason)
+        return {
+          undone: false,
+          reason: body.reason,
+          error: body.error ?? "",
+          branches: body.branches,
+        };
+    }
+    const ok = await readJSON<{
+      receipt: FootprintReceipt;
+      restored: string[];
+    }>(res);
+    return { undone: true, receipt: ok.receipt, restored: ok.restored };
+  }
+
+  async refreshFootprint(fetch: boolean): Promise<void> {
+    await routerPost(this.baseUrl, "/footprint/refresh", { fetch });
+  }
+
+  async compareFootprint(
+    repo: string,
+    a: string,
+    b: string,
+  ): Promise<FootprintCompare> {
+    return routerGet(this.baseUrl, "/footprint/compare", { repo, a, b });
+  }
+
+  async planFootprintCleanup(
+    req: FootprintCleanupRequest,
+  ): Promise<FootprintCleanupPlan> {
+    return routerPost(this.baseUrl, "/footprint/cleanup/plan", req);
+  }
+
+  async cleanupFootprint(
+    req: FootprintCleanupRequest,
+  ): Promise<FootprintCleanupResult> {
+    return routerPost(this.baseUrl, "/footprint/cleanup", req);
+  }
+
+  async listFootprintArchive(): Promise<FootprintArchived[]> {
+    return routerGet(this.baseUrl, "/footprint/archive");
+  }
+
+  async restoreFootprintArchive(
+    repo: string,
+    ref: string,
+  ): Promise<{ branch: string }> {
+    return routerPost(this.baseUrl, "/footprint/archive/restore", {
+      repo,
+      ref,
+    });
+  }
+
+  async getCommitFileDiff(
+    sessionId: string,
+    hash: string,
+    path: string,
+  ): Promise<FileDiff> {
+    return routerGet(
+      this.baseUrl,
+      `/sessions/${sessionId}/commits/${hash}/diff`,
+      { path },
+    );
+  }
+
+  async getToolDiff(
+    sessionId: string,
+    toolUseId: string,
+  ): Promise<ToolDiff | null> {
     const res = await fetch(
-      buildUrl(this.baseUrl, `/sessions/${sessionId}/tool-diff`, { tool_use_id: toolUseId }),
+      buildUrl(this.baseUrl, `/sessions/${sessionId}/tool-diff`, {
+        tool_use_id: toolUseId,
+      }),
     );
     // 404 is the route's documented degrade signal (no shadow store / no
     // capture for this call) — "keep the input-derived diff", not an error.
@@ -1311,37 +1746,66 @@ export class FetchRouterClient implements RouterClient {
     return readJSON<ToolDiff>(res);
   }
 
-  async getWorktreeStatus(sessionId: string, repo?: string): Promise<WorktreeStatus> {
-    return routerGet(this.baseUrl, `/sessions/${sessionId}/worktree`, { repo: repo || undefined });
-  }
-
-  async getCommitPlan(sessionId: string, opts: RequestOptions = {}): Promise<CommitPlan> {
-    return routerGet(this.baseUrl, `/sessions/${sessionId}/commit-plan`, undefined, opts.signal);
-  }
-
-  async refreshWorktreeCounts(sessionId: string, opts: RequestOptions = {}): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/sessions/${sessionId}/worktree/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      ...(opts.signal ? { signal: opts.signal } : {}),
+  async getWorktreeStatus(
+    sessionId: string,
+    repo?: string,
+  ): Promise<WorktreeStatus> {
+    return routerGet(this.baseUrl, `/sessions/${sessionId}/worktree`, {
+      repo: repo || undefined,
     });
+  }
+
+  async getCommitPlan(
+    sessionId: string,
+    opts: RequestOptions = {},
+  ): Promise<CommitPlan> {
+    return routerGet(
+      this.baseUrl,
+      `/sessions/${sessionId}/commit-plan`,
+      undefined,
+      opts.signal,
+    );
+  }
+
+  async refreshWorktreeCounts(
+    sessionId: string,
+    opts: RequestOptions = {},
+  ): Promise<void> {
+    const res = await fetch(
+      `${this.baseUrl}/sessions/${sessionId}/worktree/refresh`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        ...(opts.signal ? { signal: opts.signal } : {}),
+      },
+    );
     // 202: accepted, recounting behind it; 204: an older Router, recounted.
     if (res.status === 202 || res.status === 204) return;
     await readJSON<unknown>(res);
   }
 
-  async revalidateGitState(sessionId: string, req: GitStateRevalidate, opts: RequestOptions = {}): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/sessions/${sessionId}/worktree/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(req),
-      ...(opts.signal ? { signal: opts.signal } : {}),
-    });
+  async revalidateGitState(
+    sessionId: string,
+    req: GitStateRevalidate,
+    opts: RequestOptions = {},
+  ): Promise<void> {
+    const res = await fetch(
+      `${this.baseUrl}/sessions/${sessionId}/worktree/refresh`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(req),
+        ...(opts.signal ? { signal: opts.signal } : {}),
+      },
+    );
     if (res.status === 202 || res.status === 204) return;
     await readJSON<unknown>(res);
   }
 
-  async commitSession(sessionId: string, req: CommitRequest): Promise<CommitResult> {
+  async commitSession(
+    sessionId: string,
+    req: CommitRequest,
+  ): Promise<CommitResult> {
     const res = await fetch(`${this.baseUrl}/sessions/${sessionId}/commit`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1350,12 +1814,19 @@ export class FetchRouterClient implements RouterClient {
     return readCommitJSON<CommitResult>(res);
   }
 
-  async undoCommit(sessionId: string, hash: string, repo?: string): Promise<UndoCommitResult> {
-    const res = await fetch(`${this.baseUrl}/sessions/${sessionId}/commit/undo`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(repo ? { repo, hash } : { hash }),
-    });
+  async undoCommit(
+    sessionId: string,
+    hash: string,
+    repo?: string,
+  ): Promise<UndoCommitResult> {
+    const res = await fetch(
+      `${this.baseUrl}/sessions/${sessionId}/commit/undo`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(repo ? { repo, hash } : { hash }),
+      },
+    );
     // A refusal is a 409 carrying the same shape, undone: false.
     if (res.status === 409) {
       const body = (await res
@@ -1367,12 +1838,22 @@ export class FetchRouterClient implements RouterClient {
     return readJSON<UndoCommitResult>(res);
   }
 
-  async draftCommitMessage(sessionId: string, paths?: string[], repo?: string): Promise<CommitDraft> {
-    const res = await fetch(`${this.baseUrl}/sessions/${sessionId}/commit/draft`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...(repo ? { repo } : {}), ...(paths?.length ? { paths } : {}) }),
-    });
+  async draftCommitMessage(
+    sessionId: string,
+    paths?: string[],
+    repo?: string,
+  ): Promise<CommitDraft> {
+    const res = await fetch(
+      `${this.baseUrl}/sessions/${sessionId}/commit/draft`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(repo ? { repo } : {}),
+          ...(paths?.length ? { paths } : {}),
+        }),
+      },
+    );
     return readCommitJSON<CommitDraft>(res);
   }
 
@@ -1392,12 +1873,21 @@ export class FetchRouterClient implements RouterClient {
     );
   }
 
-  async draftLandMessage(sessionId: string, opts: { repo?: string; base?: string } = {}): Promise<CommitDraft> {
-    const res = await fetch(`${this.baseUrl}/sessions/${sessionId}/land/draft`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...(opts.repo ? { repo: opts.repo } : {}), ...(opts.base ? { base: opts.base } : {}) }),
-    });
+  async draftLandMessage(
+    sessionId: string,
+    opts: { repo?: string; base?: string } = {},
+  ): Promise<CommitDraft> {
+    const res = await fetch(
+      `${this.baseUrl}/sessions/${sessionId}/land/draft`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(opts.repo ? { repo: opts.repo } : {}),
+          ...(opts.base ? { base: opts.base } : {}),
+        }),
+      },
+    );
     return readCommitJSON<CommitDraft>(res);
   }
 
@@ -1429,13 +1919,21 @@ export class FetchRouterClient implements RouterClient {
     );
   }
 
-  async getSessionRepos(sessionId: string, opts: RequestOptions = {}): Promise<SessionRepoState[]> {
+  async getSessionRepos(
+    sessionId: string,
+    opts: RequestOptions = {},
+  ): Promise<SessionRepoState[]> {
     return (await this.getSessionReposState(sessionId, opts)).repos;
   }
 
-  async getSessionReposState(sessionId: string, opts: RequestOptions = {}): Promise<SessionReposAnswer> {
+  async getSessionReposState(
+    sessionId: string,
+    opts: RequestOptions = {},
+  ): Promise<SessionReposAnswer> {
     const url = buildUrl(this.baseUrl, `/sessions/${sessionId}/repos`);
-    const res = await (opts.signal ? fetch(url, { signal: opts.signal }) : fetch(url));
+    const res = await (opts.signal
+      ? fetch(url, { signal: opts.signal })
+      : fetch(url));
     const repos = await readJSON<SessionRepoState[]>(res);
     return reposAnswer(repos, res.headers);
   }
@@ -1448,11 +1946,22 @@ export class FetchRouterClient implements RouterClient {
     return routerPost(this.baseUrl, `/sessions/${sessionId}/push`, req);
   }
 
-  async getMoveFolders(sessionId: string, repo: string, ext?: string): Promise<MoveFolder[]> {
-    return routerGet(this.baseUrl, `/sessions/${sessionId}/move/folders`, { repo, ext: ext || undefined });
+  async getMoveFolders(
+    sessionId: string,
+    repo: string,
+    ext?: string,
+  ): Promise<MoveFolder[]> {
+    return routerGet(this.baseUrl, `/sessions/${sessionId}/move/folders`, {
+      repo,
+      ext: ext || undefined,
+    });
   }
 
-  async getEvents(filter: { sessionId: string; since?: number; types?: string[] }): Promise<Envelope[]> {
+  async getEvents(filter: {
+    sessionId: string;
+    since?: number;
+    types?: string[];
+  }): Promise<Envelope[]> {
     return routerGet(this.baseUrl, "/events", {
       session_id: filter.sessionId,
       since: filter.since !== undefined ? String(filter.since) : undefined,
@@ -1462,7 +1971,11 @@ export class FetchRouterClient implements RouterClient {
 
   // --- Sessions (session-agnostic) ---
   async listSessions(opts?: { scope?: "all" }): Promise<Session[]> {
-    return routerGet(this.baseUrl, "/sessions", opts?.scope ? { scope: opts.scope } : undefined);
+    return routerGet(
+      this.baseUrl,
+      "/sessions",
+      opts?.scope ? { scope: opts.scope } : undefined,
+    );
   }
 
   async createSession(
@@ -1471,7 +1984,9 @@ export class FetchRouterClient implements RouterClient {
     return routerPost(this.baseUrl, "/sessions", payload);
   }
 
-  async validateSession(payload: CreateSessionPayload): Promise<SessionValidation> {
+  async validateSession(
+    payload: CreateSessionPayload,
+  ): Promise<SessionValidation> {
     return routerPost(this.baseUrl, "/sessions/validate", payload);
   }
 
@@ -1514,12 +2029,18 @@ export class FetchRouterClient implements RouterClient {
     return routerGet(this.baseUrl, "/credentials");
   }
 
-  async createCredential(name: string, value: string): Promise<{ name: string }> {
+  async createCredential(
+    name: string,
+    value: string,
+  ): Promise<{ name: string }> {
     return routerPost(this.baseUrl, "/credentials", { name, value });
   }
 
   async deleteCredential(name: string): Promise<void> {
-    return routerDelete(this.baseUrl, `/credentials/${encodeURIComponent(name)}`);
+    return routerDelete(
+      this.baseUrl,
+      `/credentials/${encodeURIComponent(name)}`,
+    );
   }
 
   async listCredentialEnvCandidates(): Promise<EnvCandidates> {
@@ -1553,23 +2074,45 @@ export class FetchRouterClient implements RouterClient {
   }
 
   async pinHarness(id: string, path: string): Promise<HarnessInventory> {
-    return routerPut(this.baseUrl, `/harnesses/${encodeURIComponent(id)}/pin`, { path });
+    return routerPut(this.baseUrl, `/harnesses/${encodeURIComponent(id)}/pin`, {
+      path,
+    });
   }
 
   async clearHarnessPin(id: string): Promise<HarnessInventory> {
-    return routerDelete(this.baseUrl, `/harnesses/${encodeURIComponent(id)}/pin`);
+    return routerDelete(
+      this.baseUrl,
+      `/harnesses/${encodeURIComponent(id)}/pin`,
+    );
   }
 
-  async getHarnessLatest(refresh?: boolean): Promise<Record<string, HarnessLatest>> {
-    return routerGet(this.baseUrl, "/harnesses/updates", refresh ? { refresh: "1" } : undefined);
+  async getHarnessLatest(
+    refresh?: boolean,
+  ): Promise<Record<string, HarnessLatest>> {
+    return routerGet(
+      this.baseUrl,
+      "/harnesses/updates",
+      refresh ? { refresh: "1" } : undefined,
+    );
   }
 
   async startHarnessUpdate(id: string): Promise<HarnessUpdateAction> {
-    return routerPost(this.baseUrl, `/harnesses/${encodeURIComponent(id)}/update`);
+    return routerPost(
+      this.baseUrl,
+      `/harnesses/${encodeURIComponent(id)}/update`,
+    );
   }
 
-  async getHarnessUpdate(id: string, action: string, after: number): Promise<HarnessUpdateAction> {
-    return routerGet(this.baseUrl, `/harnesses/${encodeURIComponent(id)}/update`, { action, after: String(after) });
+  async getHarnessUpdate(
+    id: string,
+    action: string,
+    after: number,
+  ): Promise<HarnessUpdateAction> {
+    return routerGet(
+      this.baseUrl,
+      `/harnesses/${encodeURIComponent(id)}/update`,
+      { action, after: String(after) },
+    );
   }
 
   // --- Update (W7.5 §14.3) ---
@@ -1628,7 +2171,10 @@ export class FetchRouterClient implements RouterClient {
 
   async listModelCatalog(provider: string): Promise<ModelCatalog> {
     return toCatalog(
-      await routerGet<ModelsResponseWire>(this.baseUrl, `/providers/${provider}/models`),
+      await routerGet<ModelsResponseWire>(
+        this.baseUrl,
+        `/providers/${provider}/models`,
+      ),
     );
   }
 
@@ -1660,7 +2206,9 @@ export class FetchRouterClient implements RouterClient {
   }
 
   async metricsPipelineRuns(sessionId?: string): Promise<PipelineRun[]> {
-    return routerGet(this.baseUrl, "/metrics/pipelines", { session_id: sessionId });
+    return routerGet(this.baseUrl, "/metrics/pipelines", {
+      session_id: sessionId,
+    });
   }
 
   // --- Templates (Library) ---
@@ -1710,11 +2258,22 @@ export class FetchRouterClient implements RouterClient {
   }
 
   // --- Session defaults (Launchpad preview) ---
-  async getSessionDefaults(workspace?: string, dir?: string, provider?: string): Promise<SessionDefaults> {
-    return routerGet(this.baseUrl, "/sessions/defaults", { workspace, dir, provider });
+  async getSessionDefaults(
+    workspace?: string,
+    dir?: string,
+    provider?: string,
+  ): Promise<SessionDefaults> {
+    return routerGet(this.baseUrl, "/sessions/defaults", {
+      workspace,
+      dir,
+      provider,
+    });
   }
 
-  async completeDirs(prefix: string, opts: RequestOptions = {}): Promise<DirCompletion[]> {
+  async completeDirs(
+    prefix: string,
+    opts: RequestOptions = {},
+  ): Promise<DirCompletion[]> {
     const res = await routerGet<{ completions: DirCompletion[] | null }>(
       this.baseUrl,
       "/fs/dirs",
@@ -1749,11 +2308,16 @@ export class FetchRouterClient implements RouterClient {
     return routerPost(this.baseUrl, "/agents/describe", { prompt });
   }
 
-  async suggestAgentCapabilities(prompt: string): Promise<CapabilitySuggestion> {
+  async suggestAgentCapabilities(
+    prompt: string,
+  ): Promise<CapabilitySuggestion> {
     return routerPost(this.baseUrl, "/agents/suggest-capabilities", { prompt });
   }
 
-  async refineAgent(prompt: string, instruction: string): Promise<{ result: string }> {
+  async refineAgent(
+    prompt: string,
+    instruction: string,
+  ): Promise<{ result: string }> {
     return routerPost(this.baseUrl, "/agents/refine", { prompt, instruction });
   }
 
@@ -1834,7 +2398,9 @@ export class FetchRouterClient implements RouterClient {
     return routerPost(this.baseUrl, "/pipelines", {
       session_id: sessionId,
       template_id: templateId,
-      ...(excludeTaskIds && excludeTaskIds.length > 0 ? { exclude_task_ids: excludeTaskIds } : {}),
+      ...(excludeTaskIds && excludeTaskIds.length > 0
+        ? { exclude_task_ids: excludeTaskIds }
+        : {}),
     });
   }
 
@@ -1842,8 +2408,13 @@ export class FetchRouterClient implements RouterClient {
     return routerPost(this.baseUrl, `/pipelines/${runId}/cancel`);
   }
 
-  async pipelinePickup(sessionId: string, templateId: string): Promise<PipelinePickup> {
-    return routerGet(this.baseUrl, `/sessions/${sessionId}/pipeline/pickup`, { template: templateId });
+  async pipelinePickup(
+    sessionId: string,
+    templateId: string,
+  ): Promise<PipelinePickup> {
+    return routerGet(this.baseUrl, `/sessions/${sessionId}/pipeline/pickup`, {
+      template: templateId,
+    });
   }
 
   async retryTask(taskId: string): Promise<Task> {
@@ -1860,7 +2431,11 @@ export class FetchRouterClient implements RouterClient {
     name: string,
     version?: string,
   ): Promise<{ job_id: string }> {
-    return routerPost(this.baseUrl, "/registry/install", { type, name, version });
+    return routerPost(this.baseUrl, "/registry/install", {
+      type,
+      name,
+      version,
+    });
   }
 
   async updateRegistryItem(
@@ -1868,10 +2443,16 @@ export class FetchRouterClient implements RouterClient {
     name: string,
     version?: string,
   ): Promise<{ job_id: string }> {
-    return routerPost(this.baseUrl, "/registry/update", { type, name, version });
+    return routerPost(this.baseUrl, "/registry/update", {
+      type,
+      name,
+      version,
+    });
   }
 
-  async publishRegistryItems(items: RegistryPublishItem[]): Promise<{ job_id: string }> {
+  async publishRegistryItems(
+    items: RegistryPublishItem[],
+  ): Promise<{ job_id: string }> {
     return routerPost(this.baseUrl, "/registry/publish", { items });
   }
 
@@ -1880,14 +2461,23 @@ export class FetchRouterClient implements RouterClient {
   }
 
   async listDelegates(state?: DelegateState): Promise<Delegate[]> {
-    return routerGet(this.baseUrl, state ? `/delegates?state=${encodeURIComponent(state)}` : "/delegates");
+    return routerGet(
+      this.baseUrl,
+      state ? `/delegates?state=${encodeURIComponent(state)}` : "/delegates",
+    );
   }
 
   async listDelegatesEndedAfter(endedAfter: string): Promise<Delegate[]> {
-    return routerGet(this.baseUrl, `/delegates?ended_after=${encodeURIComponent(endedAfter)}`);
+    return routerGet(
+      this.baseUrl,
+      `/delegates?ended_after=${encodeURIComponent(endedAfter)}`,
+    );
   }
 
-  async getDelegateTranscript(sessionId: string, harnessId: string): Promise<DelegateTranscript> {
+  async getDelegateTranscript(
+    sessionId: string,
+    harnessId: string,
+  ): Promise<DelegateTranscript> {
     return routerGet(
       this.baseUrl,
       `/sessions/${sessionId}/delegates/${encodeURIComponent(harnessId)}/transcript`,
@@ -1900,7 +2490,10 @@ export class FetchRouterClient implements RouterClient {
 
   async listLinks(sessionIds: string[]): Promise<Link[]> {
     const ids = checkLinkSessionIds(sessionIds);
-    const res = await routerGet<Link[] | null>(this.baseUrl, `/links?session_ids=${encodeURIComponent(ids.join(","))}`);
+    const res = await routerGet<Link[] | null>(
+      this.baseUrl,
+      `/links?session_ids=${encodeURIComponent(ids.join(","))}`,
+    );
     return res ?? [];
   }
 
@@ -1917,22 +2510,36 @@ export class FetchRouterClient implements RouterClient {
   }
 
   async getHeldUpdates(sessionId: string): Promise<HeldUpdates> {
-    const res = await routerGet<Partial<HeldUpdates> | null>(this.baseUrl, `/sessions/${sessionId}/held-updates`);
+    const res = await routerGet<Partial<HeldUpdates> | null>(
+      this.baseUrl,
+      `/sessions/${sessionId}/held-updates`,
+    );
     return { held: res?.held ?? [], discarded: res?.discarded ?? [] };
   }
 
   async discardHeldUpdates(ids: number[]): Promise<number> {
-    const res = await routerPost<{ changed?: number }>(this.baseUrl, "/link-digests/discard", { ids });
+    const res = await routerPost<{ changed?: number }>(
+      this.baseUrl,
+      "/link-digests/discard",
+      { ids },
+    );
     return res?.changed ?? 0;
   }
 
   async restoreHeldUpdates(ids: number[]): Promise<number> {
-    const res = await routerPost<{ changed?: number }>(this.baseUrl, "/link-digests/restore", { ids });
+    const res = await routerPost<{ changed?: number }>(
+      this.baseUrl,
+      "/link-digests/restore",
+      { ids },
+    );
     return res?.changed ?? 0;
   }
 
   async deliverHeldUpdates(sessionId: string): Promise<number> {
-    const res = await fetch(`${this.baseUrl}/sessions/${sessionId}/held-updates/deliver`, { method: "POST" });
+    const res = await fetch(
+      `${this.baseUrl}/sessions/${sessionId}/held-updates/deliver`,
+      { method: "POST" },
+    );
     if (!res.ok) {
       const wakeError = await readWakeError(res);
       if (wakeError) throw wakeError;

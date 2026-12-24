@@ -172,7 +172,7 @@ func TestRespond(t *testing.T) {
 type retainer struct{}
 
 func (retainer) TranscriptRetention() *provider.Retention {
-	return &provider.Retention{File: "/cfg/settings.json", Setting: "cleanupPeriodDays", DefaultDays: 30}
+	return &provider.Retention{File: "/cfg/settings.json", Setting: "cleanupPeriodDays", DefaultDays: 30, Days: 90}
 }
 
 func TestMissing(t *testing.T) {
@@ -183,7 +183,7 @@ func TestMissing(t *testing.T) {
 	if m := Missing(struct{}{}, gone); m == nil || m.Retention != nil {
 		t.Errorf("no retainer: %+v, want missing without retention", m)
 	}
-	want := contracts.TranscriptRetention{File: "/cfg/settings.json", Setting: "cleanupPeriodDays", DefaultDays: 30}
+	want := contracts.TranscriptRetention{File: "/cfg/settings.json", Setting: "cleanupPeriodDays", DefaultDays: 30, Days: 90}
 	if m := Missing(retainer{}, gone); m == nil || m.Retention == nil || *m.Retention != want {
 		t.Errorf("retainer: %+v, want retention %+v", m, want)
 	}

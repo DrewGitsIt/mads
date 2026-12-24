@@ -12,6 +12,7 @@
 //	mads up          [--exit-on-stdin-close] [--restart] [--reuse-any]
 //	mads versions    list [--json] | current | install DIR [--switch] [--force] | switch NAME | gc [--keep N]
 //	mads orchestrate subjects | summary | send [-session ID] [-router URL]
+//	mads footprint   [plan] [--json] [--fetch] [path...]
 //	mads api [--data] METHOD PATH [-d BODY]
 //	mads token rotate | ensure
 //	mads hooks refresh [-data URL]
@@ -61,6 +62,8 @@ func main() {
 		err = cmdVersions(os.Args[2:], os.Stdout)
 	case "orchestrate":
 		err = cmdOrchestrate(os.Args[2:], os.Stdout)
+	case "footprint":
+		err = cmdFootprint(os.Args[2:], os.Stdout)
 	case "api":
 		err = cmdAPI(os.Args[2:], os.Stdin, os.Stdout)
 	case "token":
@@ -119,6 +122,12 @@ func usage() {
   mads orchestrate subjects [-session ID] [-router URL]
   mads orchestrate summary  -subject ID [-session ID] [-router URL]
   mads orchestrate send     -subject ID -text TEXT [-wait 30s] [-session ID] [-router URL]
+  mads footprint [--json] [--fetch] [-data URL] [path...]
+      what agents left in your repos: branches, worktree folders, whether the
+      work is in main and what is safe to clean up (read-only)
+  mads footprint plan [--json] [--fetch] [-data URL] [path...]
+      what passive cleanup would do per piece of work: tier, card or action,
+      size, owner and why (read-only; nothing is deleted or changed)
   mads api [--data] [-router URL] [-data-url URL] METHOD PATH [-d BODY|@FILE|@-]
       call the Router (or, with --data, the Data Service) with the install token
   mads api --session ID METHOD PATH [-d BODY]      # a session or pipeline child's own API, over its socket

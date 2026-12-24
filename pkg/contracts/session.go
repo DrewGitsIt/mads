@@ -541,6 +541,50 @@ type PathToucher struct {
 	SessionName string `json:"session_name,omitempty"`
 }
 
+// FolderOwnersRequest is POST /file-changes/folder-owners: Folders are
+// absolute paths whose dominant session the touch ledger should name.
+type FolderOwnersRequest struct {
+	Folders []string `json:"folders"`
+}
+
+// FolderOwnersResponse is the answer: one entry per folder with attributed
+// ledger rows; folders nobody touched are absent.
+type FolderOwnersResponse struct {
+	Owners []FolderOwner `json:"owners"`
+}
+
+// FolderOwner is the session with the most attributed ledger rows inside
+// Folder. Rows inside a nested requested folder count for that deeper folder
+// only. SessionID is empty when the session was deleted (its rows keep
+// SessionName); LastAt is the newest of the counted rows.
+type FolderOwner struct {
+	Folder      string    `json:"folder"`
+	SessionID   string    `json:"session_id,omitempty"`
+	SessionName string    `json:"session_name,omitempty"`
+	Rows        int       `json:"rows"`
+	LastAt      time.Time `json:"last_at"`
+}
+
+// CommitOwnersRequest is POST /commits/owners: Hashes are full commit hashes
+// whose recording session the Data Service should name.
+type CommitOwnersRequest struct {
+	Hashes []string `json:"hashes"`
+}
+
+// CommitOwnersResponse is the answer: one entry per recorded hash; hashes
+// nobody recorded are absent.
+type CommitOwnersResponse struct {
+	Owners []CommitOwner `json:"owners"`
+}
+
+// CommitOwner is the session that recorded Hash. SessionID is empty when
+// that session was deleted (the record kept SessionName).
+type CommitOwner struct {
+	Hash        string `json:"hash"`
+	SessionID   string `json:"session_id,omitempty"`
+	SessionName string `json:"session_name,omitempty"`
+}
+
 // How a commit got linked to a task — the §3/§5 resolution chain, in order.
 const (
 	LinkedViaTrailer        = "trailer"         // explicit Task: <id> trailer

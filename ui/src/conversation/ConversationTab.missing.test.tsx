@@ -75,6 +75,12 @@ describe("ConversationTab — transcript missing", () => {
     await waitFor(() => expect(openFile).toHaveBeenCalledWith(RETENTION.file));
   });
 
+  it("states the configured retention days, not the default", async () => {
+    await mount({ retention: { ...RETENTION, days: 90 } });
+    const note = await screen.findByTestId("transcript-missing");
+    expect(note.textContent).toContain("older than its cleanupPeriodDays setting (90 days).");
+  });
+
   it("says the settings file isn't there when opening finds it missing", async () => {
     window.mads = { links: { open: vi.fn(), openFile: vi.fn().mockResolvedValue("missing"), describe: vi.fn() } };
     await mount({ retention: RETENTION });

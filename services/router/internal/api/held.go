@@ -214,3 +214,43 @@ func (s *statusRecorder) Flush() {
 		f.Flush()
 	}
 }
+
+// wakeFailure is a failed wake inside injectToSession, told apart from a
+// failed delivery.
+type wakeFailure struct{ err error }
+
+func (e *wakeFailure) Error() string { return e.err.Error() }
+func (e *wakeFailure) Unwrap() error { return e.err }
+
+// injectToSession POSTs req to id's child /inject (a linked session's
+// message), waking the session first if it sleeps, with the session's
+// waiting system notes riding ahead of it as parts of the same turn
+// (docs/FOOTPRINT-DESIGN.md, "Notes from cleanup"). The notes are drained
+// before the wake, under the wake lock, so the start hook's flush finds
+// nothing; a wake or delivery that fails puts them back.
+func (s *server) injectToSession(ctx context.Context, id string, req contracts.InjectRequest) (int, []byte, error) {
+	unlock := s.lockWake(id)
+	notes := job.DrainSystemNotes(ctx, s.data, id)
+	requeue := func() { notes.Requeue(context.WithoutCancel(ctx), s.data) }
+	addr, ok := s.sup.SessionAddr(id)
+	if !ok {
+		var err error
+		if addr, err = s.wakeSession(ctx, id); err != nil {
+			unlock()
+			requeue()
+			return 0, nil, &wakeFailure{err}
+		}
+	}
+	unlock()
+	if parts := notes.Parts(false); len(parts) > 0 {
+		if len(req.Parts) == 0 {
+			req.Parts = []contracts.InjectPart{{Text: req.Text, Attribution: req.Attribution}}
+		}
+		req = contracts.InjectRequest{Parts: append(parts, req.Parts...)}
+	}
+	status, body, err := job.PostInject(ctx, addr, req)
+	if err != nil || status != http.StatusAccepted {
+		requeue()
+	}
+	return status, body, err
+}

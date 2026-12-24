@@ -1,0 +1,201 @@
+.view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.canvas {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text3);
+  font-size: var(--fs-ui);
+}
+
+/* repo frame + label (mockup .repo/.rl) */
+.repo {
+  position: absolute;
+  pointer-events: none;
+}
+.repoLabel {
+  position: absolute;
+  left: 0;
+  top: -1px;
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.repoName {
+  pointer-events: auto;
+  font: 650 var(--fs-ui) var(--sans);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: var(--r-sm);
+}
+.repoName:disabled {
+  cursor: default;
+}
+.repoName:not(:disabled):hover span {
+  color: var(--text2);
+  text-decoration: underline;
+}
+.repoName span {
+  color: var(--text3);
+  font-weight: 500;
+  font-size: var(--fs-sm);
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.artifacts {
+  pointer-events: auto;
+  font-size: 11px;
+  color: var(--text3);
+}
+.artifacts:hover {
+  color: var(--text);
+}
+.repoName:focus-visible,
+.artifacts:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* blocks (mockup .tm) */
+.block {
+  position: absolute;
+  border-radius: 3px;
+  padding: 0;
+  transition:
+    opacity var(--dur) var(--ease-out),
+    filter var(--dur) var(--ease-out);
+  overflow: hidden;
+}
+.block.safe {
+  background: var(--fp-safe);
+}
+.block.review {
+  background: var(--fp-review);
+}
+.block.keep {
+  background: var(--fp-keep);
+  background-image: var(--fp-hatch);
+}
+.block:hover {
+  filter: brightness(1.18);
+  z-index: 2;
+}
+.block.locked {
+  cursor: default;
+}
+.block.selected {
+  box-shadow: inset 0 0 0 2px var(--text);
+}
+.block:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+  z-index: 3;
+}
+.dimmed {
+  opacity: 0.18;
+}
+.keepText {
+  position: absolute;
+  left: 5px;
+  top: 3px;
+  font: 600 10px var(--sans);
+  color: rgba(255, 255, 255, 0.62);
+  pointer-events: none;
+}
+
+/* owner groups (mockup .grp/.gl) */
+.group {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 5px;
+}
+.group.hot {
+  box-shadow: 0 0 0 2px var(--text);
+}
+.groupStrip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  pointer-events: auto;
+  padding: 0 2px 0 6px;
+}
+.groupLabel {
+  flex: 0 1 auto;
+  min-width: 0;
+  font: 650 11px/18px var(--sans);
+  color: rgba(0, 0, 0, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.groupOpen {
+  margin-left: auto;
+  flex: none;
+  width: 18px;
+  height: 16px;
+  font: 700 13px/14px var(--sans);
+  color: rgba(0, 0, 0, 0.6);
+  border-radius: 3px;
+}
+.groupOpen:hover {
+  background: rgba(0, 0, 0, 0.14);
+  color: rgba(0, 0, 0, 0.85);
+}
+.dark .groupLabel,
+.dark .groupOpen {
+  color: var(--text);
+}
+.groupLabel:focus-visible,
+.groupOpen:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: -1px;
+}
+
+/* repos without blocks: their folderless branches and main-folder test output */
+.elsewhere {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--space-4);
+  font-size: var(--fs-sm);
+  color: var(--text3);
+}
+.elsewhereItem {
+  color: inherit;
+  font: inherit;
+  border-radius: var(--r-sm);
+}
+.elsewhereItem b {
+  color: var(--text2);
+  font-weight: 600;
+}
+.elsewhereItem:hover,
+.elsewhereItem:hover b {
+  color: var(--text);
+}
+.elsewhereItem:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

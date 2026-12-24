@@ -418,6 +418,48 @@ pattern lookup.
   sub-keys of a split user row, and the 400/410 errors are `contracts.TranscriptPage`'s
   (and the session service README's `/transcript`).
 
+- **Footprint** (`internal/api/footprint.go`, `docs/FOOTPRINT-DESIGN.md`) — what agents
+  left in the repos: branches, worktree folders, in-repo test output, whether each
+  branch's work is in the repo's central branch, and what is safe to clean up. Verdicts,
+  safety and every git mutation are `pkg/footprint`'s; the Router gathers its `Inputs`
+  from the Data Service (`pkg/footprintdata`: workspace repos ∪ session
+  `dir`/`cwd`/`worktree_dir` ∪ delegate `worktree_path`; sessions and delegates for
+  ownership; a session with a running pipeline counts as active; `Landed` is left nil,
+  i.e. "unavailable"), holds the last snapshot in memory and in
+  `$MADS_HOME/footprint.json` (atomic write; loaded at boot so the page opens instantly
+  after a restart — the Router's one on-disk cache, rebuildable by any scan), and
+  appends `footprint.updated` `{"scanned_at"}` (system-level, actor `router`) to the
+  event log whenever the snapshot changes, so the UI hears it on `GET /events`.
+  - `GET /footprint` — the snapshot (`contracts.Footprint`), instantly; `scanning` is true
+    while a refresh runs. A Router that has never scanned starts one (no fetch) and
+    answers `scanning: true` with `repos: []`.
+  - `POST /footprint/refresh` `{fetch}` — 202 `{"scanning": true}`; the refresh runs in
+    the background: optionally `git fetch` every repo in parallel (each bounded by
+    `pkg/footprint.Fetch`'s timeout; failures land in `central.fetch_error` and `notes`;
+    a refresh without a fetch keeps the last one's error), then a full scan, then
+    persist + `footprint.updated`. Concurrent calls coalesce into the running job; the
+    one exception is a fetch asked for while a no-fetch job runs, which queues exactly
+    one more run, with a fetch.
+  - `GET /footprint/compare?repo&a&b` — `contracts.FootprintCompare` against the repo's
+    central ref. `repo` must be a snapshot repo and `a`/`b` its branches (else 400).
+  - `POST /footprint/cleanup/plan`, `POST /footprint/cleanup` —
+    `contracts.FootprintCleanupRequest` → `FootprintCleanupPlan` / `FootprintCleanupResult`.
+    400 for an unknown mode, no items, or an item ID (`<repo>#<branch>`) whose repo isn't
+    in the snapshot. Both rescan the affected repos fresh first, so they judge current
+    state; execute passes `LiveFolder` = an active (or pipeline-running) session's
+    dir/cwd/worktree_dir is inside the folder, or the folder is that pipeline's task
+    worktree (`$MADS_HOME/worktrees/<session>/…`); a failed session listing makes every
+    folder live. After execute the affected repos are rescanned into the snapshot
+    (totals recomputed), persisted, and `footprint.updated` fires. Cleanups (and
+    restores) are serialized; one finishing during a refresh makes that refresh run once
+    more.
+  - `GET /footprint/archive` — `[]contracts.FootprintArchived` over the snapshot's repos.
+  - `POST /footprint/archive/restore` `{repo, ref}` → `{"branch"}`; `repo` must be known
+    and `ref` under `refs/mads/archive/` (400), a refused restore (branch exists, ref
+    gone) is 409. The repo is rescanned and `footprint.updated` fires.
+  - Archive retention: `main.go` runs `(*api.Footprint).RunRetention` — 2 minutes after
+    boot, then every 24 h, `pkg/footprint.SweepArchive` over the snapshot's repos, logged;
+    it never blocks boot or shutdown (`Close` waits at most 5 s for a running refresh).
 - `GET /sessions/{id}/auth` — the session's login and whether it is signed out
   (docs/AUTH-SIGNIN-DESIGN.md): `{provider, account, signed_out, failed_at?,
   signed_in_at?, login?: {argv, env}, sign_in?}`. `sign_in` is true when the provider runs

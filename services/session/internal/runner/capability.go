@@ -160,33 +160,36 @@ func (r *Runner) setupOrchestrate(ctx context.Context, sess contracts.Session) (
 	if r.MCPRegistry == nil {
 		return nil, nil
 	}
+	// Footprint's question (docs/FOOTPRINT-DESIGN.md, "Asking the session"):
+	// while one waits for this session, the server also carries
+	// footprint_reply, whether or not the session holds any link.
+	asked := r.footprintAskPending(ctx)
+	linkTools, hasOrchestrateGrant := false, false
 	cfg, err := r.data.Config(ctx)
-	if err != nil {
+	switch {
+	case err != nil:
 		log.Printf("runner: load config for orchestrate capability: %v", err)
-		return nil, nil
-	}
-	if !cfg.FeatureFlags.LinkedSessions {
-		return nil, nil
-	}
-	links, err := r.data.LinksForSession(ctx, r.sessionID)
-	if err != nil {
-		log.Printf("runner: load links for orchestrate capability: %v", err)
-		return nil, nil
-	}
-	hasOrchestrateGrant := false
-	hasReadGrant := false
-	for _, l := range links {
-		if l.GrantingSessionID != r.sessionID {
-			continue
+	case cfg.FeatureFlags.LinkedSessions:
+		links, err := r.data.LinksForSession(ctx, r.sessionID)
+		if err != nil {
+			log.Printf("runner: load links for orchestrate capability: %v", err)
+			break
 		}
-		if l.HasGrant(contracts.GrantOrchestrate) {
-			hasOrchestrateGrant = true
+		hasReadGrant := false
+		for _, l := range links {
+			if l.GrantingSessionID != r.sessionID {
+				continue
+			}
+			if l.HasGrant(contracts.GrantOrchestrate) {
+				hasOrchestrateGrant = true
+			}
+			if l.HasGrant(contracts.GrantRead) {
+				hasReadGrant = true
+			}
 		}
-		if l.HasGrant(contracts.GrantRead) {
-			hasReadGrant = true
-		}
+		linkTools = hasOrchestrateGrant || hasReadGrant
 	}
-	if !hasOrchestrateGrant && !hasReadGrant {
+	if !linkTools && !asked {
 		return nil, nil
 	}
 
@@ -212,8 +215,14 @@ func (r *Runner) setupOrchestrate(ctx context.Context, sess contracts.Session) (
 	if r.RouterToken != "" {
 		env = append(env, localauth.EnvRouterToken+"="+r.RouterToken)
 	}
-	if !hasOrchestrateGrant {
+	if linkTools && !hasOrchestrateGrant {
 		env = append(env, "MADS_ORCHESTRATE_READONLY=1")
+	}
+	if !linkTools {
+		env = append(env, "MADS_ORCHESTRATE_NOLINKS=1")
+	}
+	if asked {
+		env = append(env, "MADS_FOOTPRINT_REPLY=1")
 	}
 	if _, err := r.MCPRegistry.EnsureStarted(ctx, c, env); err != nil {
 		log.Printf("runner: start orchestrate capability: %v", err)
@@ -223,6 +232,24 @@ func (r *Runner) setupOrchestrate(ctx context.Context, sess contracts.Session) (
 	// linked sessions, so they belong in the prompt from the start, not
 	// behind a tool search the agent may never run (2026-10-19).
 	return &provider.MCPServerRef{Name: linkToolsServerName, Command: c.Config.Command, Env: env, AlwaysLoad: true, Builtin: true}, nil
+}
+
+// footprintAskPending reports whether Footprint has a question waiting for
+// this session (its reply tool is only mounted while one does). A lookup
+// failure is "no": the plain-text reply fallback still works.
+func (r *Runner) footprintAskPending(ctx context.Context) bool {
+	asks, err := r.data.FootprintAsks(ctx, "", r.sessionID, contracts.AskWaiting)
+	if err != nil {
+		log.Printf("runner: look up footprint asks: %v", err)
+		return false
+	}
+	now := time.Now()
+	for _, a := range asks {
+		if !a.Expired(now) {
+			return true
+		}
+	}
+	return false
 }
 
 // RefreshOrchestrate re-evaluates this session's held orchestrate grants

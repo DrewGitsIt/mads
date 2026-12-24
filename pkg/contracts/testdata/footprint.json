@@ -1,0 +1,439 @@
+{
+  "repos": [
+    {
+      "path": "/Users/me/repo/mads",
+      "name": "mads",
+      "central": {
+        "ref": "origin/main",
+        "local": "main",
+        "source": "origin_head",
+        "ahead": 0,
+        "behind": 3,
+        "fetched_at": "2026-11-09T14:58:00Z"
+      },
+      "checked_out": "footprint",
+      "items": [
+        {
+          "id": "/Users/me/repo/mads#footprint",
+          "branch": "footprint",
+          "tip": "fb23e3630000000000000000000000000000beef",
+          "tip_at": "2026-11-09T14:00:00Z",
+          "subject": "footprint: shared artifact and rebuildable rules",
+          "moved_at": "2026-11-09T14:00:00Z",
+          "folder": {
+            "path": "/Users/me/repo/mads",
+            "primary": true,
+            "bytes": 1800000000,
+            "rebuildable_bytes": 900000000,
+            "dirty": 2
+          },
+          "owner": {
+            "kind": "unknown"
+          },
+          "verdict": {
+            "kind": "not_in_main",
+            "checks": [
+              {
+                "id": "ancestor",
+                "status": "fail"
+              },
+              {
+                "id": "landed",
+                "status": "na"
+              },
+              {
+                "id": "patch_id",
+                "status": "fail"
+              },
+              {
+                "id": "squash",
+                "status": "fail"
+              },
+              {
+                "id": "merge_tree",
+                "status": "fail"
+              },
+              {
+                "id": "contained",
+                "status": "fail"
+              }
+            ],
+            "ahead": 2
+          },
+          "safety": "checkout",
+          "artifacts": [
+            {
+              "path": "ui/test-results",
+              "kind": "test_output",
+              "bytes": 48000000
+            },
+            {
+              "path": "router.log",
+              "kind": "log",
+              "bytes": 1200000
+            }
+          ],
+          "history": {
+            "host": "",
+            "fork_at": "2026-11-08T13:00:00Z"
+          }
+        },
+        {
+          "id": "/Users/me/repo/mads#mads/session/ses_a1",
+          "branch": "mads/session/ses_a1",
+          "tip": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "tip_at": "2026-11-07T13:00:00Z",
+          "subject": "router: proxy changeset",
+          "moved_at": "2026-11-07T13:00:00Z",
+          "folder": {
+            "path": "/Users/me/.mads/session-worktrees/ses_a1",
+            "bytes": 412000000,
+            "rebuildable_bytes": 380000000,
+            "last_write_at": "2026-11-01T15:00:00Z",
+            "dirty": 0
+          },
+          "owner": {
+            "kind": "session",
+            "session_id": "ses_a1",
+            "session_name": "Changeset proxy"
+          },
+          "verdict": {
+            "kind": "equivalent",
+            "checks": [
+              {
+                "id": "ancestor",
+                "status": "fail",
+                "detail": "not an ancestor of origin/main"
+              },
+              {
+                "id": "landed",
+                "status": "na"
+              },
+              {
+                "id": "patch_id",
+                "status": "fail",
+                "detail": "3 of 4 commits have no match in origin/main"
+              },
+              {
+                "id": "squash",
+                "status": "pass"
+              },
+              {
+                "id": "merge_tree",
+                "status": "na"
+              },
+              {
+                "id": "contained",
+                "status": "na"
+              }
+            ],
+            "ahead": 4
+          },
+          "safety": "safe",
+          "history": {
+            "host": "",
+            "fork_at": "2026-11-07T03:00:00Z",
+            "rejoin_at": "2026-11-07T23:00:00Z"
+          }
+        },
+        {
+          "id": "/Users/me/repo/mads#c1-acp-keys-wip",
+          "branch": "c1-acp-keys-wip",
+          "tip": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          "tip_at": "2026-11-06T15:00:00Z",
+          "subject": "wip",
+          "moved_at": "2026-11-06T15:00:00Z",
+          "owner": {
+            "kind": "none"
+          },
+          "verdict": {
+            "kind": "kept",
+            "checks": [
+              {
+                "id": "ancestor",
+                "status": "fail"
+              },
+              {
+                "id": "landed",
+                "status": "na"
+              },
+              {
+                "id": "patch_id",
+                "status": "fail"
+              },
+              {
+                "id": "squash",
+                "status": "fail"
+              },
+              {
+                "id": "merge_tree",
+                "status": "fail"
+              },
+              {
+                "id": "contained",
+                "status": "pass",
+                "detail": "kept by c1-acp-keys"
+              }
+            ],
+            "kept_by": "c1-acp-keys",
+            "kept_by_end": "c1-acp-keys",
+            "ahead": 1
+          },
+          "safety": "safe",
+          "history": {
+            "host": "c1-acp-keys",
+            "fork_at": "2026-11-06T07:00:00Z",
+            "fast_forward": true
+          }
+        },
+        {
+          "id": "/Users/me/repo/mads#worktree-agent-7f3",
+          "branch": "worktree-agent-7f3",
+          "tip": "7f37f37f37f37f37f37f37f37f37f37f37f37f3a",
+          "tip_at": "2026-10-10T15:00:00Z",
+          "subject": "tests: playwright smoke",
+          "moved_at": "2026-10-10T15:00:00Z",
+          "folder": {
+            "path": "/Users/me/repo/mads/.claude/worktrees/agent-7f3",
+            "bytes": 96000000,
+            "rebuildable_bytes": -1,
+            "dirty": 0
+          },
+          "owner": {
+            "kind": "subagent",
+            "session_id": "ses_b2",
+            "session_name": "UI smoke"
+          },
+          "verdict": {
+            "kind": "diverged",
+            "checks": [
+              {
+                "id": "ancestor",
+                "status": "fail"
+              },
+              {
+                "id": "landed",
+                "status": "na"
+              },
+              {
+                "id": "patch_id",
+                "status": "fail",
+                "detail": "no shared history: main was rewritten"
+              },
+              {
+                "id": "squash",
+                "status": "fail"
+              },
+              {
+                "id": "merge_tree",
+                "status": "fail",
+                "detail": "conflicts in 2 files"
+              },
+              {
+                "id": "contained",
+                "status": "fail"
+              }
+            ],
+            "ahead": 9,
+            "conflicts": [
+              "ui/e2e/smoke.spec.ts",
+              "Makefile"
+            ]
+          },
+          "safety": "review",
+          "reasons": [
+            "diverged"
+          ],
+          "history": {
+            "host": "@before_rewrite",
+            "fork_at": "2026-09-30T15:00:00Z"
+          }
+        },
+        {
+          "id": "/Users/me/repo/mads#ios-port",
+          "branch": "ios-port",
+          "tip": "10510510510510510510510510510510510510a5",
+          "tip_at": "2026-11-09T12:00:00Z",
+          "subject": "ios: tab bar",
+          "moved_at": "2026-11-09T12:00:00Z",
+          "folder": {
+            "path": "/Users/me/repo/mads-ios",
+            "bytes": 210000000,
+            "rebuildable_bytes": 150000000,
+            "dirty": 7,
+            "locked": true
+          },
+          "owner": {
+            "kind": "session",
+            "session_id": "ses_c3",
+            "session_name": "iOS port",
+            "active": true
+          },
+          "verdict": {
+            "kind": "not_in_main",
+            "checks": [
+              {
+                "id": "ancestor",
+                "status": "fail"
+              },
+              {
+                "id": "landed",
+                "status": "na"
+              },
+              {
+                "id": "patch_id",
+                "status": "fail"
+              },
+              {
+                "id": "squash",
+                "status": "fail"
+              },
+              {
+                "id": "merge_tree",
+                "status": "fail"
+              },
+              {
+                "id": "contained",
+                "status": "fail"
+              }
+            ],
+            "ahead": 31
+          },
+          "safety": "keep",
+          "reasons": [
+            "uncommitted",
+            "locked",
+            "live_session",
+            "unlanded"
+          ],
+          "history": {
+            "host": "",
+            "fork_at": "2026-10-31T15:00:00Z",
+            "same_as": "ios-port-backup"
+          }
+        }
+      ],
+      "history": {
+        "main_start": "2026-10-22T15:00:00Z",
+        "before_rewrite": {
+          "start": "2026-07-12T15:00:00Z",
+          "end": "2026-10-22T15:00:00Z"
+        }
+      }
+    },
+    {
+      "path": "/Users/me/repo/old-clone",
+      "name": "old-clone",
+      "central": {
+        "ref": "origin/main",
+        "local": "main",
+        "source": "origin_head",
+        "ahead": 0,
+        "behind": 0
+      },
+      "items": [
+        {
+          "id": "/Users/me/repo/old-clone#fresh",
+          "branch": "fresh",
+          "tip": "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+          "tip_at": "2026-11-04T15:00:00Z",
+          "subject": "rebased",
+          "moved_at": "2026-11-09T14:00:00Z",
+          "owner": {
+            "kind": "none"
+          },
+          "verdict": {
+            "kind": "unknown",
+            "checks": [
+              {
+                "id": "ancestor",
+                "status": "fail"
+              },
+              {
+                "id": "landed",
+                "status": "na"
+              },
+              {
+                "id": "patch_id",
+                "status": "fail",
+                "detail": "shallow clone"
+              },
+              {
+                "id": "squash",
+                "status": "fail",
+                "detail": "shallow clone"
+              },
+              {
+                "id": "merge_tree",
+                "status": "fail",
+                "detail": "shallow clone"
+              },
+              {
+                "id": "contained",
+                "status": "fail"
+              }
+            ],
+            "ahead": 1
+          },
+          "safety": "keep",
+          "reasons": [
+            "shallow",
+            "too_new"
+          ],
+          "history": {
+            "host": "",
+            "fork_at": "2026-11-04T15:00:00Z"
+          }
+        }
+      ],
+      "history": {
+        "main_start": "0001-01-01T00:00:00Z"
+      },
+      "shallow": true
+    },
+    {
+      "path": "/Users/me/repo/goose-trace",
+      "name": "goose-trace",
+      "central": {
+        "ref": "main",
+        "local": "main",
+        "source": "guessed",
+        "ahead": 0,
+        "behind": 0,
+        "fetch_error": "could not resolve host"
+      },
+      "items": [],
+      "history": {
+        "main_start": "0001-01-01T00:00:00Z"
+      },
+      "error": "git: not a git repository"
+    }
+  ],
+  "totals": {
+    "safe": {
+      "bytes": 412000000,
+      "items": 2,
+      "folders": 1
+    },
+    "review": {
+      "bytes": 96000000,
+      "items": 1,
+      "folders": 1
+    },
+    "keep": {
+      "bytes": 210000000,
+      "items": 1,
+      "folders": 1
+    },
+    "checkout": {
+      "bytes": 1800000000,
+      "items": 1,
+      "folders": 1
+    }
+  },
+  "scanned_at": "2026-11-09T15:00:00Z",
+  "scanning": false,
+  "notes": [
+    "fetch failed for goose-trace: could not resolve host"
+  ]
+}

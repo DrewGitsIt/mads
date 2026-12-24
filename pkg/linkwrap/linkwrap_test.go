@@ -360,3 +360,20 @@ func TestSplitTurnsAttachedIsOneSend(t *testing.T) {
 		t.Error("SameSend: attached block + human is one send; an unflagged block + human is two")
 	}
 }
+
+// A system note rides a user send as an attached notice from its sender, with
+// no relation; the user's text stays the human segment.
+func TestSystemNoteAttachedWire(t *testing.T) {
+	a := contracts.Attribution{SourceName: "mads-system-footprint", Kind: KindNotice}
+	got := Attach([]contracts.InjectPart{{Text: "folder cleaned", Attribution: a}}, "hello")
+	want := "<mads-message kind=\"notice\" from=\"mads-system-footprint\" attached=\"true\">\nfolder cleaned\n</mads-message>\n\nhello"
+	if got != want {
+		t.Fatalf("Attach =\n%s\nwant\n%s", got, want)
+	}
+	rows := Expand([]contracts.TranscriptMessage{{Role: "user", Text: got, Key: "k"}})
+	if len(rows) != 2 || rows[0].Attribution == nil || rows[0].Attribution.SourceName != "mads-system-footprint" ||
+		rows[0].Attribution.Kind != KindNotice || rows[0].Attribution.Relation != "" || !rows[0].Attribution.Attached ||
+		rows[0].Text != "folder cleaned" || rows[1].Attribution != nil || rows[1].Text != "hello" {
+		t.Fatalf("Expand = %+v", rows)
+	}
+}

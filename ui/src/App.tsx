@@ -28,6 +28,7 @@ import { useBusHealth } from "./router/useBusHealth";
 import type { Config } from "./router/types";
 import { LibrarySurface } from "./library/LibrarySurface";
 import { DashboardTab } from "./dashboard/DashboardTab";
+import { FootprintSurface } from "./footprint/FootprintSurface";
 import { pipelineClient } from "./pipeline/client/pipelineClient";
 import type { WorkspaceTabId } from "./features/sessions/workspace/tabRegistry";
 import { useEndDeletedSessionShells } from "./conversation/ShellDock/useEndDeletedSessionShells";
@@ -52,6 +53,7 @@ const RAIL_ITEMS: IconRailItem[] = [
   { id: "library", label: "Library", icon: "L" },
   { id: "settings", label: "Settings", icon: "⚙" },
   { id: "dashboard", label: "Dashboard", icon: "D" },
+  { id: "footprint", label: "Footprint", icon: "F" },
 ];
 
 // "sessions" is special-cased in the render switch below (needs
@@ -67,6 +69,7 @@ const SURFACES: Partial<Record<string, ComponentType>> = {
   dashboard: DashboardSurface,
   retro: RetroSurface,
   settings: SettingsSurface,
+  footprint: FootprintSurface,
 };
 
 export function App() {

@@ -62,3 +62,50 @@ func TestSessionRoutesRoundTrip(t *testing.T) {
 		t.Errorf("task survived session delete: status %d", resp.StatusCode)
 	}
 }
+
+func TestFolderOwnersRoute(t *testing.T) {
+	srv, _ := newTestServer(t)
+	var sess contracts.Session
+	doJSON(t, srv, "POST", "/sessions", contracts.Session{Name: "Owner"}, &sess)
+	doJSON(t, srv, "POST", "/sessions/"+sess.ID+"/files", contracts.FileChange{
+		Path: "/r/wt/a.go", Change: "modified", Origin: contracts.OriginToolUse,
+	}, nil)
+
+	var resp contracts.FolderOwnersResponse
+	doJSON(t, srv, "POST", "/file-changes/folder-owners", contracts.FolderOwnersRequest{Folders: []string{"/r/wt", "/r/none"}}, &resp)
+	if len(resp.Owners) != 1 || resp.Owners[0].SessionID != sess.ID || resp.Owners[0].SessionName != "Owner" || resp.Owners[0].Rows != 1 {
+		t.Errorf("owners = %+v", resp.Owners)
+	}
+	var empty contracts.FolderOwnersResponse
+	doJSON(t, srv, "POST", "/file-changes/folder-owners", contracts.FolderOwnersRequest{}, &empty)
+	if empty.Owners == nil {
+		t.Error("empty answer should be [] not null")
+	}
+}
+
+func TestCommitOwnersRoute(t *testing.T) {
+	srv, _ := newTestServer(t)
+	var sess contracts.Session
+	doJSON(t, srv, "POST", "/sessions", contracts.Session{Name: "Owner"}, &sess)
+	doJSON(t, srv, "POST", "/sessions/"+sess.ID+"/commits", contracts.Commit{
+		Hash: "abc123", Message: "work", Repo: "/r",
+	}, nil)
+
+	var resp contracts.CommitOwnersResponse
+	doJSON(t, srv, "POST", "/commits/owners", contracts.CommitOwnersRequest{Hashes: []string{"abc123", "zzz"}}, &resp)
+	if len(resp.Owners) != 1 || resp.Owners[0].Hash != "abc123" || resp.Owners[0].SessionID != sess.ID || resp.Owners[0].SessionName != "Owner" {
+		t.Errorf("owners = %+v", resp.Owners)
+	}
+	// After the session is deleted the record keeps its name.
+	doJSON(t, srv, "DELETE", "/sessions/"+sess.ID, nil, nil)
+	var after contracts.CommitOwnersResponse
+	doJSON(t, srv, "POST", "/commits/owners", contracts.CommitOwnersRequest{Hashes: []string{"abc123"}}, &after)
+	if len(after.Owners) != 1 || after.Owners[0].SessionID != "" || after.Owners[0].SessionName != "Owner" {
+		t.Errorf("owners after delete = %+v", after.Owners)
+	}
+	var empty contracts.CommitOwnersResponse
+	doJSON(t, srv, "POST", "/commits/owners", contracts.CommitOwnersRequest{}, &empty)
+	if empty.Owners == nil {
+		t.Error("empty answer should be [] not null")
+	}
+}

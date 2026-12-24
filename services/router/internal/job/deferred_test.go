@@ -270,3 +270,93 @@ func TestPostInjectRetriesThrough503(t *testing.T) {
 		t.Fatalf("status %d err %v after %d calls, want 202 on the third", status, err, calls.Load())
 	}
 }
+
+// A child start flushes system notes with the link updates, oldest first,
+// each from its own sender with no relation and no NOOP offer; a failed
+// delivery puts the note back in place.
+func TestFlushDeliversSystemNotes(t *testing.T) {
+	f := newDeferFixture(t, contracts.CadencePerTurn)
+	ctx := context.Background()
+	a := contracts.Attribution{LinkID: f.link.ID, SourceName: "watched session", DigestAttributed: true}
+	if err := f.data.AppendLinkDigest(ctx, f.link.ID, contracts.LinkDigest{
+		Text: "link update", Deferred: true, Noop: true, Attribution: &a, CreatedAt: time.Now().UTC().Add(-time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.data.QueueSystemNote(ctx, f.monitor.ID, "mads-system-footprint", "folder cleaned"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := f.data.DeferredLinkCounts(ctx); c[f.monitor.ID] != 2 {
+		t.Fatalf("waiting = %d, want the link update and the note", c[f.monitor.ID])
+	}
+
+	failing := newCaptureServer(t, http.StatusInternalServerError)
+	runner := f.runner("x")
+	runner.SetResolver(stubResolver{f.monitor.ID: failing.addr()})
+	flush := func(ctx context.Context, deps job.Deps) error { return job.FlushDeferred(ctx, deps, f.monitor.ID) }
+	if err := runner.Run(ctx, flush); err == nil {
+		t.Fatal("want an error from a failed replay")
+	}
+	if c, _ := f.data.DeferredLinkCounts(ctx); c[f.monitor.ID] != 2 {
+		t.Fatalf("waiting after a failed flush = %d, want both back", c[f.monitor.ID])
+	}
+
+	server := newCaptureServer(t, http.StatusAccepted)
+	runner.SetResolver(stubResolver{f.monitor.ID: server.addr()})
+	if err := runner.Run(ctx, flush); err != nil {
+		t.Fatal(err)
+	}
+	reqs := server.requests()
+	if len(reqs) != 1 || len(reqs[0].Parts) != 2 {
+		t.Fatalf("requests = %+v, want one turn of two parts", reqs)
+	}
+	n := reqs[0].Parts[1]
+	if n.Text != "folder cleaned" || n.Attribution.SourceName != "mads-system-footprint" || n.Attribution.Kind != "notice" || n.Attribution.Relation != "" {
+		t.Errorf("note part = %+v", n)
+	}
+	if strings.Contains(reqs[0].Parts[0].Text, "NOOP") {
+		t.Errorf("NOOP offer on a flush with a note: %q", reqs[0].Parts[0].Text)
+	}
+	if c, _ := f.data.DeferredLinkCounts(ctx); c[f.monitor.ID] != 0 {
+		t.Errorf("waiting after flush = %d", c[f.monitor.ID])
+	}
+}
+
+// A flush holding only system notes is no turn: nothing is delivered and the
+// notes stay held for the next send. "Send updates only" (DrainHeld +
+// DeliverHeld, as the Router's deliver route does) may deliver them alone.
+func TestFlushOfOnlySystemNotesDeliversNothing(t *testing.T) {
+	f := newDeferFixture(t, contracts.CadencePerTurn)
+	ctx := context.Background()
+	if _, err := f.data.QueueSystemNote(ctx, f.monitor.ID, "mads-system-footprint", "only a note"); err != nil {
+		t.Fatal(err)
+	}
+	server := newCaptureServer(t, http.StatusAccepted)
+	runner := f.runner("x")
+	runner.SetResolver(stubResolver{f.monitor.ID: server.addr()})
+	if err := runner.Run(ctx, func(ctx context.Context, deps job.Deps) error {
+		return job.FlushDeferred(ctx, deps, f.monitor.ID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(server.requests()); n != 0 {
+		t.Fatalf("flush of a lone note started %d turns", n)
+	}
+	held, _ := f.data.HeldUpdates(ctx, f.monitor.ID)
+	if len(held.Held) != 1 || !held.Held[0].System {
+		t.Fatalf("held = %+v, want the note still held", held.Held)
+	}
+
+	// The explicit action delivers it.
+	h, err := job.DrainHeld(ctx, f.data, f.monitor.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := job.Deps{Data: f.data, Resolver: stubResolver{f.monitor.ID: server.addr()}}
+	if n, err := job.DeliverHeld(ctx, deps, f.monitor.ID, h); err != nil || n != 1 {
+		t.Fatalf("deliver = %d, %v", n, err)
+	}
+	if reqs := server.requests(); len(reqs) != 1 || reqs[0].Text != "only a note" {
+		t.Fatalf("requests = %+v", reqs)
+	}
+}

@@ -1,0 +1,155 @@
+{
+  "bags": [
+    {
+      "key": "peer-lanes",
+      "repo": "/Users/me/repo/mads",
+      "members": [
+        "/Users/me/repo/mads#peer-lanes",
+        "/Users/me/repo/mads#peer-lanes-a",
+        "/Users/me/repo/mads#peer-lanes-b"
+      ],
+      "owner": {
+        "kind": "session",
+        "session_id": "s-remote",
+        "session_name": "Remote mads access research"
+      },
+      "bytes": 640000000,
+      "tips": {
+        "peer-lanes": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "peer-lanes-a": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "peer-lanes-b": "cccccccccccccccccccccccccccccccccccccccc"
+      },
+      "untouched_since": "2026-10-31T15:00:00Z",
+      "tier": "t2",
+      "action": "remove"
+    },
+    {
+      "key": "t1:/Users/me/.mads/session-worktrees/s-remote",
+      "repo": "/Users/me/repo/mads",
+      "members": [
+        "/Users/me/repo/mads#mads/session/s-remote"
+      ],
+      "owner": {
+        "kind": "session",
+        "session_id": "s-remote",
+        "session_name": "Remote mads access research"
+      },
+      "bytes": 410000000,
+      "tips": {
+        "mads/session/s-remote": "dddddddddddddddddddddddddddddddddddddddd"
+      },
+      "untouched_since": "2026-11-01T15:00:00Z",
+      "tier": "t1",
+      "action": "clear_rebuildables"
+    },
+    {
+      "key": "synth-stream",
+      "repo": "/Users/me/repo/mads",
+      "members": [
+        "/Users/me/repo/mads#synth-stream",
+        "/Users/me/repo/mads#synth-1"
+      ],
+      "owner": {
+        "kind": "session",
+        "session_id": "s-synth",
+        "session_name": "Synthesis"
+      },
+      "bytes": 120000000,
+      "tips": {
+        "synth-1": "ffffffffffffffffffffffffffffffffffffffff",
+        "synth-stream": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      "untouched_since": "2026-10-16T15:00:00Z",
+      "tier": "card",
+      "card": {
+        "kind": "in_main",
+        "needs_check": true,
+        "primary": "keep",
+        "ask": {
+          "available": true
+        }
+      },
+      "warnings": [
+        "2 uncommitted changes: Clean up discards them"
+      ]
+    },
+    {
+      "key": "ios-port",
+      "repo": "/Users/me/repo/mads",
+      "members": [
+        "/Users/me/repo/mads#ios-port"
+      ],
+      "owner": {
+        "kind": "session",
+        "session_id": "s-ios",
+        "session_name": "iOS port"
+      },
+      "bytes": 210000000,
+      "tips": {
+        "ios-port": "1111111111111111111111111111111111111111"
+      },
+      "untouched_since": "2026-10-16T15:00:00Z",
+      "tier": "card",
+      "card": {
+        "kind": "still_going",
+        "needs_check": false,
+        "evidence": "Not in main, untouched 24 days. iOS port is asleep.",
+        "primary": "keep",
+        "ask": {
+          "available": false,
+          "reason": "Its conversation expired Nov 17"
+        }
+      }
+    },
+    {
+      "key": "mads-bgreveal",
+      "repo": "/Users/me/repo/mads",
+      "members": [
+        "/Users/me/repo/mads#mads-bgreveal"
+      ],
+      "owner": {
+        "kind": "unknown"
+      },
+      "bytes": 88000000,
+      "tips": {
+        "mads-bgreveal": "2222222222222222222222222222222222222222"
+      },
+      "untouched_since": "2026-10-15T15:00:00Z",
+      "tier": "card",
+      "card": {
+        "kind": "nobody_claims",
+        "needs_check": false,
+        "evidence": "Not in main, untouched 25 days. No session made it.",
+        "primary": "keep",
+        "ask": {
+          "available": false,
+          "reason": "No session made this"
+        }
+      }
+    },
+    {
+      "key": "footprint",
+      "repo": "/Users/me/repo/mads",
+      "members": [
+        "/Users/me/repo/mads#footprint"
+      ],
+      "owner": {
+        "kind": "session",
+        "session_id": "s-fp",
+        "session_name": "Footprint",
+        "active": true
+      },
+      "bytes": 0,
+      "tips": {
+        "footprint": "3333333333333333333333333333333333333333"
+      },
+      "untouched_since": "0001-01-01T00:00:00Z",
+      "tier": "absent",
+      "absent_reason": "Footprint is running"
+    }
+  ],
+  "scanned_at": "2026-11-09T15:00:00Z",
+  "notes": [
+    "mads is a shallow clone: verdicts beyond ancestry are unreliable until it's unshallowed"
+  ]
+}

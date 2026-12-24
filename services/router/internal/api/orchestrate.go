@@ -15,7 +15,6 @@ import (
 	"github.com/drewkidwell/mads/pkg/linkwrap"
 	"github.com/drewkidwell/mads/pkg/turndigest"
 	"github.com/drewkidwell/mads/providers/fastmodel"
-	"github.com/drewkidwell/mads/services/router/internal/job"
 )
 
 // orchestrateTranscriptTailLen bounds get_session_summary's live-transcript
@@ -378,14 +377,14 @@ func (s *server) resolveLinkAttribution(ctx context.Context, link contracts.Link
 // is nothing for postJSONToChild's direct-to-ResponseWriter write to attach
 // to.
 func (s *server) deliverLinkMessage(ctx context.Context, link contracts.Link, text string) error {
-	addr, err := s.ensureSession(ctx, link.SubjectSessionID)
-	if err != nil {
-		return err
-	}
-	status, _, err := job.PostInject(ctx, addr, contracts.InjectRequest{
+	status, _, err := s.injectToSession(ctx, link.SubjectSessionID, contracts.InjectRequest{
 		Text:        text,
 		Attribution: s.resolveLinkAttribution(ctx, link),
 	})
+	var wf *wakeFailure
+	if errors.As(err, &wf) {
+		return wf.err
+	}
 	if err != nil {
 		return err
 	}

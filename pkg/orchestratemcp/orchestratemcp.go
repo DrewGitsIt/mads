@@ -50,8 +50,11 @@ type rpcError struct {
 type Server struct {
 	client   *client
 	readOnly bool
-	in       *bufio.Reader
-	out      io.Writer
+	// footprint adds the footprint_reply tool; noLinks drops the link tools
+	// (a session with a pending Footprint question and no links).
+	footprint, noLinks bool
+	in                 *bufio.Reader
+	out                io.Writer
 }
 
 // New builds a Server. routerURL and sessionID are the caller's own Router
@@ -69,6 +72,14 @@ func New(routerURL, sessionID, token string, readOnly bool, in io.Reader, out io
 		out:      out,
 	}
 }
+
+// WithFootprintReply adds the footprint_reply tool (env
+// MADS_FOOTPRINT_REPLY): the session has a Footprint question waiting.
+func (s *Server) WithFootprintReply() *Server { s.footprint = true; return s }
+
+// WithoutLinkTools leaves the link tools out (env MADS_ORCHESTRATE_NOLINKS):
+// the session holds no link grants, only a Footprint question.
+func (s *Server) WithoutLinkTools() *Server { s.noLinks = true; return s }
 
 // Run reads one JSON-RPC request per line until in reaches EOF or ctx is
 // done, writing one response line per request that carries an id
@@ -121,6 +132,9 @@ func (s *Server) handle(ctx context.Context, req rpcRequest) *rpcResponse {
 		if s.readOnly {
 			instr = readOnlyInstructions
 		}
+		if s.noLinks {
+			instr = footprintInstructions
+		}
 		return &rpcResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{
 			"protocolVersion": protocolVersion,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
@@ -131,6 +145,12 @@ func (s *Server) handle(ctx context.Context, req rpcRequest) *rpcResponse {
 		tools := toolDefs
 		if s.readOnly {
 			tools = readOnlyToolDefs()
+		}
+		if s.noLinks {
+			tools = nil
+		}
+		if s.footprint {
+			tools = append(append([]map[string]any(nil), tools...), footprintReplyTool)
 		}
 		return &rpcResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"tools": tools}}
 	case "tools/call":
@@ -147,6 +167,12 @@ func (s *Server) handleToolCall(ctx context.Context, req rpcRequest) *rpcRespons
 	}
 	if err := json.Unmarshal(req.Params, &params); err != nil {
 		return &rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: &rpcError{Code: -32602, Message: "invalid params: " + err.Error()}}
+	}
+	if params.Name == "footprint_reply" {
+		return s.footprintReply(ctx, req, params.Arguments)
+	}
+	if s.noLinks {
+		return &rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: &rpcError{Code: -32602, Message: "unknown tool: " + params.Name}}
 	}
 	if s.readOnly && params.Name == "message_session" {
 		return &rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: &rpcError{Code: -32602, Message: "unknown tool: message_session"}}
@@ -250,4 +276,27 @@ func derefInt(p *int) int {
 		return 0
 	}
 	return *p
+}
+
+// footprintReply serves the footprint_reply tool: the answer goes to the
+// Router, which checks this session was asked and a question is pending.
+func (s *Server) footprintReply(ctx context.Context, req rpcRequest, raw json.RawMessage) *rpcResponse {
+	if !s.footprint {
+		return &rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: &rpcError{Code: -32602, Message: "unknown tool: footprint_reply"}}
+	}
+	var args struct {
+		Work   string `json:"work"`
+		Answer string `json:"answer"`
+		Reason string `json:"reason"`
+	}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return &rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: &rpcError{Code: -32602, Message: "invalid arguments: " + err.Error()}}
+		}
+	}
+	status, body, err := s.client.footprintReply(ctx, args.Work, args.Answer, args.Reason)
+	if err != nil {
+		return &rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: &rpcError{Code: -32000, Message: err.Error()}}
+	}
+	return toolResult(req.ID, string(body), status >= 400)
 }

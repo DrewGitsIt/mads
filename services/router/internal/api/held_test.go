@@ -23,6 +23,7 @@ import (
 // two updates from two workers.
 type heldRig struct {
 	srv    *httptest.Server
+	base   string // the Data Service
 	data   *dataclient.Client
 	sup    *supervisor.Supervisor
 	leader string
@@ -39,7 +40,7 @@ func newHeldRig(t *testing.T, provider string) heldRig {
 	t.Cleanup(srv.Close)
 	ctx := context.Background()
 
-	rig := heldRig{srv: srv, data: data, sup: sup}
+	rig := heldRig{srv: srv, base: base, data: data, sup: sup}
 	rig.leader = createSessionDirect(t, base, contracts.Session{Name: "leader", Provider: provider})
 	for i, name := range []string{"worker a", "worker b"} {
 		w := createSessionDirect(t, base, contracts.Session{Name: name, Provider: "fake"})

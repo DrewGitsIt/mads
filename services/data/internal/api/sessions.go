@@ -241,6 +241,38 @@ func sessionRoutes(mux *http.ServeMux, log *store.Log) {
 		writeJSON(w, http.StatusOK, list)
 	})
 
+	mux.HandleFunc("POST /file-changes/folder-owners", func(w http.ResponseWriter, r *http.Request) {
+		var req contracts.FolderOwnersRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		list, err := s.FolderOwners(r.Context(), req.Folders)
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		if list == nil {
+			list = []contracts.FolderOwner{}
+		}
+		writeJSON(w, http.StatusOK, contracts.FolderOwnersResponse{Owners: list})
+	})
+
+	mux.HandleFunc("POST /commits/owners", func(w http.ResponseWriter, r *http.Request) {
+		var req contracts.CommitOwnersRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		list, err := s.CommitOwners(r.Context(), req.Hashes)
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		if list == nil {
+			list = []contracts.CommitOwner{}
+		}
+		writeJSON(w, http.StatusOK, contracts.CommitOwnersResponse{Owners: list})
+	})
+
 	mux.HandleFunc("GET /sessions/{id}/files", func(w http.ResponseWriter, r *http.Request) {
 		list, err := s.FileChanges(r.Context(), r.PathValue("id"))
 		if err != nil {

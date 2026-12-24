@@ -212,6 +212,34 @@ func linkRoutes(mux *http.ServeMux, log *store.Log) {
 		writeJSON(w, http.StatusOK, list)
 	})
 
+	// System notes (docs/FOOTPRINT-DESIGN.md, "Notes from cleanup"): held
+	// updates from a mads-system-* sender, queued for a session and delivered
+	// with its next message. Queueing never wakes or prompts anything; the
+	// drain is the Router's, when it attaches them.
+	mux.HandleFunc("POST /sessions/{id}/system-notes", func(w http.ResponseWriter, r *http.Request) {
+		var n contracts.SystemNote
+		if !decode(w, r, &n) {
+			return
+		}
+		if err := links.QueueSystemNote(r.Context(), r.PathValue("id"), &n); err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, n)
+	})
+
+	mux.HandleFunc("POST /sessions/{id}/system-notes/drain", func(w http.ResponseWriter, r *http.Request) {
+		list, err := links.DrainSystemNotes(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		if list == nil {
+			list = []contracts.LinkDigest{}
+		}
+		writeJSON(w, http.StatusOK, list)
+	})
+
 	// Per-recipient count of pushes deferred while the recipient slept — the
 	// Router decorates session reads with it (Session.WaitingUpdates).
 	mux.HandleFunc("GET /links/deferred-counts", func(w http.ResponseWriter, r *http.Request) {

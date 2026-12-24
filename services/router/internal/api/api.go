@@ -75,6 +75,9 @@ type server struct {
 	// changesets caches recent change sets for the working-diff gate
 	// (changeset.go).
 	changesets changeSetCache
+	// footprint holds the Footprint snapshot and its refresh job
+	// (footprint.go).
+	footprint *Footprint
 	// tokens, codes and scoped are the local front door's state
 	// (frontdoor.go); nil disables /auth/* and scoped-token revocation.
 	tokens *localauth.Store
@@ -159,6 +162,10 @@ type Options struct {
 	UIDist    string
 	StartedAt time.Time
 
+	// Footprint is the Footprint service (footprint.go): main builds it so
+	// it can run the archive retention sweep and close it at shutdown. Nil
+	// builds one over Data and Sup with no persistence.
+	Footprint *Footprint
 	// RepoState keeps branch facts per repo current (pkg/repostate,
 	// docs/COMMIT-LAND-PUSH-DESIGN.md D10). Nil computes them on every
 	// request and watches nothing.
@@ -247,6 +254,12 @@ func NewMux(opts Options) *http.ServeMux {
 		s.gitState = gitstate.New(gitstate.Options{Emit: s.emitGitState})
 	}
 	s.gitState.Bind(s.gitStateComputers())
+	s.footprint = opts.Footprint
+	if s.footprint == nil {
+		s.footprint = NewFootprint(FootprintOptions{Data: opts.Data, Sup: opts.Sup, Providers: opts.Providers})
+	}
+	// Ask the session wakes sessions the way a composer send does.
+	s.footprint.BindAskSender(askSender{s})
 	if opts.Jobs != nil && opts.Sup != nil {
 		// Job bodies that must reach a dormant session (job.Deps.Waker) wake
 		// it through the same path a composer send uses.
@@ -368,6 +381,20 @@ func NewMux(opts Options) *http.ServeMux {
 	mux.HandleFunc("PUT /links/{id}", s.requireLinkedSessions(s.handleUpdateLink))
 	mux.HandleFunc("DELETE /links/{id}", s.requireLinkedSessions(s.handleDeleteLink))
 	mux.HandleFunc("GET /sessions/{id}/links", s.requireLinkedSessions(s.handleListSessionLinks))
+	mux.HandleFunc("GET /footprint", s.footprint.handleGet)
+	mux.HandleFunc("POST /footprint/refresh", s.footprint.handleRefresh)
+	mux.HandleFunc("GET /footprint/plan", s.footprint.handlePlan)
+	mux.HandleFunc("GET /footprint/compare", s.footprint.handleCompare)
+	mux.HandleFunc("POST /footprint/cleanup/plan", s.footprint.handleCleanupPlan)
+	mux.HandleFunc("POST /footprint/cleanup", s.footprint.handleCleanup)
+	mux.HandleFunc("GET /footprint/archive", s.footprint.handleArchive)
+	mux.HandleFunc("POST /footprint/archive/restore", s.footprint.handleRestore)
+	mux.HandleFunc("PUT /footprint/keeps", s.footprint.handlePutKeep)
+	mux.HandleFunc("DELETE /footprint/keeps", s.footprint.handleDeleteKeep)
+	mux.HandleFunc("POST /footprint/ask", s.footprint.handleAsk)
+	mux.HandleFunc("POST /sessions/{id}/footprint/reply", s.ownSession(s.footprint.handleFootprintReply))
+	mux.HandleFunc("GET /footprint/receipts", s.footprint.handleReceipts)
+	mux.HandleFunc("POST /footprint/receipts/undo", s.footprint.handleUndo)
 	mux.HandleFunc("GET /delegates", s.handleListDelegates)
 	mux.HandleFunc("GET /sessions/{id}/delegates", s.handleListSessionDelegates)
 	mux.HandleFunc("GET /sessions/{id}/delegates/{harnessId}/transcript", s.handleDelegateTranscript)

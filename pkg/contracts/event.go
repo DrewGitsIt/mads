@@ -653,6 +653,13 @@ const (
 	// applying any change. Payload: {"proposal_id": string}.
 	SynthesisProposalDismissed EventType = "synthesis.proposal_dismissed"
 
+	// FootprintUpdated fires when the Router's Footprint snapshot changes
+	// (docs/FOOTPRINT-DESIGN.md): a refresh (fetch + scan) finished, or a
+	// cleanup or archive restore rescanned the repos it touched. System
+	// level (no SessionID), actor "router". Payload:
+	// contracts.FootprintUpdatedPayload. It says GET /footprint has moved;
+	// the snapshot itself is not in the payload.
+	FootprintUpdated EventType = "footprint.updated"
 	// HarnessChanged fires when the copy of an agent harness mads runs on
 	// this device changes: installed, removed, updated in place (a
 	// self-updater, a package manager), or switched to another copy (a
@@ -671,6 +678,12 @@ const (
 	HarnessUpdateFailed    EventType = "harness.update_failed"
 	HarnessPinChanged      EventType = "harness.pin_changed"
 )
+
+// FootprintUpdatedPayload is footprint.updated's payload.
+type FootprintUpdatedPayload struct {
+	// ScannedAt is the new snapshot's Footprint.ScannedAt.
+	ScannedAt time.Time `json:"scanned_at"`
+}
 
 // EventTypes is the full registry, for validation and enumeration.
 // RepoChanged fires when a repo's branches moved — a commit, merge,
@@ -721,6 +734,7 @@ var EventTypes = []EventType{
 	UsageRecorded, CapabilityInvoked,
 	StageAttemptRef, StageCapabilitiesMounted,
 	SynthesisProposalCreated, SynthesisProposalApproved, SynthesisProposalDismissed,
+	FootprintUpdated,
 }
 
 var eventTypeSet = func() map[EventType]struct{} {

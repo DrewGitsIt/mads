@@ -99,6 +99,13 @@ func TestClassify(t *testing.T) {
 		// the window-wide approvals read stays this host's own.
 		{"GET", "/events/head", "GET /events/head", View},
 		{"GET", "/permission-requests", "GET /permission-requests", Deny},
+		// Footprint's overview actions stay the host's own user's.
+		{"PUT", "/footprint/keeps", "PUT /footprint/keeps", Deny},
+		{"DELETE", "/footprint/keeps?repo=/r&bag_key=b", "DELETE /footprint/keeps", Deny},
+		{"POST", "/footprint/ask", "POST /footprint/ask", Deny},
+		{"POST", "/sessions/ses_1/footprint/reply", "POST /sessions/{id}/footprint/reply", Deny},
+		{"GET", "/footprint/receipts?since=2026-12-13T00:00:00Z", "GET /footprint/receipts", Deny},
+		{"POST", "/footprint/receipts/undo", "POST /footprint/receipts/undo", Deny},
 		{"GET", "/notifications/stream", "GET /notifications/stream", View},
 		{"POST", "/notifications/stream", "", Deny},
 		{"GET", "/", "/", Deny},

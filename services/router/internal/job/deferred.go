@@ -91,12 +91,17 @@ func DeferPush(ctx context.Context, deps Deps, l contracts.Link, text string, no
 // (docs/HELD-UPDATES-DESIGN.md). Whoever drained them owns them: deliver
 // them, or Requeue them so a later start retries.
 type Held struct {
-	entries []heldEntry
+	sessionID string // the recipient, for putting system notes back
+	entries   []heldEntry
 }
 
 type heldEntry struct {
 	contracts.LinkDigest
 	link contracts.Link
+	// system marks a note from a system sender (docs/FOOTPRINT-DESIGN.md,
+	// "Notes from cleanup"): no link, the recipient's own row, back on
+	// Requeue through the system-notes route.
+	system bool
 }
 
 // DrainHeld drains sessionID's deferred pushes. The drain is one transaction
@@ -105,11 +110,19 @@ type heldEntry struct {
 // drain). A link whose drain fails is logged and skipped. on_signal backlog
 // is untouched: it keeps waiting for check_mailbox or a signal wake.
 func DrainHeld(ctx context.Context, data *dataclient.Client, sessionID string) (*Held, error) {
+	return drainHeld(ctx, data, sessionID, true)
+}
+
+// drainHeld is DrainHeld; notes says whether system notes are taken even when
+// no link update was held. With notes false, they ride only when link updates
+// do: a flush that holds nothing but system notes drains nothing, because a
+// system note is never a turn of its own.
+func drainHeld(ctx context.Context, data *dataclient.Client, sessionID string, notes bool) (*Held, error) {
 	links, err := data.LinksForSession(ctx, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("drain held: load links: %w", err)
 	}
-	h := &Held{}
+	h := &Held{sessionID: sessionID}
 	for _, l := range links {
 		if l.GrantingSessionID != sessionID {
 			continue
@@ -120,11 +133,38 @@ func DrainHeld(ctx context.Context, data *dataclient.Client, sessionID string) (
 			continue
 		}
 		for _, d := range drained {
-			h.entries = append(h.entries, heldEntry{d, l})
+			h.entries = append(h.entries, heldEntry{LinkDigest: d, link: l})
 		}
+	}
+	if !notes && len(h.entries) == 0 {
+		return h, nil
+	}
+	drained, err := data.DrainSystemNotes(ctx, sessionID)
+	if err != nil {
+		log.Printf("drain held: drain system notes for %s: %v", sessionID, err)
+	}
+	for _, d := range drained {
+		h.entries = append(h.entries, heldEntry{LinkDigest: d, system: true})
 	}
 	sort.SliceStable(h.entries, func(i, j int) bool { return h.entries[i].CreatedAt.Before(h.entries[j].CreatedAt) })
 	return h, nil
+}
+
+// DrainSystemNotes drains only sessionID's system notes: what a message to
+// an AWAKE session carries (link updates attach only to a send that wakes
+// the session, HELD-UPDATES-DESIGN.md decision 8; system notes attach to
+// any send). A failed drain is logged and attaches nothing.
+func DrainSystemNotes(ctx context.Context, data *dataclient.Client, sessionID string) *Held {
+	h := &Held{sessionID: sessionID}
+	notes, err := data.DrainSystemNotes(ctx, sessionID)
+	if err != nil {
+		log.Printf("drain system notes for %s: %v", sessionID, err)
+		return h
+	}
+	for _, d := range notes {
+		h.entries = append(h.entries, heldEntry{LinkDigest: d, system: true})
+	}
+	return h
 }
 
 // Len is how many entries h holds; a nil h holds none.
@@ -169,19 +209,30 @@ func (h *Held) Parts(noop bool) []contracts.InjectPart {
 // Requeue puts every entry back on its link's mailbox, deferred as before,
 // so the next start (or waking send) retries it.
 func (h *Held) Requeue(ctx context.Context, data *dataclient.Client) {
+	sessionID := h.sessionID
 	if h.Len() == 0 {
 		return
 	}
 	for _, e := range h.entries {
 		d := e.LinkDigest
 		d.ID = 0
+		if e.system {
+			src := ""
+			if d.Attribution != nil {
+				src = d.Attribution.SourceName
+			}
+			if _, err := data.PutBackSystemNote(ctx, sessionID, contracts.SystemNote{Source: src, Text: d.Text, CreatedAt: d.CreatedAt}); err != nil {
+				log.Printf("held: requeue system note for %s: %v", sessionID, err)
+			}
+			continue
+		}
 		if err := data.AppendLinkDigest(ctx, e.link.ID, d); err != nil {
 			log.Printf("held: requeue deferred entry for link %s: %v", e.link.ID, err)
 		}
 	}
 }
 
-// FlushDeferred delivers the pushes deferred while sessionID slept, for
+// FlushDeferred (automatic: child start) delivers the pushes deferred while sessionID slept, for
 // every link where it is the granting (recipient) side, as ONE forced turn,
 // oldest first. It is idempotent: the mailbox drain is one transaction in
 // the Data Service, so two racing flushes can't both receive an entry. The
@@ -192,7 +243,9 @@ func FlushDeferred(ctx context.Context, deps Deps, sessionID string) error {
 	if deps.Resolver == nil {
 		return nil
 	}
-	h, err := DrainHeld(ctx, deps.Data, sessionID)
+	// An automatic flush is a turn only if link updates make it one; system
+	// notes ride along then, and otherwise stay held for the next send.
+	h, err := drainHeld(ctx, deps.Data, sessionID, false)
 	if err != nil {
 		return fmt.Errorf("flush: %w", err)
 	}

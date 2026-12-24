@@ -677,3 +677,76 @@ func TestReactorCursorsListSkewAndDigestDelete(t *testing.T) {
 		t.Fatalf("old data service: %v, want ErrReactorsUnsupported", err)
 	}
 }
+
+func TestClientFootprintKeeps(t *testing.T) {
+	c := dataclient.New(datatest.Start(t), "footprint")
+	ctx := context.Background()
+	sha := strings.Repeat("c", 40)
+	stored, err := c.PutFootprintKeep(ctx, contracts.FootprintKeep{Repo: "/tmp/r", BagKey: "feat", Tips: map[string]string{"feat": sha}})
+	if err != nil || stored.DecidedAt.IsZero() {
+		t.Fatalf("put: %+v %v", stored, err)
+	}
+	list, err := c.FootprintKeeps(ctx, "/tmp/r")
+	if err != nil || len(list) != 1 || list[0].StaleFor(map[string]string{"feat": sha}) {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+	if err := c.DeleteFootprintKeep(ctx, "/tmp/r", "feat"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteFootprintKeep(ctx, "/tmp/r", "feat"); err == nil {
+		t.Fatal("second delete should error")
+	}
+	if list, _ = c.FootprintKeeps(ctx, ""); len(list) != 0 {
+		t.Fatalf("after delete: %+v", list)
+	}
+}
+
+func TestClientFootprintChecks(t *testing.T) {
+	c := dataclient.New(datatest.Start(t), "footprint")
+	ctx := context.Background()
+	tips := map[string]string{"feat": strings.Repeat("c", 40)}
+	stored, err := c.PutFootprintCheck(ctx, contracts.FootprintBagCheck{
+		Repo: "/tmp/r", BagKey: "feat", TipsHash: contracts.TipsHash(tips), CentralSHA: "abc",
+		Name: "Sign in from any device", Answer: contracts.AnswerYes, Evidence: "main has it",
+	})
+	if err != nil || stored.CheckedAt.IsZero() {
+		t.Fatalf("put: %+v %v", stored, err)
+	}
+	list, err := c.FootprintChecks(ctx, "/tmp/r")
+	if err != nil || len(list) != 1 || !list[0].AnswerFreshFor(tips, "abc") || list[0].AnswerFreshFor(tips, "def") || !list[0].NameFreshFor(tips) {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+	if list, _ = c.FootprintChecks(ctx, "/other"); len(list) != 0 {
+		t.Fatalf("other repo: %+v", list)
+	}
+}
+
+func TestClientFootprintReceipts(t *testing.T) {
+	c := dataclient.New(datatest.Start(t), "router")
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	added, err := c.AddFootprintReceipt(ctx, contracts.FootprintReceipt{
+		Repo: "/tmp/r", BagKey: "feat", Kind: contracts.ReceiptRemoved, CleanedAt: now,
+		ArchiveRefs: []string{contracts.FootprintArchivePrefix + "2026-12-20/feat"}, UndoableUntil: now.Add(time.Hour),
+	})
+	if err != nil || added.ID == 0 {
+		t.Fatalf("add: %+v %v", added, err)
+	}
+	list, err := c.FootprintReceipts(ctx, now.Add(-time.Minute))
+	if err != nil || len(list) != 1 {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+	if list, _ = c.FootprintReceipts(ctx, now.Add(time.Minute)); len(list) != 0 {
+		t.Fatalf("since the future: %+v", list)
+	}
+	got, err := c.MarkFootprintReceiptUndone(ctx, added.ID)
+	if err != nil || got.UndoneAt == nil {
+		t.Fatalf("undone: %+v %v", got, err)
+	}
+	if _, err := c.MarkFootprintReceiptUndone(ctx, added.ID); err == nil {
+		t.Fatal("a second undone should error")
+	}
+	if g, err := c.FootprintReceipt(ctx, added.ID); err != nil || g.UndoneAt == nil {
+		t.Fatalf("get: %+v %v", g, err)
+	}
+}

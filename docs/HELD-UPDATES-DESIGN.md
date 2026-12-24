@@ -135,3 +135,28 @@ couldn't tell any of this:
   anchor prefixes are stripped for display; the held list is newest first.
 - Not gated on `FLAGS.linkedSessions`: without links there is never anything
   held.
+
+## System notes (P4, 2026-12-20)
+
+Held updates from a system sender (`mads-system-*`, first user
+`mads-system-footprint`; docs/FOOTPRINT-DESIGN.md "Notes from cleanup").
+
+- Storage: `link_digests` row with `link_id` NULL, `recipient_session_id`,
+  `source`, `deferred = 1` (migration 0041). Queue with
+  `POST /sessions/{id}/system-notes {source, text}` on the Data Service
+  (`dataclient.QueueSystemNote`); source must match `^mads-system-[a-z0-9-]+$`,
+  text at most 16 KiB, at most 32 waiting per recipient (oldest dropped).
+- Counts, the held list (`system: true`, `source_name` = sender, no link),
+  discard/restore, the 30-day purge and the drains include them. Deleting the
+  session deletes its notes.
+- A system note is never a turn of its own. An automatic flush
+  (`FlushDeferred` on child start: signal wakes, "Wake now") takes the notes
+  only when it holds link updates, which it delivers as a turn anyway; a flush
+  holding only notes delivers nothing and leaves them held. "Send updates
+  only" is an explicit user action and delivers notes, alone if need be.
+- Delivery: a note never wakes or prompts a session. It attaches to the next
+  message anyone sends: a composer send (awake or asleep), or a linked
+  session's message/inject (as parts ahead of the message, same turn). Link
+  updates still attach only to a send that wakes. Failed forward or wake re-queues.
+- Wire: `<mads-message kind="notice" from="<source>" attached="true">`, no
+  relation; the user's text follows unwrapped.

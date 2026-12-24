@@ -14,6 +14,7 @@ import (
 	"github.com/drewkidwell/mads/pkg/childsock"
 	"github.com/drewkidwell/mads/pkg/contracts"
 	"github.com/drewkidwell/mads/pkg/dataclient"
+	"github.com/drewkidwell/mads/services/router/internal/job"
 )
 
 // handleSessionOutput and handlePipelineOutput forward the UI's data-plane
@@ -61,8 +62,11 @@ func (s *server) handlePipelineOutput(w http.ResponseWriter, r *http.Request) {
 // slept (docs/HELD-UPDATES-DESIGN.md decisions 5-8): sendWaking drains them
 // before the wake, so the start hook's FlushDeferred finds nothing, and
 // forwards them as the body's "attached" parts. A send to an awake session
-// is forwarded unchanged. Either way the Router alone decides what is
-// attached: a client's own "attached" field is dropped.
+// carries no link updates, but does carry system notes (mads-system-*
+// senders, docs/FOOTPRINT-DESIGN.md "Notes from cleanup"), which attach to
+// the next message whether the session is asleep or awake. Either way the
+// Router alone decides what is attached: a client's own "attached" field is
+// dropped.
 func (s *server) handleSessionMessages(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	// Before the wake: a send naming a missing attachment fails fast
@@ -90,13 +94,33 @@ func (s *server) handleSessionMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	unlock()
-	if deleteFold(body, "attached") {
-		if !setMessageBody(w, r, body) {
-			return
-		}
+	// An awake session's send carries no link updates (they only pile up
+	// while it sleeps), but it does carry system notes: they ride with the
+	// next message anyone sends, awake or not.
+	var notes *job.Held
+	if body != nil {
+		notes = job.DrainSystemNotes(r.Context(), s.data, id)
+	}
+	requeue := func() { notes.Requeue(context.WithoutCancel(r.Context()), s.data) }
+	forged := deleteFold(body, "attached")
+	parts := notes.Parts(false)
+	if len(parts) > 0 {
+		body["attached"] = mustJSON(parts)
+	}
+	if (forged || len(parts) > 0) && !setMessageBody(w, r, body) {
+		requeue()
+		return
 	}
 	s.clearAsideOnSend(r.Context(), id)
-	s.proxyTo(w, r, addr, "/messages")
+	if len(parts) == 0 {
+		s.proxyTo(w, r, addr, "/messages")
+		return
+	}
+	sr := &statusRecorder{ResponseWriter: w}
+	s.proxyTo(sr, r, addr, "/messages")
+	if sr.status < 200 || sr.status > 299 {
+		requeue()
+	}
 }
 
 // sendRecorder notes a send's status and the start of its answer.

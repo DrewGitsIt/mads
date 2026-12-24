@@ -154,6 +154,8 @@ type TranscriptRetention struct {
 	File        string `json:"file"`
 	Setting     string `json:"setting"`
 	DefaultDays int    `json:"default_days,omitempty"`
+	// Days is the setting's actual value (DefaultDays when unset).
+	Days int `json:"days,omitempty"`
 }
 
 // TranscriptPage error codes (the "code" field of a paging error body).

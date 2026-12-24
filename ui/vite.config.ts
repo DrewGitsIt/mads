@@ -31,6 +31,7 @@ export default defineConfig(({ command }) => ({
         files: resolve(__dirname, "files.html"),
         library: resolve(__dirname, "library.html"),
         dashboard: resolve(__dirname, "dashboard.html"),
+        footprint: resolve(__dirname, "footprint.html"),
       },
     },
   },
