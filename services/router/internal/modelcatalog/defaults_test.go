@@ -327,17 +327,23 @@ func TestSnapshotRoundTrip(t *testing.T) {
 	if e := c2.Get(context.Background(), "p"); e.State != StateReady || defaultOf(e, "a") != "high" {
 		t.Fatalf("Get after restart = %+v", e)
 	}
-	// ...and treats it as stale: re-read in the background.
+	// ...re-reads the model list in the background, but keeps defaults that
+	// are younger than DefaultsTTL: a restart doesn't re-probe them.
 	waitFor(t, func() bool { return q.calls.Load() == 1 })
 	close(qgate)
-	waitFor(t, func() bool { return q.dcalls.Load() == 1 })
+	c2.Wait(context.Background())
+	time.Sleep(20 * time.Millisecond)
+	if n := q.dcalls.Load(); n != 0 {
+		t.Fatalf("fresh snapshot defaults re-probed %d times after restart", n)
+	}
 	if e := c2.Lookup("p"); defaultOf(e, "a") != "high" {
-		t.Fatalf("defaults blanked while phase 2 re-reads: %+v", e.Models)
+		t.Fatalf("defaults lost after the model list refresh: %+v", e.Models)
 	}
 	close(q.dblock)
 }
 
-// The boot warm re-reads a loaded snapshot.
+// The boot warm re-reads a loaded snapshot's model list, and its effort
+// defaults only once they're older than DefaultsTTL.
 func TestSnapshotWarmRefreshes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), SnapshotFile)
 	p := newDefaulter()
@@ -346,10 +352,23 @@ func TestSnapshotWarmRefreshes(t *testing.T) {
 	waitFor(t, func() bool { _, err := os.Stat(path); return err == nil && defaultOf(c.Lookup("p"), "a") == "high" })
 	c.Wait(context.Background())
 
-	q := newDefaulter()
-	c2, _ := newDefaulterCatalog(t, q, Options{SnapshotPath: path})
+	fresh := newDefaulter()
+	c2, _ := newDefaulterCatalog(t, fresh, Options{SnapshotPath: path})
 	c2.Start(context.Background())
-	waitFor(t, func() bool { return q.calls.Load() == 1 && q.dcalls.Load() == 1 })
+	waitFor(t, func() bool { return fresh.calls.Load() == 1 })
+	c2.Wait(context.Background())
+	time.Sleep(20 * time.Millisecond)
+	if n := fresh.dcalls.Load(); n != 0 {
+		t.Fatalf("boot re-probed fresh defaults %d times", n)
+	}
+
+	// Every test clock starts at the same instant; two hours on, the saved
+	// defaults are past DefaultsTTL and the boot warm re-probes them.
+	old := newDefaulter()
+	c3, cl3 := newDefaulterCatalog(t, old, Options{SnapshotPath: path})
+	cl3.advance(2 * time.Hour)
+	c3.Start(context.Background())
+	waitFor(t, func() bool { return old.calls.Load() == 1 && old.dcalls.Load() == 1 })
 }
 
 func TestCorruptSnapshotIgnored(t *testing.T) {

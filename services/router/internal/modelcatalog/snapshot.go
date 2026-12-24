@@ -35,9 +35,13 @@ type snapshotEntry struct {
 	EffortDefaultsFetchedAt time.Time         `json:"effort_defaults_fetched_at,omitzero"`
 }
 
-// loadSnapshot seeds entries from the snapshot file. Every loaded entry is
-// marked stale in both phases: it answers Lookup and Get at once, and the
-// boot warm (or the first Get) re-reads it behind that answer. A missing
+// loadSnapshot seeds entries from the snapshot file. A loaded entry answers
+// Lookup and Get at once. Its model list (phase 1, cheap) is marked stale, so
+// the boot warm re-reads it behind that answer; its effort defaults (phase 2,
+// a process per model) keep their saved age and are re-probed only once that
+// is past DefaultsTTL — a restart is not a reason to re-ask, and a harness
+// that changed while mads was down is caught by Invalidate at the first
+// inventory scan. A missing
 // file is the first boot; an unreadable, corrupt or other-version one is
 // logged and ignored. A provider no longer registered, or no longer
 // discovering, is skipped.
@@ -72,11 +76,10 @@ func (c *Catalog) loadSnapshot() {
 			models = []provider.Model{}
 		}
 		c.entries[name] = &entryState{
-			Entry:         Entry{Models: models, State: StateReady, FetchedAt: se.FetchedAt},
-			stale:         true,
-			defaults:      se.EffortDefaults,
-			defaultsAt:    se.EffortDefaultsFetchedAt,
-			defaultsStale: true,
+			Entry:      Entry{Models: models, State: StateReady, FetchedAt: se.FetchedAt},
+			stale:      true,
+			defaults:   se.EffortDefaults,
+			defaultsAt: se.EffortDefaultsFetchedAt,
 		}
 	}
 }
