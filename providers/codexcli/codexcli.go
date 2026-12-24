@@ -371,27 +371,9 @@ var errUnavailable = errors.New("codex unavailable")
 func (p *Provider) Models(ctx context.Context) ([]provider.Model, error) {
 	var models []provider.Model
 	err := p.withServer(ctx, func(c *conn) error {
-		cursor := ""
-		for range 100 {
-			params := map[string]any{}
-			if cursor != "" {
-				params["cursor"] = cursor
-			}
-			raw, err := c.request(ctx, "model/list", params)
-			if err != nil {
-				return fmt.Errorf("model/list: %w", err)
-			}
-			page, next, err := decodeModelPage(raw)
-			if err != nil {
-				return err
-			}
-			models = append(models, page...)
-			if next == "" {
-				return nil
-			}
-			cursor = next
-		}
-		return nil
+		var err error
+		models, err = listModels(ctx, c)
+		return err
 	})
 	if errors.Is(err, errUnavailable) {
 		return nil, fmt.Errorf("codex app-server: %w: %v", provider.ErrDiscoveryUnavailable, err)
@@ -511,10 +493,37 @@ func decodeModelPage(raw json.RawMessage) ([]provider.Model, string, error) {
 	return models, next, nil
 }
 
+// listModels pages through model/list on an already-running app-server.
+func listModels(ctx context.Context, c *conn) ([]provider.Model, error) {
+	var models []provider.Model
+	cursor := ""
+	for range 100 {
+		params := map[string]any{}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		raw, err := c.request(ctx, "model/list", params)
+		if err != nil {
+			return nil, fmt.Errorf("model/list: %w", err)
+		}
+		page, next, err := decodeModelPage(raw)
+		if err != nil {
+			return nil, err
+		}
+		models = append(models, page...)
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	return models, nil
+}
+
 // defaultEffort is model's defaultReasoningEffort from model/list (the
-// default model's when model is empty); empty when codex names none.
-func (p *Provider) defaultEffort(ctx context.Context, model string) (string, error) {
-	models, err := p.Models(ctx)
+// default model's when model is empty); empty when codex names none. It asks
+// the session's own app-server — no extra process.
+func defaultEffort(ctx context.Context, c *conn, model string) (string, error) {
+	models, err := listModels(ctx, c)
 	if err != nil {
 		return "", err
 	}

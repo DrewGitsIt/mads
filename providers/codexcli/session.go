@@ -302,7 +302,7 @@ func (s *session) SetEffort(ctx context.Context, effort string) error {
 		sent, model := s.effortSent, s.model
 		s.mu.Unlock()
 		if sent {
-			def, err := s.p.defaultEffort(ctx, model)
+			def, err := defaultEffort(ctx, s.c, model)
 			if err != nil {
 				return fmt.Errorf("resolving the default effort: %w", err)
 			}
@@ -450,7 +450,7 @@ func (s *session) send(ctx context.Context, text, cid string) error {
 	s.effortClearPending = false
 	s.mu.Unlock()
 	if pending {
-		if def, err := s.p.defaultEffort(ctx, model); err != nil {
+		if def, err := defaultEffort(ctx, s.c, model); err != nil {
 			slog.Warn("codex: resolving the default effort for a resumed thread failed; omitting effort", "err", err)
 		} else if def != "" {
 			s.mu.Lock()
